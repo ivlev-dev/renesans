@@ -1,5 +1,7 @@
 # renesans/webhooks
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Production-oriented webhooks для Renesans: подписанные исходящие доставки, SSRF-политика URL,
 повторы с экспоненциальным backoff и jitter, dead-letter хранилище, адаптеры очередей и проверка
 входящих подписей.
@@ -98,12 +100,32 @@ $results = $dispatcher->dispatch('order.paid', ['order_id' => 42, 'amount' => 19
 - `WebhookStoreInterface`: `save`, `find`, `delete`, `list`, `listByEvent` (только включённые
   подходящие endpoint'ы).
   - `InMemoryWebhookStore` — для тестов/одного процесса.
-  - `JsonFileWebhookStore` — атомарная запись (temp + chmod `0600` + rename) под эксклюзивной
-    блокировкой `.lock`, права файла `0600`, каталог создаётся с `0700`.
+  - `JsonFileWebhookStore` — append-only NDJSON-журнал (`meta`/`put`/`delete` строки) с
+    инкрементальным чтением и периодической компакцией (по умолчанию после `compactAfterOps`
+    операций или при разрастании tombstone-строк; `compact()` доступен явно); temp + chmod
+    `0600` + fsync + rename используется только для миграции legacy JSON и компакции, каждая
+    запись — O(1) append под эксклюзивной блокировкой `.lock`. Права файла `0600`, каталог
+    `0700`. Лимит по умолчанию `maxEndpoints=10000` (`null` отключает).
 - `WebhookDeliveryStoreInterface` — DLQ/состояние неудачных доставок:
   `save` (идемпотентный upsert по `delivery_id`), `find`, `listFailed`, `listDue`,
-  `deleteFailed`, `count`. Реализации: `InMemoryWebhookDeliveryStore` и
-  `JsonFileWebhookDeliveryStore` (те же гарантии атомарности и `0600`).
+  `deleteFailed`, `count`, `claim`. Реализации: `InMemoryWebhookDeliveryStore` и
+  `JsonFileWebhookDeliveryStore` (append-only NDJSON-журнал, тот же формат и гарантии
+  атомарности/`0600`).
+  - `JsonFileWebhookDeliveryStore`: каждая попытка/доставка/claim/delete добавляет одну строку
+    без перезаписи всего файла; legacy JSON-файл (`{"version":1,"deliveries":[...]}`)
+    автоматически мигрирует в журнал при первом открытии/операции (атомарно, под lock).
+    По умолчанию действуют `maxRecords=10000`, `terminalRetentionSeconds=604800` (7 дней,
+    terminal-записи старше `updatedAt - retention` удаляются при `save()`; при превышении
+    `maxRecords` сначала удаляются terminal-записи, затем самые старые), `compactAfterOps=1000`;
+    явный `null` для `maxRecords`/`terminalRetentionSeconds` отключает соответствующее
+    ограничение (BC-изменение: раньше оба лимита по умолчанию были `null`).
+  - `JsonFileWebhookReplayStore` — append-only NDJSON replay-store для multi-process
+    (`remember()` атомарно под lock, истёкшие записи удаляются, по умолчанию
+    `maxEntries=100000`, `compactAfterOps=1000`; legacy `{"version":1,"seen":{...}}`
+    мигрирует автоматически).
+  - Повреждённая завершённая строка журнала (`\n`) даёт `WebhookStoreException` с указанием
+    строки; оборванный хвост без `\n` (crash во время append) игнорируется при чтении и
+    усекается под lock при следующей операции/записи.
 
 Секреты в JSON-файлах хранятся в открытом виде — файл защищён только правами `0600`. Для
 production используйте отдельное хранилище/шифрование (`renesans/encryption`, менеджер секретов)
@@ -158,7 +180,10 @@ SSRF-политику `Renesans\NetworkPolicy\IpAddressPolicy`:
   - любой PSR-18 клиент, реализующий маркер
     `Renesans\Webhooks\SafeWebhookHttpClientInterface`: он обязан не следовать редиректам
     внутри себя и возвращать `3xx` как есть (сам `WebhookHttpTransport` тоже реализует этот
-    маркер);
+    маркер). Для connection-time IP pinning реализуйте
+    `Renesans\Webhooks\WebhookAddressFilteringHttpClientInterface` (`withAddressFilter()`);
+    при `resolve_dns=false` без `allow_private=true` custom safe-клиент без address filtering
+    отклоняется (fail-closed), чтобы не допустить DNS rebinding/SSRF;
 - явный небезопасный dev-флаг `allowUnsafeRedirectingClient: true` (или конфиг
   `webhooks.allow_unsafe_redirecting_client => true`) разрешает передать произвольный PSR-18
   клиент без маркера. Это осознанный компромисс только для локальной разработки/тестов:
@@ -184,10 +209,11 @@ $signer = new WebhookSigner();
 $signature = $signer->sign($secret, $webhookId, $rawBody, $timestamp);
 $headers = $signer->headers($secret, $webhookId, $rawBody, $timestamp);
 
-// Приёмник: проверка подписи, тела и окна времени (по умолчанию 300 секунд)
+// Приёмник: проверка подписи, тела, окна времени и replay-защиты
 $verifier = new WebhookConsumerVerifier(
     secrets: [$newSecret, $oldSecret], // ротация: принимаем оба секрета
     tolerance: 300,
+    replayStore: new JsonFileWebhookReplayStore('/var/lib/app/webhooks-replay.json'), // или shared Redis/DB
 );
 $verifier->verifyOrFail($rawRequestBody, $requestHeaders); // InvalidWebhookSignatureException
 ```
@@ -202,10 +228,16 @@ $verifier->verifyOrFail($rawRequestBody, $requestHeaders); // InvalidWebhookSign
   `InvalidWebhookSignatureException`.
 - Миграция со старой подписи (без ID): `new WebhookSigner(allowLegacySignatures: true)` временно
   принимает и legacy-строку `"{timestamp}.{raw_body}"`; по умолчанию legacy-подписи отклоняются.
-- Replay/идемпотентность: опциональный `WebhookReplayStoreInterface` (аргумент `replayStore:`
-  в `WebhookConsumerVerifier`, встроенный `InMemoryWebhookReplayStore`) отклоняет повторный
-  `webhookId` в пределах окна `tolerance` (по умолчанию 300 c). Для multi-worker используйте
-  общий backend (Redis `SET NX EX`, уникальный индекс в БД).
+- Replay/идемпотентность: `WebhookConsumerVerifier` fail-closed требует явный
+  `WebhookReplayStoreInterface` (`replayStore:`) и отклоняет повторный `webhookId` в пределах
+  окна `tolerance` (по умолчанию 300 c). Для multi-worker используйте общий backend:
+  `JsonFileWebhookReplayStore` (локальная/разделяемая ФС с `flock`), Redis `SET NX EX` или
+  уникальный индекс БД. `InMemoryWebhookReplayStore` защищает только один процесс: без
+  явного `allowInMemoryReplayStore: true` он отклоняется (и отсутствие `replayStore` тоже),
+  чтобы не давать ложную multi-worker replay-защиту; `allowInMemoryReplayStore: true`
+  допустим только для dev/тестов/single-process. BC: ранее verifier по умолчанию создавал
+  `InMemoryWebhookReplayStore`; теперь без store/флага конструктор бросает
+  `InvalidArgumentException`.
 
 ## Доставка, ретраи и DLQ
 
@@ -393,16 +425,25 @@ store при `boot()` только если endpoint с таким `id` ещё �
   сохраняется в DLQ как non-terminal с `next_attempt_at` (отложенное планирование), а не
   блокирует процесс. `retryFailed()` выполняет по одной попытке для due-записей; фонового
   планировщика пакет не запускает — используйте `renesans/scheduler`/cron для `retryFailed()`.
-- Нет автоматической очистки DLQ по TTL/размеру — вызывайте `deleteFailed()`/`listFailed()`.
+- DLQ/endpoint JSON-хранилища используют append-only NDJSON-журнал (O(1) append без полной
+  перезаписи на попытку), кэш состояния по подписи/offset с инкрементальным дочитыванием и
+  периодическую компакцию под `.lock`; `JsonFileWebhookDeliveryStore` по умолчанию ограничен
+  `maxRecords=10000` и `terminalRetentionSeconds=604800` (7 дней) (BC-изменение: раньше
+  по умолчанию было без лимитов; `null` отключает), `JsonFileWebhookStore` — `maxEndpoints=10000`.
+  Для очень больших объёмов/мультихостов без общей ФС используйте адаптер поверх БД/Redis.
+- `retryFailed()`/`deliverJob()` атомарно захватывают запись через
+  `ClaimableWebhookDeliveryStoreInterface::claim()` (lease 300 c), поэтому конкурентные воркеры
+  не отправляют один delivery дважды; доставка остаётся at-least-once.
 - Нет шифрования секретов и payload в JSON-хранилищах на диске (только права `0600`).
-- DNS pinning выполняется только для `Renesans\Http\Client\HttpClient`; произвольный PSR-18
-  клиент должен реализовать `SafeWebhookHttpClientInterface` (сам запрещать редиректы) либо
-  использовать небезопасный `allowUnsafeRedirectingClient: true` (только dev). Пакет всегда
-  отклоняет возвращённые `3xx`.
+- DNS pinning выполняется для `Renesans\Http\Client\HttpClient`; произвольный PSR-18 клиент
+  должен реализовать `SafeWebhookHttpClientInterface` (не следовать редиректам) и для
+  `resolve_dns=false` — `WebhookAddressFilteringHttpClientInterface`, либо использовать
+  небезопасный `allowUnsafeRedirectingClient: true` (только dev). Пакет всегда отклоняет
+  возвращённые `3xx`.
 - `InMemoryWebhookReplayStore` живёт в пределах процесса; для нескольких воркеров нужен общий
-  replay-store.
-- JSON-хранилища рассчитаны на умеренный объём; для высоких нагрузок реализуйте интерфейсы
-  хранилищ поверх БД/Redis.
+  replay-store (`JsonFileWebhookReplayStore`, Redis/БД).
+- JSON-хранилища рассчитаны на умеренный объём и локальную/разделяемую ФС с надёжным `flock`;
+  для высоких нагрузок реализуйте интерфейсы хранилищ поверх БД/Redis.
 
 ## Тесты
 

@@ -9,7 +9,9 @@ use Renesans\Http\Message\Response;
 use Renesans\WebDav\Exceptions\ConflictException;
 use Renesans\WebDav\Exceptions\MethodNotAllowedException;
 use Renesans\WebDav\Exceptions\NotFoundException;
+use Renesans\WebDav\Exceptions\PayloadTooLargeException;
 use Renesans\WebDav\Internal\HttpSupport;
+use Renesans\WebDav\Internal\LimitedStream;
 use Renesans\WebDav\Internal\RequestContext;
 use Renesans\WebDav\PathNormalizer;
 
@@ -78,8 +80,22 @@ final class ContentHandler
             $lockPaths[] = $parentPath;
         }
 
+        $maxBytes = $context->options->maxUploadBytes;
+        $limit = $context->request->getHeaderLine('Content-Length');
+
+        if ($limit !== '' && ctype_digit($limit) && strlen($limit) <= 18 && (int) $limit > $maxBytes) {
+            throw new PayloadTooLargeException('Upload exceeds the configured maximum size');
+        }
+
+        $body = $context->request->getBody();
+        $size = $body->getSize();
+
+        if ($size !== null && $size > $maxBytes) {
+            throw new PayloadTooLargeException('Upload exceeds the configured maximum size');
+        }
+
         $context->assertWriteLock($lockPaths, false);
-        $context->backend->write($path, $context->request->getBody());
+        $context->backend->write($path, new LimitedStream($body, $maxBytes));
 
         $status = $existing === null ? 201 : 204;
         $headers = ['Content-Length' => '0'];

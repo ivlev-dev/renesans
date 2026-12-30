@@ -7,6 +7,10 @@ namespace Renesans\WebSocket\Tests;
 require_once __DIR__ . '/WebSocketTestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\WebSocket\Exception\TimeoutException;
+use Renesans\WebSocket\Hub\HubOptions;
+use Renesans\WebSocket\Hub\RoomManager;
+use Renesans\WebSocket\Tests\Support\HubConnectionFixture;
 use Renesans\WebSocket\WebSocketClient;
 use Renesans\WebSocket\WebSocketConnection;
 use Renesans\WebSocket\WebSocketOptions;
@@ -209,6 +213,66 @@ final class MultiClientTest extends WebSocketTestCase
             \sort($expected);
             $this->assertSame($expected, $payloads);
             $connection->close(1000, 'done');
+        });
+    }
+
+    #[Test]
+    public function slowClientTimesOutWithoutBlockingBroadcast(): void
+    {
+        require_once __DIR__ . '/Support/HubConnectionFixture.php';
+
+        $this->inCoroutine(function (): void {
+            $transport = new ScriptedTransport([]);
+            $transport->writeDelay = 0.5;
+            $connection = new WebSocketConnection(
+                $transport,
+                false,
+                new WebSocketOptions(writeTimeout: 0.03),
+            );
+
+            $started = \hrtime(true);
+            try {
+                $connection->sendText('slow');
+                $this->fail('Expected write timeout');
+            } catch (TimeoutException) {
+                $this->addToAssertionCount(1);
+            }
+            $elapsed = (\hrtime(true) - $started) / 1_000_000_000;
+
+            $this->assertLessThan(0.2, $elapsed);
+            $this->assertTrue($connection->isClosed());
+            $this->assertTrue($transport->closed);
+
+            $manager = new RoomManager(new HubOptions(allowAnonymous: true));
+            $a = new HubConnectionFixture();
+            $b = new HubConnectionFixture();
+            $slowTransport = new ScriptedTransport([]);
+            $slowTransport->writeDelay = 0.5;
+            $slow = new WebSocketConnection(
+                $slowTransport,
+                false,
+                new WebSocketOptions(writeTimeout: 0.03),
+            );
+            self::assertTrue($manager->join($a->connection, 'chat'));
+            self::assertTrue($manager->join($b->connection, 'chat'));
+            self::assertTrue($manager->join($slow, 'chat'));
+
+            $errors = [];
+            $manager->onDeliveryError(static function ($target, string $payload, \Throwable $error) use (&$errors): void {
+                $errors[] = [$payload, $error->getMessage()];
+            });
+
+            $started = \hrtime(true);
+            $delivered = $manager->broadcastText('chat', 'hello');
+            $elapsed = (\hrtime(true) - $started) / 1_000_000_000;
+
+            self::assertSame(2, $delivered);
+            self::assertLessThan(0.3, $elapsed);
+            self::assertSame(['hello'], $a->payloads());
+            self::assertSame(['hello'], $b->payloads());
+            self::assertTrue($slow->isClosed());
+            self::assertFalse($manager->isMember($slow, 'chat'));
+            self::assertCount(1, $errors);
         });
     }
 

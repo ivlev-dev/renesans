@@ -141,16 +141,26 @@ final class UploadedFile implements UploadedFileInterface
         try {
             while (!$stream->eof()) {
                 $chunk = $stream->read(8192);
+
                 if ($chunk === '') {
                     break;
                 }
-                $written = fwrite($target, $chunk);
-                if ($written === false) {
-                    throw new RuntimeException('Unable to write uploaded file to ' . $targetPath);
+
+                $length = \strlen($chunk);
+                $offset = 0;
+
+                while ($offset < $length) {
+                    $written = self::quietIntOrFalse(fn (): int|false => \fwrite($target, $offset === 0 ? $chunk : \substr($chunk, $offset)));
+
+                    if ($written === false || $written === 0) {
+                        throw new RuntimeException('Unable to write uploaded file to ' . $targetPath);
+                    }
+
+                    $offset += $written;
                 }
             }
         } finally {
-            fclose($target);
+            \fclose($target);
         }
 
         $this->moved = true;
@@ -180,5 +190,20 @@ final class UploadedFile implements UploadedFileInterface
     public function __toString(): string
     {
         return '';
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_int($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

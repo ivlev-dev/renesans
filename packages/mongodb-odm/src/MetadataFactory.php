@@ -8,6 +8,7 @@ use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
 use ReflectionUnionType;
+use Renesans\MongoDb\Bson\ObjectId;
 use Renesans\MongoDb\Odm\Attribute\Document;
 use Renesans\MongoDb\Odm\Attribute\Field;
 use Renesans\MongoDb\Odm\Attribute\Id;
@@ -16,11 +17,19 @@ use Renesans\MongoDb\Odm\Exception\OdmException;
 
 final class MetadataFactory
 {
+    private const int SHARED_CACHE_LIMIT = 1024;
+
     /** @var array<string, ClassMetadata> */
     private array $cache = [];
 
     /** @var array<string, ClassMetadata> */
     private static array $sharedCache = [];
+
+    public function clearCache(): void
+    {
+        $this->cache = [];
+        self::$sharedCache = [];
+    }
 
     public function getMetadata(string $class): ClassMetadata
     {
@@ -65,6 +74,7 @@ final class MetadataFactory
 
         $idProperty = null;
         $idIsString = false;
+        $idType = 'object_id';
         $fieldMap = [];
         $referenceMap = [];
         $mappedProperties = [];
@@ -115,7 +125,8 @@ final class MetadataFactory
                 }
 
                 $idProperty = $name;
-                $idIsString = self::isStringType($property);
+                $idType = self::resolveIdType($property, $normalized, $name);
+                $idIsString = $idType === 'string';
                 $mappedProperties[] = $name;
                 $declaringClasses[$name] = $property->getDeclaringClass()->getName();
 
@@ -184,9 +195,13 @@ final class MetadataFactory
             $mappedProperties,
             $idIsString,
             $declaringClasses,
+            $idType,
         );
 
         $this->cache[$cacheKey] = $metadata;
+        if (count(self::$sharedCache) >= self::SHARED_CACHE_LIMIT) {
+            unset(self::$sharedCache[array_key_first(self::$sharedCache)]);
+        }
         self::$sharedCache[$cacheKey] = $metadata;
 
         return $metadata;
@@ -255,40 +270,61 @@ final class MetadataFactory
         }
     }
 
-    private static function isStringType(ReflectionProperty $property): bool
+    private static function resolveIdType(ReflectionProperty $property, string $class, string $name): string
     {
         $type = $property->getType();
 
         if ($type === null) {
-            return false;
+            throw new OdmException(
+                'Identifier property "' . $class . '::$' . $name . '" must have a supported type (string, ObjectId, int)',
+            );
         }
+
+        $names = [];
 
         if ($type instanceof ReflectionNamedType) {
-            return $type->getName() === 'string';
-        }
-
-        if ($type instanceof ReflectionUnionType) {
-            $hasString = false;
+            $names[] = $type->getName();
+        } elseif ($type instanceof ReflectionUnionType) {
             foreach ($type->getTypes() as $member) {
                 if (!$member instanceof ReflectionNamedType) {
-                    return false;
+                    throw new OdmException(
+                        'Identifier property "' . $class . '::$' . $name . '" must have a supported type (string, ObjectId, int)',
+                    );
                 }
 
-                $name = $member->getName();
-                if ($name === 'null') {
-                    continue;
-                }
-
-                if ($name !== 'string') {
-                    return false;
-                }
-
-                $hasString = true;
+                $names[] = $member->getName();
             }
-
-            return $hasString;
+        } else {
+            throw new OdmException(
+                'Identifier property "' . $class . '::$' . $name . '" must have a supported type (string, ObjectId, int)',
+            );
         }
 
-        return false;
+        $nonNull = array_values(array_filter($names, static fn (string $item): bool => $item !== 'null'));
+
+        if (count($nonNull) !== 1) {
+            throw new OdmException(
+                'Identifier property "' . $class . '::$' . $name . '" must have a supported type (string, ObjectId, int)',
+            );
+        }
+
+        $resolved = $nonNull[0];
+
+        if ($resolved === 'string') {
+            return 'string';
+        }
+
+        if ($resolved === 'int') {
+            return 'int';
+        }
+
+        if ($resolved === ObjectId::class || $resolved === 'ObjectId') {
+            return 'object_id';
+        }
+
+        throw new OdmException(
+            'Identifier property "' . $class . '::$' . $name . '" has unsupported type "' . $resolved
+            . '"; supported types: string, ObjectId, int',
+        );
     }
 }

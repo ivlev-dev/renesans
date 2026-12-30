@@ -1,5 +1,7 @@
 # renesans/testing-phpunit
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 PHPUnit-хелперы для [`renesans/testing`](../testing/README.md): `ResponseAssertions`, `MailerTester`, `FakeMailer` и `FakeHttpClient`. Вынесены в отдельный пакет, чтобы базовый `renesans/testing` не требовал `phpunit/phpunit` в runtime-зависимостях.
 
 ## Установка

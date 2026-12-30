@@ -77,16 +77,17 @@ final class ErrorResponseFactory
 
     public function resolve(Throwable $error, ?ServerRequestInterface $request): ResponseInterface
     {
-        if ($error instanceof HttpException) {
-            $status = $error->getStatusCode();
+        $response = $this->resolveInner($error, $request);
 
-            return new Response(
-                $status,
-                ['Content-Type' => 'text/plain', 'Connection' => 'close'],
-                ReasonPhrases::get($status),
-            );
+        if ($error instanceof HttpException && $error->shouldCloseConnection() && !$response->hasHeader('Connection')) {
+            $response = $response->withHeader('Connection', 'close');
         }
 
+        return $response;
+    }
+
+    private function resolveInner(Throwable $error, ?ServerRequestInterface $request): ResponseInterface
+    {
         $handler = $this->errorHandler;
 
         if ($handler !== null) {
@@ -122,7 +123,10 @@ final class ErrorResponseFactory
             return true;
         }
 
-        if ($error instanceof \Renesans\Http\Exception\HttpException) {
+        if (
+            $error instanceof \Renesans\Http\Exception\HttpException
+            || $error instanceof HttpException
+        ) {
             return true;
         }
 

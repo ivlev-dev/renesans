@@ -39,11 +39,12 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 ```
 
 Уровень 8, baseline отсутствует; анализируются `src`, `packages` (включая `packages/*/tests`
-всех 76 пакетов), `skeleton/src`, корневые `tests` и `benchmarks/src` — 0 ошибок. Тесты пакетов
-включены в PHPStan job CI (`static-analysis`) и проверяются наравне с `src`. Код должен
+всех 76 пакетов), `skeleton/src`, корневые `tests` и `benchmarks/src`; ошибки исправляются, а не
+заносятся в baseline. Тесты пакетов включены в PHPStan job CI (`static-analysis`) и проверяются
+наравне с `src`. Код должен
 соответствовать `strict_types=1`, PSR-12 и строгой типизации.
 
-Стиль проверяется PHP-CS-Fixer (конфигурация [`.php-cs-fixer.dist.php`](../../.php-cs-fixer.dist.php),
+Стиль проверяется PHP-CS-Fixer (конфигурация [`.php-cs-fixer.dist.php`](https://github.com/ivlev-dev/renesans/blob/main/.php-cs-fixer.dist.php),
 `@PSR12`): `composer cs` — проверка всего репозитория, `composer cs:fix` (или `make cs-fix` в Docker)
 — автоисправление. CI (`static-analysis`) запускает `php-cs-fixer fix --dry-run --diff` для всего
 проекта (а не только `skeleton/src`/`benchmarks/src`), а также проверяет drift API reference:
@@ -67,8 +68,9 @@ php scripts/check-code-hygiene.php
 - `unserialize()` обязан указывать `allowed_classes` и не может использовать
   `allowed_classes => true`.
 
-Временные allowlist для обоснованных `catch`/`@` в event-loop/coroutine удалены: все случаи
-обоснованы комментариями, единственный allowlist — `eval` в `ProxyGenerator.php`.
+Временных allowlist для `catch`/`@` нет: нарушения устраняются обработкой ошибок,
+логированием или безопасными обёртками без `@`; единственный allowlist — `eval` в
+`ProxyGenerator.php`.
 
 Шаг «Проверить гигиену кода» выполняется в CI job `static-analysis` после PHPStan. Это не
 замена ревью/статическому анализу, а защита от необоснованных подавлений и небезопасной
@@ -133,10 +135,10 @@ Loop::scoped($loop, static function () use ($loop): void {
 
 ## Пакет `renesans/testing`
 
-[`renesans/testing`](../../packages/testing/README.md) — dev-пакет с in-process клиентом и фейками
+[`renesans/testing`](https://github.com/ivlev-dev/renesans/blob/main/packages/testing/README.md) — dev-пакет с in-process клиентом и фейками
 без реальных сокетов, серверов и сети. Базовый пакет **не требует PHPUnit в runtime**; PHPUnit-
 хелперы (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) вынесены в
-[`renesans/testing-phpunit`](../../packages/testing-phpunit/README.md) (namespace
+[`renesans/testing-phpunit`](https://github.com/ivlev-dev/renesans/blob/main/packages/testing-phpunit/README.md) (namespace
 `Renesans\Testing\PhpUnit`), старые имена `Renesans\Testing\*` работают как BC-алиасы при
 установленном `testing-phpunit`:
 
@@ -267,7 +269,10 @@ make bench-servers-quick
 php benchmarks/bin/check-thresholds.php --quick
 ```
 
-Подробнее — в [`benchmarks/THRESHOLDS.md`](../../benchmarks/THRESHOLDS.md) и
+Пороги (`thresholds.json` v2) требуют `min_ops_per_sec`/`quick_min_ops_per_sec`; режим
+`quick`/`full` берётся из метаданных отчёта (`config.quick`/`config.mode`), `--quick` —
+legacy-override для старых отчётов. `--require-services`/`CI_REQUIRE_BENCH_SERVICES=1` делают
+skipped/missing ошибкой. Подробнее — в [`benchmarks/THRESHOLDS.md`](https://github.com/ivlev-dev/renesans/blob/main/benchmarks/THRESHOLDS.md) и
 [`docs/reference/benchmarks.md`](../reference/benchmarks.md).
 
 ## CI
@@ -282,15 +287,19 @@ php benchmarks/bin/check-thresholds.php --quick
   (`CI=true`, `RENESANS_REQUIRE_EXTENSIONS=1`, `RENESANS_TEST_REQUIRE_SERVICES=1`; локально
   `RENESANS_TEST_SKIP_SERVICES=1|all|<list>` принудительно пропускает сервисные тесты) и покрытием
   PCOV (`coverage.xml`), затем coverage-гейт
-  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70`
-  (критичные пакеты: `http-core`, `http-server`, `http2`, `quic`, `jwt`, `auth`, `security`,
-  `application-bindings`, `auth-audit`, `auth-storage`/`auth-storage-*`, `testing-phpunit` —
-  минимум 70% строк каждый, общее покрытие — не ниже 80%), затем
+  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1`
+  (per-file/per-class floor не учитывает bootstrap-алиасы `packages/*/src/aliases.php` и
+  subprocess-only entrypoint'ы `Runtime.php`/`WorkerProcess.php`/`application/src/Runtime/*Worker.php`/`sqlite_worker.php`;
+  критичные пакеты: `http-core`, `http-server`, `http2`, `quic`, `jwt`, `auth`, `security`,
+  `oauth2-server`, `oidc`, `webauthn`, `two-factor`, `redis`, `database`/`database-*`,
+  `websocket`, `webhooks`, `application-bindings`, `auth-audit`,
+  `auth-storage`/`auth-storage-*`, `testing-phpunit` — минимум 70% строк каждый, общее
+  покрытие — не ниже 80%, ветвления — 40% при наличии branch-данных), затем
   PHPUnit `-c skeleton/phpunit.xml`;
 - `static-analysis` — PHPStan level 8 (`phpstan.neon`, все пути включая `packages/*/tests`,
-  0 ошибок), проверка гигиены кода (`scripts/check-code-hygiene.php`: пустой `catch`/`@` только
-  с обоснованием, временных allowlist нет, `eval` только по allowlist `ProxyGenerator`,
-  `unserialize` с `allowed_classes`), drift API reference
+  без baseline), проверка гигиены кода (`scripts/check-code-hygiene.php`: пустой `catch`/`@`
+  запрещены без обоснования, временных allowlist нет, `eval` только по allowlist
+  `ProxyGenerator`, `unserialize` с `allowed_classes`), drift API reference
   (`generate-api-reference.php` → `docs/reference/api` без изменений) и PHP-CS-Fixer
   `fix --dry-run --diff` для всего проекта;
 - `docs` — `mkdocs build --strict --config-file docs/mkdocs.yml` (ошибки ссылок/навигации валят job);

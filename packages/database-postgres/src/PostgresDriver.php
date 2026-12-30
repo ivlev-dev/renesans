@@ -36,11 +36,7 @@ final class PostgresDriver implements DriverInterface
 
         $loop ??= Coroutine::requireCurrent()->getLoop();
 
-        $host = $options->host;
-
-        if ($host === '') {
-            $host = (string) $options->getOption('host', '127.0.0.1');
-        }
+        $host = self::resolveHost($options);
 
         $port = $options->port > 0 ? $options->port : self::DEFAULT_PORT;
 
@@ -148,6 +144,25 @@ final class PostgresDriver implements DriverInterface
 
             throw $error;
         }
+    }
+
+    private static function resolveHost(ConnectionOptions $options): string
+    {
+        $optionHost = $options->getOption('host');
+
+        if ($optionHost !== null) {
+            if (!\is_string($optionHost) || \trim($optionHost) === '') {
+                throw new ConnectionException('Invalid PostgreSQL host option: expected a non-empty string');
+            }
+        }
+
+        if ($options->host === '' || $options->host === '127.0.0.1') {
+            if (\is_string($optionHost) && \trim($optionHost) !== '') {
+                return \trim($optionHost);
+            }
+        }
+
+        return $options->host !== '' ? $options->host : '127.0.0.1';
     }
 
     private static function resolveAddress(string $host, int $port, mixed $socketOption): string

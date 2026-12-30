@@ -22,7 +22,7 @@ final class CookieTest extends TestCase
         self::assertNull($cookie->maxAge);
         self::assertSame('/', $cookie->path);
         self::assertNull($cookie->domain);
-        self::assertFalse($cookie->secure);
+        self::assertTrue($cookie->secure);
         self::assertTrue($cookie->httpOnly);
         self::assertSame(SameSite::Lax, $cookie->sameSite);
         self::assertFalse($cookie->partitioned);
@@ -94,7 +94,26 @@ final class CookieTest extends TestCase
     public function testSameSiteNoneRequiresSecure(): void
     {
         $this->expectException(InvalidCookieException::class);
-        new Cookie('name', 'v', sameSite: SameSite::None);
+        new Cookie('name', 'v', secure: false, sameSite: SameSite::None);
+    }
+
+    public function testPartitionedRequiresSecure(): void
+    {
+        $cookie = new Cookie('name', 'v', secure: true, partitioned: true);
+        self::assertTrue($cookie->partitioned);
+        self::assertTrue($cookie->secure);
+
+        foreach ([
+            static fn () => new Cookie('name', 'v', secure: false, partitioned: true),
+            static fn () => (new Cookie('name', 'v', secure: true, partitioned: true))->withSecure(false),
+        ] as $case) {
+            try {
+                $case();
+                self::fail('Expected InvalidCookieException');
+            } catch (InvalidCookieException) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     public function testSameSiteNoneWithSecure(): void

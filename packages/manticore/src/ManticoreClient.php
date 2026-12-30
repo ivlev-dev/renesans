@@ -537,10 +537,10 @@ final class ManticoreClient
             return $id;
         }
 
-        if (is_string($id) && ctype_digit($id)) {
+        if (is_string($id) && $id !== '' && ctype_digit($id) && strlen($id) <= 19 && $id[0] !== '0') {
             $intId = (int) $id;
 
-            if ($intId > 0 && (string) $intId === ltrim($id, '0')) {
+            if ($intId > 0 && (string) $intId === $id) {
                 return $intId;
             }
         }

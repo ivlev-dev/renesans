@@ -29,7 +29,7 @@ final class Decoder
     /**
      * @return array<string, mixed>
      */
-    public static function decodeDocumentAt(string $bytes, int $offset, int $length): array
+    public static function decodeDocumentAt(string $bytes, int $offset, int $length, int $depth = 0): array
     {
         if ($length < 5) {
             throw new MongoException('BSON document is too short');
@@ -52,14 +52,18 @@ final class Decoder
             throw new MongoException('BSON document is missing its terminator');
         }
 
-        return self::decodeElements($bytes, $offset + 4, $end - 1);
+        return self::decodeElements($bytes, $offset + 4, $end - 1, $depth);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private static function decodeElements(string $bytes, int $offset, int $limit): array
+    private static function decodeElements(string $bytes, int $offset, int $limit, int $depth = 0): array
     {
+        if ($depth > Encoder::MAX_DEPTH) {
+            throw new MongoException('BSON document exceeds maximum nesting depth');
+        }
+
         $document = [];
 
         while ($offset < $limit) {
@@ -71,8 +75,8 @@ final class Decoder
             $document[$key] = match ($type) {
                 0x01 => self::decodeDouble($bytes, $offset, $limit),
                 0x02 => self::decodeString($bytes, $offset, $limit),
-                0x03 => self::decodeDocumentValue($bytes, $offset, $limit),
-                0x04 => self::decodeListValue($bytes, $offset, $limit),
+                0x03 => self::decodeDocumentValue($bytes, $offset, $limit, $depth + 1),
+                0x04 => self::decodeListValue($bytes, $offset, $limit, $depth + 1),
                 0x05 => self::decodeBinary($bytes, $offset, $limit),
                 0x06 => null,
                 0x07 => self::decodeObjectId($bytes, $offset, $limit),
@@ -80,9 +84,16 @@ final class Decoder
                 0x09 => self::decodeDateTime($bytes, $offset, $limit),
                 0x0A => null,
                 0x0B => self::decodeRegex($bytes, $offset, $limit),
+                0x0C => self::decodeDBPointer($bytes, $offset, $limit),
+                0x0D => new JavaScript(self::decodeString($bytes, $offset, $limit)),
+                0x0E => new Symbol(self::decodeString($bytes, $offset, $limit)),
+                0x0F => self::decodeJavaScriptWithScope($bytes, $offset, $limit, $depth + 1),
                 0x10 => self::decodeInt32($bytes, $offset, $limit),
                 0x11 => self::decodeTimestamp($bytes, $offset, $limit),
                 0x12 => self::decodeInt64($bytes, $offset, $limit),
+                0x13 => self::decodeDecimal128($bytes, $offset, $limit),
+                0x7F => new MaxKey(),
+                0xFF => new MinKey(),
                 default => throw new MongoException(\sprintf('Unsupported BSON type 0x%02X', $type)),
             };
         }
@@ -100,10 +111,10 @@ final class Decoder
     /**
      * @return list<mixed>
      */
-    private static function decodeListValue(string $bytes, int &$offset, int $limit): array
+    private static function decodeListValue(string $bytes, int &$offset, int $limit, int $depth = 0): array
     {
         /** @var array<array-key, mixed> $value */
-        $value = self::decodeDocumentValue($bytes, $offset, $limit);
+        $value = self::decodeDocumentValue($bytes, $offset, $limit, $depth);
 
         return \array_is_list($value) ? $value : \array_values($value);
     }
@@ -155,7 +166,7 @@ final class Decoder
     /**
      * @return array<string, mixed>
      */
-    private static function decodeDocumentValue(string $bytes, int &$offset, int $limit): array
+    private static function decodeDocumentValue(string $bytes, int &$offset, int $limit, int $depth = 0): array
     {
         self::assertBounds($offset, 4, $limit);
         $lengthParts = \unpack('V', $bytes, $offset);
@@ -180,13 +191,13 @@ final class Decoder
             throw new MongoException('BSON document is missing its terminator');
         }
 
-        $document = self::decodeElements($bytes, $offset + 4, $end - 1);
+        $document = self::decodeElements($bytes, $offset + 4, $end - 1, $depth);
         $offset = $end;
 
         return $document;
     }
 
-    private static function decodeBinary(string $bytes, int &$offset, int $limit): string
+    private static function decodeBinary(string $bytes, int &$offset, int $limit): Binary
     {
         self::assertBounds($offset, 4, $limit);
         $lengthParts = \unpack('V', $bytes, $offset);
@@ -202,11 +213,73 @@ final class Decoder
             throw new MongoException('BSON binary value exceeds document bounds');
         }
 
+        $subtype = \ord($bytes[$offset]);
         $offset++;
         $value = \substr($bytes, $offset, $length);
         $offset += $length;
 
-        return $value;
+        return new Binary($value, $subtype);
+    }
+
+    private static function decodeDecimal128(string $bytes, int &$offset, int $limit): Decimal128
+    {
+        self::assertBounds($offset, 16, $limit);
+        $value = \substr($bytes, $offset, 16);
+        $offset += 16;
+
+        return new Decimal128($value);
+    }
+
+    private static function decodeDBPointer(string $bytes, int &$offset, int $limit): DBPointer
+    {
+        $namespace = self::readCstring($bytes, $offset, $limit);
+        $id = self::decodeObjectId($bytes, $offset, $limit);
+
+        return new DBPointer($namespace, $id);
+    }
+
+    private static function decodeJavaScriptWithScope(string $bytes, int &$offset, int $limit, int $depth): JavaScript
+    {
+        self::assertBounds($offset, 4, $limit);
+        $totalParts = \unpack('V', $bytes, $offset);
+
+        if ($totalParts === false) {
+            throw new MongoException('Failed to decode BSON JavaScript scope length');
+        }
+
+        $total = (int) $totalParts[1];
+        $start = $offset + 4;
+        $end = $start + $total - 4;
+
+        if ($total < 4 || $end > $limit) {
+            throw new MongoException('BSON JavaScript scope exceeds document bounds');
+        }
+
+        $cursor = $start;
+        $code = self::decodeString($bytes, $cursor, $end);
+        self::assertBounds($cursor, 4, $end);
+        $scopeLengthParts = \unpack('V', $bytes, $cursor);
+
+        if ($scopeLengthParts === false) {
+            throw new MongoException('Failed to decode BSON JavaScript scope document length');
+        }
+
+        $scopeLength = (int) $scopeLengthParts[1];
+
+        if ($scopeLength < 5 || $cursor + $scopeLength > $end) {
+            throw new MongoException('Invalid BSON JavaScript scope document');
+        }
+
+        $scope = self::decodeDocumentAt($bytes, $cursor, $scopeLength, $depth);
+        $cursor += $scopeLength;
+
+        if ($cursor !== $end) {
+            throw new MongoException('BSON JavaScript scope has trailing data');
+        }
+
+        $offset = $end;
+
+        return new JavaScript($code, $scope);
     }
 
     private static function decodeObjectId(string $bytes, int &$offset, int $limit): ObjectId

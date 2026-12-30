@@ -24,12 +24,10 @@ final class StreamFactory implements StreamFactoryInterface
         if ($mode === '') {
             throw new InvalidArgumentException('Mode must not be empty');
         }
-        if (!is_file($filename) || !is_readable($filename)) {
-            throw new RuntimeException('File does not exist or is not readable: ' . $filename);
-        }
 
         // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $resource = @fopen($filename, $mode);
+
         if ($resource === false) {
             throw new RuntimeException('Unable to open file: ' . $filename);
         }

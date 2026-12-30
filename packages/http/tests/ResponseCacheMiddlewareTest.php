@@ -86,7 +86,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
     {
         $calls = 0;
         $middleware = new ResponseCacheMiddleware(new ResponseCacheOptions(defaultTtl: 0.02));
-        $handler = $this->handler(static fn (): ResponseInterface => new Response(200, [], 'value'), $calls);
+        $handler = $this->handler(static fn (): ResponseInterface => new Response(200, ['Cache-Control' => 'public'], 'value'), $calls);
 
         $middleware->process($this->request('GET', 'http://localhost/ttl'), $handler);
         $middleware->process($this->request('GET', 'http://localhost/ttl'), $handler);
@@ -107,7 +107,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
         $middleware = new ResponseCacheMiddleware(new ResponseCacheOptions(defaultTtl: 0.02));
         $handler = $this->handler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
-            ['Vary' => 'Accept-Encoding'],
+            ['Vary' => 'Accept-Encoding', 'Cache-Control' => 'public'],
             'encode:' . $request->getHeaderLine('Accept-Encoding'),
         ), $calls);
 
@@ -177,7 +177,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
         $middleware = new ResponseCacheMiddleware();
         $handler = $this->handler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
-            ['Vary' => 'Accept-Encoding, Accept-Language'],
+            ['Vary' => 'Accept-Encoding, Accept-Language', 'Cache-Control' => 'public'],
             'encoding:' . $request->getHeaderLine('Accept-Encoding') . '|lang:' . $request->getHeaderLine('Accept-Language'),
         ), $calls);
 
@@ -200,7 +200,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
     {
         $calls = 0;
         $middleware = new ResponseCacheMiddleware();
-        $handler = $this->handler(static fn (): ResponseInterface => new Response(200, [], 'secret'), $calls);
+        $handler = $this->handler(static fn (): ResponseInterface => new Response(200, ['Cache-Control' => 'public'], 'secret'), $calls);
 
         $auth = $middleware->process($this->request('GET', 'http://localhost/a', ['Authorization' => 'Bearer token']), $handler);
         $auth2 = $middleware->process($this->request('GET', 'http://localhost/a', ['Authorization' => 'Bearer token']), $handler);
@@ -218,7 +218,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
             bypassWithAuthorization: false,
             bypassWithCookie: false,
         ));
-        $allowedHandler = $this->handler(static fn (): ResponseInterface => new Response(200, [], 'allowed'), $allowedCalls);
+        $allowedHandler = $this->handler(static fn (): ResponseInterface => new Response(200, ['Cache-Control' => 'public'], 'allowed'), $allowedCalls);
         $allowed->process($this->request('GET', 'http://localhost/a', ['Authorization' => 'Bearer token']), $allowedHandler);
         $allowedHit = $allowed->process($this->request('GET', 'http://localhost/a', ['Authorization' => 'Bearer token']), $allowedHandler);
         $this->assertSame('HIT', $allowedHit->getHeaderLine('X-Cache'));
@@ -234,7 +234,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
             $path = $request->getUri()->getPath();
 
             if ($path === '/large') {
-                return new Response(200, [], '01234567890');
+                return new Response(200, ['Cache-Control' => 'public'], '01234567890');
             }
 
             if ($path === '/stream') {
@@ -242,10 +242,10 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
                     yield 'stream';
                 });
 
-                return new Response(200, [], $body);
+                return new Response(200, ['Cache-Control' => 'public'], $body);
             }
 
-            return new Response(200, [], 'small');
+            return new Response(200, ['Cache-Control' => 'public'], 'small');
         }, $calls);
 
         foreach (['/a', '/b', '/c', '/a'] as $path) {
@@ -271,7 +271,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
         $postMiddleware = new ResponseCacheMiddleware();
         $postHandler = $this->handler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
-            [],
+            ['Cache-Control' => 'public'],
             $request->getMethod(),
         ), $postCalls);
         $post = $postMiddleware->process($this->request('POST', 'http://localhost/post'), $postHandler);
@@ -282,7 +282,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
 
         $methodCalls = 0;
         $methodMiddleware = new ResponseCacheMiddleware(new ResponseCacheOptions(cacheableMethods: ['GET', 'POST']));
-        $methodHandler = $this->handler(static fn (): ResponseInterface => new Response(200, [], 'post-ok'), $methodCalls);
+        $methodHandler = $this->handler(static fn (): ResponseInterface => new Response(200, ['Cache-Control' => 'public'], 'post-ok'), $methodCalls);
         $methodMiddleware->process($this->request('POST', 'http://localhost/p'), $methodHandler);
         $methodHit = $methodMiddleware->process($this->request('POST', 'http://localhost/p'), $methodHandler);
         $this->assertSame('HIT', $methodHit->getHeaderLine('X-Cache'));
@@ -301,7 +301,7 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
                 return new Response(304, ['ETag' => '"x"']);
             }
 
-            return new Response(200, [], $request->getMethod() . ':' . $request->getUri()->getQuery());
+            return new Response(200, ['Cache-Control' => 'public'], $request->getMethod() . ':' . $request->getUri()->getQuery());
         }, $calls);
 
         $middleware->process($this->request('GET', 'http://localhost/item?x=1'), $handler);
@@ -325,9 +325,109 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
 
         $noHeaderCalls = 0;
         $noHeader = new ResponseCacheMiddleware(new ResponseCacheOptions(addXCacheHeader: false));
-        $noHeaderHandler = $this->handler(static fn (): ResponseInterface => new Response(200, [], 'ok'), $noHeaderCalls);
+        $noHeaderHandler = $this->handler(static fn (): ResponseInterface => new Response(200, ['Cache-Control' => 'public'], 'ok'), $noHeaderCalls);
         $response = $noHeader->process($this->request('GET', 'http://localhost/x'), $noHeaderHandler);
         $this->assertFalse($response->hasHeader('X-Cache'));
+    }
+
+    #[Test]
+    public function setCookieAndExplicitCacheabilityAreRespected(): void
+    {
+        $calls = 0;
+        $ignored = 0;
+        $middleware = new ResponseCacheMiddleware(new ResponseCacheOptions());
+        $handler = $this->handler(static function (ServerRequestInterface $request) use (&$calls): ResponseInterface {
+            $calls++;
+
+            return new Response(200, [
+                'Content-Type' => 'text/plain',
+                'Cache-Control' => 'public, max-age=60',
+                'Set-Cookie' => 'session=' . $calls . '; Path=/',
+            ], 'session-response-' . $calls);
+        }, $ignored);
+
+        $first = $middleware->process($this->request('GET', 'http://localhost/session'), $handler);
+        $second = $middleware->process($this->request('GET', 'http://localhost/session'), $handler);
+
+        $this->assertSame('MISS', $first->getHeaderLine('X-Cache'));
+        $this->assertSame('MISS', $second->getHeaderLine('X-Cache'));
+        $this->assertSame('session=1; Path=/', $first->getHeaderLine('Set-Cookie'));
+        $this->assertSame('session=2; Path=/', $second->getHeaderLine('Set-Cookie'));
+        $this->assertSame('session-response-2', (string) $second->getBody());
+        $this->assertSame(2, $calls);
+
+        $untaggedCalls = 0;
+        $untagged = new ResponseCacheMiddleware();
+        $untaggedHandler = $this->handler(
+            static fn (): ResponseInterface => new Response(200, [], 'untagged'),
+            $untaggedCalls,
+        );
+        $untaggedFirst = $untagged->process($this->request('GET', 'http://localhost/untagged'), $untaggedHandler);
+        $untaggedSecond = $untagged->process($this->request('GET', 'http://localhost/untagged'), $untaggedHandler);
+        $this->assertSame('MISS', $untaggedFirst->getHeaderLine('X-Cache'));
+        $this->assertSame('MISS', $untaggedSecond->getHeaderLine('X-Cache'));
+        $this->assertSame(2, $untaggedCalls);
+
+        $legacy = new ResponseCacheMiddleware(new ResponseCacheOptions(requireExplicitCacheability: false));
+        $legacyFirst = $legacy->process($this->request('GET', 'http://localhost/legacy'), $untaggedHandler);
+        $legacySecond = $legacy->process($this->request('GET', 'http://localhost/legacy'), $untaggedHandler);
+        $this->assertSame('MISS', $legacyFirst->getHeaderLine('X-Cache'));
+        $this->assertSame('HIT', $legacySecond->getHeaderLine('X-Cache'));
+    }
+
+    #[Test]
+    public function hostHeaderParticipatesInCacheKey(): void
+    {
+        $calls = 0;
+        $middleware = new ResponseCacheMiddleware(new ResponseCacheOptions());
+        $handler = $this->handler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
+            200,
+            ['Cache-Control' => 'public, max-age=60'],
+            'host:' . $request->getHeaderLine('Host'),
+        ), $calls);
+
+        $tenantB = $middleware->process(
+            $this->request('GET', 'http://tenant-a.example/path', ['Host' => 'tenant-b.example']),
+            $handler,
+        );
+        $tenantA = $middleware->process(
+            $this->request('GET', 'http://tenant-a.example/path', ['Host' => 'tenant-a.example']),
+            $handler,
+        );
+        $tenantBHit = $middleware->process(
+            $this->request('GET', 'http://tenant-a.example/path', ['Host' => 'tenant-b.example']),
+            $handler,
+        );
+
+        $this->assertSame('host:tenant-b.example', (string) $tenantB->getBody());
+        $this->assertSame('host:tenant-a.example', (string) $tenantA->getBody());
+        $this->assertSame('HIT', $tenantBHit->getHeaderLine('X-Cache'));
+        $this->assertSame('host:tenant-b.example', (string) $tenantBHit->getBody());
+        $this->assertSame(2, $calls);
+    }
+
+    #[Test]
+    public function lyingBodySizeDoesNotLeaveResponseBodyConsumed(): void
+    {
+        $middleware = new ResponseCacheMiddleware(new ResponseCacheOptions(
+            maxEntries: 4,
+            maxBodyBytes: 5,
+        ));
+        $calls = 0;
+        $body = 'this-is-much-longer-than-five';
+        $handler = $this->handler(static fn (): ResponseInterface => new Response(
+            200,
+            ['Cache-Control' => 'public, max-age=60'],
+            new FakeSizeStream($body, 3),
+        ), $calls);
+
+        $response = $middleware->process($this->request('GET', 'http://localhost/lying'), $handler);
+        $this->assertSame('MISS', $response->getHeaderLine('X-Cache'));
+        $this->assertSame($body, (string) $response->getBody());
+        $second = $middleware->process($this->request('GET', 'http://localhost/lying'), $handler);
+        $this->assertSame('MISS', $second->getHeaderLine('X-Cache'));
+        $this->assertSame($body, (string) $second->getBody());
+        $this->assertSame(2, $calls);
     }
 
     #[Test]
@@ -358,5 +458,106 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
         });
 
         $this->assertSame(1, $calls);
+    }
+}
+
+final class FakeSizeStream implements \Psr\Http\Message\StreamInterface
+{
+    private int $position = 0;
+
+    private bool $closed = false;
+
+    public function __construct(
+        private readonly string $content,
+        private readonly int $reportedSize,
+    ) {
+    }
+
+    public function __toString(): string
+    {
+        return $this->content;
+    }
+
+    public function close(): void
+    {
+        $this->closed = true;
+    }
+
+    public function detach()
+    {
+        $this->close();
+
+        return null;
+    }
+
+    public function getSize(): int
+    {
+        return $this->reportedSize;
+    }
+
+    public function tell(): int
+    {
+        return $this->position;
+    }
+
+    public function eof(): bool
+    {
+        return $this->position >= \strlen($this->content);
+    }
+
+    public function isSeekable(): bool
+    {
+        return true;
+    }
+
+    public function seek(int $offset, int $whence = \SEEK_SET): void
+    {
+        $this->position = match ($whence) {
+            \SEEK_SET => $offset,
+            \SEEK_CUR => $this->position + $offset,
+            \SEEK_END => \strlen($this->content) + $offset,
+            default => throw new \RuntimeException('Invalid seek whence'),
+        };
+    }
+
+    public function rewind(): void
+    {
+        $this->position = 0;
+    }
+
+    public function isWritable(): bool
+    {
+        return false;
+    }
+
+    public function write(string $string): int
+    {
+        throw new \RuntimeException('Not writable');
+    }
+
+    public function isReadable(): bool
+    {
+        return !$this->closed;
+    }
+
+    public function read(int $length): string
+    {
+        $chunk = \substr($this->content, $this->position, $length);
+        $this->position += \strlen($chunk);
+
+        return $chunk;
+    }
+
+    public function getContents(): string
+    {
+        $chunk = \substr($this->content, $this->position);
+        $this->position = \strlen($this->content);
+
+        return $chunk;
+    }
+
+    public function getMetadata(?string $key = null)
+    {
+        return $key === null ? [] : null;
     }
 }

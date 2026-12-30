@@ -6,8 +6,12 @@ namespace Renesans\Auth\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Renesans\Auth\ApiTokenManager;
+use Renesans\Auth\ApiTokenOptions;
 use Renesans\Auth\GenericUser;
+use Renesans\Auth\InMemoryApiTokenStore;
 use Renesans\Auth\InMemoryPasswordResetStore;
+use Renesans\Auth\InMemoryRememberTokenStore;
 use Renesans\Auth\InMemoryUserProvider;
 use Renesans\Auth\PasswordAuthenticator;
 use Renesans\Auth\PasswordResetException;
@@ -15,7 +19,12 @@ use Renesans\Auth\PasswordResetManager;
 use Renesans\Auth\PasswordResetOptions;
 use Renesans\Auth\PasswordResetStoreInterface;
 use Renesans\Auth\PasswordResetToken;
+use Renesans\Auth\RememberMeManager;
+use Renesans\Auth\RememberMeOptions;
 use Renesans\Auth\Tests\Support\AuthTestSupport;
+use Renesans\Password\PasswordAlgorithm;
+use Renesans\Password\PasswordHasher;
+use Renesans\Password\PasswordHasherOptions;
 use Renesans\Password\PasswordPolicy;
 use Renesans\Password\PasswordPolicyException;
 
@@ -236,6 +245,102 @@ final class PasswordResetManagerTest extends TestCase
         self::assertNotNull($knownStore->findByTokenHash($knownResult->token->tokenHash));
         self::assertSame($knownResult->expiresAt(), $unknownResult->expiresAt());
         self::assertNotSame('', $unknownResult->plainToken);
+    }
+
+    #[Test]
+    public function resetRevokesRegisterdSessionsRememberTokensAndApiTokens(): void
+    {
+        $hasher = $this->fastHasher();
+        $provider = new InMemoryUserProvider();
+        $provider->add(
+            new GenericUser('u-1', $hasher->hash('OldPass123'), ['user'], [], ['email' => 'alice@example.com']),
+            ['email' => 'alice@example.com'],
+        );
+        $rememberStore = new InMemoryRememberTokenStore();
+        $rememberMe = new RememberMeManager($rememberStore, $provider, new RememberMeOptions(lifetime: 3600));
+        $apiTokenStore = new InMemoryApiTokenStore();
+        $apiTokens = new ApiTokenManager($apiTokenStore, new ApiTokenOptions(defaultTtl: 3600));
+        $issued = $apiTokens->issue('u-1', 'CLI', ['posts.read']);
+        $revokedSessionUsers = [];
+        $manager = new PasswordResetManager(
+            new InMemoryPasswordResetStore(),
+            $provider,
+            $hasher,
+            new PasswordPolicy(minLength: 8),
+            new PasswordResetOptions(ttl: 600),
+            static fn (): int => 1000,
+            null,
+            [
+                static function (string $userId) use ($rememberMe): void {
+                    $rememberMe->clearForUser($userId);
+                },
+                static function (string $userId) use ($apiTokens): void {
+                    $apiTokens->revokeAllForUser($userId);
+                },
+                static function (string $userId) use (&$revokedSessionUsers): void {
+                    $revokedSessionUsers[] = $userId;
+                },
+            ],
+        );
+        $user = $provider->retrieveById('u-1');
+        self::assertNotNull($user);
+        $rememberMe->login(new \Renesans\Http\Message\ServerRequest('GET', 'https://example.com/'), $user);
+        self::assertNotNull($apiTokens->find($issued->plainToken));
+
+        $requested = $manager->request('u-1');
+        self::assertNotNull($manager->resetPassword($requested->plainToken, 'NewPass123'));
+
+        self::assertSame(['u-1'], $revokedSessionUsers);
+        self::assertSame(0, $rememberStore->count());
+        self::assertNull($apiTokens->find($issued->plainToken));
+        self::assertTrue($apiTokenStore->all()[0]->isRevoked());
+    }
+
+    #[Test]
+    public function defaultPolicyUsesHasherAlgorithmAndRejectsBcryptOverflow(): void
+    {
+        $bcrypt = new PasswordHasher(new PasswordHasherOptions(
+            algorithm: PasswordAlgorithm::Bcrypt,
+            bcryptCost: 4,
+        ));
+        $provider = new InMemoryUserProvider();
+        $provider->add(new GenericUser('u-1', $bcrypt->hash('OldPass123')), ['email' => 'alice@example.com']);
+        $store = new InMemoryPasswordResetStore();
+        $manager = new PasswordResetManager(
+            $store,
+            $provider,
+            $bcrypt,
+            null,
+            new PasswordResetOptions(ttl: 600),
+            static fn (): int => 1000,
+        );
+        $requested = $manager->request('u-1');
+
+        try {
+            $manager->resetPassword($requested->plainToken, str_repeat('Aa1', 30));
+            self::fail('Expected PasswordPolicyException');
+        } catch (PasswordPolicyException $exception) {
+            self::assertStringContainsString('72', implode(' ', $exception->getErrors()));
+        }
+
+        self::assertNotNull($manager->resetPassword($requested->plainToken, 'A1' . str_repeat('b', 70)));
+        self::assertSame(0, $store->count());
+    }
+
+    #[Test]
+    public function rejectsInvalidRevokerConfiguration(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new PasswordResetManager(
+            new InMemoryPasswordResetStore(),
+            $this->provider,
+            $this->fastHasher(),
+            null,
+            new PasswordResetOptions(),
+            null,
+            null,
+            ['not-callable'],
+        );
     }
 
 }

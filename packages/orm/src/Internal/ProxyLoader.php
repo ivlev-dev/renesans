@@ -15,6 +15,8 @@ use WeakReference;
  */
 final class ProxyLoader
 {
+    private const QUERY_CHUNK_SIZE = 500;
+
     /** @var array<string, array{metadata: ClassMetadata, proxies: array<string, array{proxy: WeakReference<object>, values: array<string, mixed>}>}> */
     private array $pendingProxies = [];
 
@@ -94,7 +96,7 @@ final class ProxyLoader
         }
 
         if (count($metadata->idProperties) !== 1) {
-            foreach ($entries as $entry) {
+            foreach ($entries as $entryKey => $entry) {
                 $proxy = $entry['proxy']->get();
 
                 if ($proxy === null) {
@@ -105,6 +107,8 @@ final class ProxyLoader
 
                 if ($row !== null) {
                     $this->hydrateProxyInstance($proxy, $metadata, $row);
+                } else {
+                    $this->entityManager->getUnitOfWork()->forgetProxy($proxy, (string) $entryKey);
                 }
             }
 
@@ -121,25 +125,34 @@ final class ProxyLoader
         }
 
         $driver = $this->entityManager->driverName();
-        $placeholders = implode(', ', array_fill(0, count($paramsByKey), '?'));
-        $sql = $this->entityManager->findBaseSql($metadata)
-            . ' WHERE r.' . SqlHelper::quoteColumn($idMetadata->columnName, $driver)
-            . ' IN (' . $placeholders . ')';
-        $rows = $this->entityManager->getConnection()->query($sql, array_values($paramsByKey))->rows();
+        $softColumn = $metadata->getSoftDeleteColumnName();
         $rowsByKey = [];
 
-        foreach ($rows as $row) {
-            $rowValues = $this->hydrator->rowIdentifierValues($metadata, $row);
+        foreach (array_chunk($paramsByKey, self::QUERY_CHUNK_SIZE, true) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+            $sql = $this->entityManager->findBaseSql($metadata)
+                . ' WHERE r.' . SqlHelper::quoteColumn($idMetadata->columnName, $driver)
+                . ' IN (' . $placeholders . ')';
 
-            if ($rowValues === []) {
-                continue;
+            if ($softColumn !== null) {
+                $sql .= ' AND r.' . SqlHelper::quoteColumn($softColumn, $driver) . ' IS NULL';
             }
 
-            $param = TypeConverter::toDatabase($rowValues[$idProperty] ?? null, $idMetadata->type);
-            $rowsByKey[AssociationKey::associationParameterKey($param)] = $row;
+            $rows = $this->entityManager->getConnection()->query($sql, array_values($chunk))->rows();
+
+            foreach ($rows as $row) {
+                $rowValues = $this->hydrator->rowIdentifierValues($metadata, $row);
+
+                if ($rowValues === []) {
+                    continue;
+                }
+
+                $param = TypeConverter::toDatabase($rowValues[$idProperty] ?? null, $idMetadata->type);
+                $rowsByKey[AssociationKey::associationParameterKey($param)] = $row;
+            }
         }
 
-        foreach ($entries as $entry) {
+        foreach ($entries as $entryKey => $entry) {
             $proxy = $entry['proxy']->get();
 
             if ($proxy === null) {
@@ -150,6 +163,8 @@ final class ProxyLoader
             $row = $rowsByKey[AssociationKey::associationParameterKey($param)] ?? null;
 
             if ($row === null) {
+                $this->entityManager->getUnitOfWork()->forgetProxy($proxy, (string) $entryKey);
+
                 continue;
             }
 

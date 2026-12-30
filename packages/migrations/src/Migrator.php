@@ -63,7 +63,15 @@ final class Migrator
      */
     public function wipe(): array
     {
-        return (new SchemaWiper($this->connection))->wipe();
+        return CoroutineRunner::run(function (): array {
+            $this->acquireLock();
+
+            try {
+                return (new SchemaWiper($this->connection))->wipe();
+            } finally {
+                $this->releaseLock();
+            }
+        });
     }
 
     /**
@@ -79,7 +87,7 @@ final class Migrator
             try {
                 (new SchemaWiper($this->connection))->wipe();
 
-                return $this->migrateInternal(null, false);
+                return $this->migrateInternal(null, false, true);
             } finally {
                 $this->releaseLock();
             }
@@ -103,10 +111,18 @@ final class Migrator
      */
     public function refresh(): array
     {
-        return CoroutineRunner::run(fn (): array => array_merge(
-            $this->resetInternal(),
-            $this->migrateInternal(null, false),
-        ));
+        return CoroutineRunner::run(function (): array {
+            $this->acquireLock();
+
+            try {
+                return array_merge(
+                    $this->resetInternal(true),
+                    $this->migrateInternal(null, false, true),
+                );
+            } finally {
+                $this->releaseLock();
+            }
+        });
     }
 
     /**
@@ -207,7 +223,7 @@ final class Migrator
     /**
      * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
      */
-    private function migrateInternal(?int $limit, bool $dryRun): array
+    private function migrateInternal(?int $limit, bool $dryRun, bool $lockHeld = false): array
     {
         $migrations = $this->loader->load();
         $pending = $this->pendingVersions($migrations);
@@ -249,7 +265,9 @@ final class Migrator
             return $records;
         }
 
-        $this->acquireLock();
+        if (!$lockHeld) {
+            $this->acquireLock();
+        }
 
         try {
             $this->repository->ensureTable();
@@ -324,7 +342,9 @@ final class Migrator
 
             return $records;
         } finally {
-            $this->releaseLock();
+            if (!$lockHeld) {
+                $this->releaseLock();
+            }
         }
     }
 
@@ -343,9 +363,9 @@ final class Migrator
     /**
      * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
      */
-    private function resetInternal(): array
+    private function resetInternal(bool $lockHeld = false): array
     {
-        return $this->rollbackRecords(fn (): array => $this->resetCandidates(), false);
+        return $this->rollbackRecords(fn (): array => $this->resetCandidates(), false, $lockHeld);
     }
 
     /**
@@ -364,7 +384,7 @@ final class Migrator
      * @param callable(): list<array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}> $candidateProvider
      * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
      */
-    private function rollbackRecords(callable $candidateProvider, bool $dryRun): array
+    private function rollbackRecords(callable $candidateProvider, bool $dryRun, bool $lockHeld = false): array
     {
         $targets = $this->buildRollbackTargets($candidateProvider());
 
@@ -397,7 +417,9 @@ final class Migrator
             return $result;
         }
 
-        $this->acquireLock();
+        if (!$lockHeld) {
+            $this->acquireLock();
+        }
 
         try {
             $targets = $this->buildRollbackTargets($candidateProvider());
@@ -460,7 +482,9 @@ final class Migrator
 
             return $result;
         } finally {
-            $this->releaseLock();
+            if (!$lockHeld) {
+                $this->releaseLock();
+            }
         }
     }
 

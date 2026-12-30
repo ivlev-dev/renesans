@@ -377,13 +377,9 @@ final class MetadataBuilder
         }
 
         $rawTypes = SourceTypeResolver::methodSignatureTypes($constructor);
-        foreach ($constructor->getParameters() as $position => $parameter) {
-            if ($parameter->getName() === $property->getName()) {
-                return $rawTypes['parameters'][$position] ?? null;
-            }
-        }
+        $position = $rawTypes['parameterNames'][$property->getName()] ?? null;
 
-        return null;
+        return $position === null ? null : ($rawTypes['parameters'][$position] ?? null);
     }
 
     private static function referencesClass(?ReflectionType $type, string $classLower, ?string $parentLower): bool

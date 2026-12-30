@@ -122,12 +122,12 @@ final class InMemoryRateLimitStore implements RateLimitStoreInterface
         $resultUsed = $allowed && $consume ? $used + $rule->cost : $used;
 
         if ($consume) {
-            if ($storedWindow !== null && $storedWindow !== $windowStart && !$allowed) {
-                unset($this->fixedUsed[$key], $this->fixedWindow[$key], $this->fixedExpiry[$key]);
-            } else {
+            if ($allowed) {
                 $this->fixedUsed[$key] = $resultUsed;
                 $this->fixedWindow[$key] = $windowStart;
                 $this->fixedExpiry[$key] = $resetAt;
+            } elseif ($storedWindow !== null && $storedWindow !== $windowStart) {
+                unset($this->fixedUsed[$key], $this->fixedWindow[$key], $this->fixedExpiry[$key]);
             }
         }
 
@@ -163,10 +163,6 @@ final class InMemoryRateLimitStore implements RateLimitStoreInterface
                 $oldest = $state['entries'][$state['head']][0];
             } elseif ($used === 0) {
                 unset($this->sliding[$key]);
-            } elseif ($state !== null) {
-                $latest = $state['entries'][\count($state['entries']) - 1][0];
-                $state['expiresAt'] = $latest + $rule->decaySeconds;
-                $this->sliding[$key] = $state;
             }
         }
 
@@ -315,7 +311,7 @@ final class InMemoryRateLimitStore implements RateLimitStoreInterface
             $retryAfter = \max(1, (int) \ceil(($rule->cost - $tokens) * $rule->decaySeconds / $rule->maxAttempts));
         }
 
-        if ($consume) {
+        if ($consume && $allowed) {
             $this->tokenTokens[$key] = $tokens;
             $this->tokenTimestamps[$key] = $now;
             $this->tokenExpiry[$key] = $now + $rule->decaySeconds;

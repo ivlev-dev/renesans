@@ -12,6 +12,7 @@ use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Client\HttpClient;
 use Renesans\Webhooks\SafeWebhookHttpClientInterface;
 use Renesans\Webhooks\SafeWebhookUrlPolicy;
+use Renesans\Webhooks\WebhookAddressFilteringHttpClientInterface;
 use Renesans\Webhooks\WebhookAddressPolicyInterface;
 use Renesans\Webhooks\WebhookUrlPolicyInterface;
 use Throwable;
@@ -61,6 +62,30 @@ final class WebhookHttpTransport implements ClientInterface, SafeWebhookHttpClie
                 . 'or explicitly opt in with allowUnsafeRedirectingClient: true (unsafe, development only).',
                 get_debug_type($client),
             ));
+        }
+
+        if ($client instanceof WebhookAddressFilteringHttpClientInterface) {
+            $filtered = $client->withAddressFilter(self::addressFilter($urlPolicy));
+
+            if (!$filtered instanceof SafeWebhookHttpClientInterface) {
+                throw new InvalidArgumentException('Webhook address-filtering client must remain a safe non-redirecting client.');
+            }
+
+            $this->client = $filtered;
+            $this->ownedClient = null;
+
+            return;
+        }
+
+        if (
+            $urlPolicy instanceof SafeWebhookUrlPolicy
+            && !$urlPolicy->resolvesDns()
+            && !$urlPolicy->allowsPrivate()
+            && !$allowUnsafeRedirectingClient
+        ) {
+            throw new InvalidArgumentException(
+                'Custom webhook HTTP clients require DNS resolution or an explicit address filter policy when resolve_dns is disabled.',
+            );
         }
 
         $this->client = $client;

@@ -11,6 +11,8 @@ use Renesans\Jwt\Exception\UnsupportedAlgorithmException;
 
 final class EdDsaKey implements KeyInterface
 {
+    private const OID_ED25519 = "\x2b\x65\x70";
+
     private readonly ?string $secretKey;
 
     private readonly string $publicKey;
@@ -171,7 +173,11 @@ final class EdDsaKey implements KeyInterface
 
         $algorithmChildren = Asn1::children($children[1]['value']);
 
-        if (count($algorithmChildren) !== 1 || $algorithmChildren[0]['tag'] !== 0x06) {
+        if (
+            count($algorithmChildren) !== 1
+            || $algorithmChildren[0]['tag'] !== 0x06
+            || $algorithmChildren[0]['value'] !== self::OID_ED25519
+        ) {
             throw new JwtException('Invalid Ed25519 private key algorithm');
         }
 
@@ -209,6 +215,16 @@ final class EdDsaKey implements KeyInterface
 
         if (count($children) !== 2 || $children[0]['tag'] !== 0x30 || $children[1]['tag'] !== 0x03) {
             throw new JwtException('Invalid Ed25519 public key structure');
+        }
+
+        $algorithmChildren = Asn1::children($children[0]['value']);
+
+        if (
+            count($algorithmChildren) !== 1
+            || $algorithmChildren[0]['tag'] !== 0x06
+            || $algorithmChildren[0]['value'] !== self::OID_ED25519
+        ) {
+            throw new JwtException('Invalid Ed25519 public key algorithm');
         }
 
         $bitString = $children[1]['value'];

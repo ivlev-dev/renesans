@@ -4,7 +4,15 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\OAuth2\Client`, `Renesans\OAuth2\Client\Exception`. Публичных типов: 26.
+Namespace: `Renesans\OAuth2\Client`, `Renesans\OAuth2\Client\Exception`. Публичных типов: 32.
+
+## `Renesans\OAuth2\Client\AddressFilteringHttpClientInterface`
+
+**interface** · namespace `Renesans\OAuth2\Client`
+
+**Methods**
+
+- `public function withAddressFilter(Closure $addressFilter): Psr\Http\Client\ClientInterface`
 
 ## `Renesans\OAuth2\Client\AuthorizationRequest`
 
@@ -212,7 +220,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\OAuth2\Client`
 
-- Реализует: `Renesans\OAuth2\Client\AuthorizationStateStoreInterface`
+- Реализует: `Renesans\OAuth2\Client\AuthorizationStateStoreInterface`, `Renesans\OAuth2\Client\PeekableAuthorizationStateStoreInterface`
 
 **Methods**
 
@@ -220,6 +228,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function cleanup(?int $now = null): int`
 - `public function consume(string $state, ?int $now = null): ?Renesans\OAuth2\Client\AuthorizationState`
 - `public function count(?int $now = null): int`
+- `public function peek(string $state, ?int $now = null): ?Renesans\OAuth2\Client\AuthorizationState`
 - `public function save(Renesans\OAuth2\Client\AuthorizationState $state): void`
 
 ## `Renesans\OAuth2\Client\InMemoryTokenStore`
@@ -234,6 +243,17 @@ _Публичных членов, объявленных в этом типе, �
 - `public function get(string $key = 'default'): ?Renesans\OAuth2\Client\OAuth2Token`
 - `public function has(string $key = 'default'): bool`
 - `public function save(Renesans\OAuth2\Client\OAuth2Token $token, string $key = 'default'): void`
+
+## `Renesans\OAuth2\Client\InProcessRefreshLock`
+
+**final class** · namespace `Renesans\OAuth2\Client`
+
+- Реализует: `Renesans\OAuth2\Client\RefreshLockInterface`
+
+**Methods**
+
+- `public function acquire(string $key, int $timeoutSeconds): bool`
+- `public function release(string $key): void`
 
 ## `Renesans\OAuth2\Client\JarmResponse`
 
@@ -253,13 +273,19 @@ _Публичных членов, объявленных в этом типе, �
 - `public static function extractResponseParameter(array $parameters): string`
 - `public static function verify(string $jwt, Renesans\Jwt\Key\KeySet $keys, string $issuer, string $clientId, int $now, int $leeway = 30): Renesans\OAuth2\Client\JarmResponse`
 
+## `Renesans\OAuth2\Client\NonRedirectingHttpClientInterface`
+
+**interface** · namespace `Renesans\OAuth2\Client`
+
+_Публичных членов, объявленных в этом типе, нет._
+
 ## `Renesans\OAuth2\Client\OAuth2Client`
 
 **final class** · namespace `Renesans\OAuth2\Client`
 
 **Methods**
 
-- `public function __construct(Renesans\OAuth2\Client\OAuth2ClientOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\AuthorizationStateStoreInterface $stateStore = null, ?Renesans\OAuth2\Client\TokenStoreInterface $tokenStore = null, ?Closure $clock = null)`
+- `public function __construct(Renesans\OAuth2\Client\OAuth2ClientOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\AuthorizationStateStoreInterface $stateStore = null, ?Renesans\OAuth2\Client\TokenStoreInterface $tokenStore = null, ?Closure $clock = null, ?Renesans\OAuth2\Client\RefreshLockInterface $refreshLock = null)`
 - `public function clientCredentials(?array $scopes = null): Renesans\OAuth2\Client\OAuth2Token`
 - `public function createAuthorizationUrl(?array $scopes = null, ?string $state = null, ?string $nonce = null, bool $usePkce = true, ?array $extraParams = []): Renesans\OAuth2\Client\AuthorizationRequest`
 - `public function createPushedAuthorizationRequest(?array $scopes = null, ?string $state = null, ?string $nonce = null, bool $usePkce = true, ?array $extraParams = []): Renesans\OAuth2\Client\PushedAuthorizationRequest`
@@ -300,6 +326,8 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?string $revocationEndpoint`
 - `public readonly array $defaultHeaders`
 - `public readonly array $scopes`
+- `public readonly bool $allowInsecureHttp`
+- `public readonly bool $allowUnsafeRedirectingClient`
 - `public readonly int $leeway`
 - `public readonly string $authorizationEndpoint`
 - `public readonly string $clientId`
@@ -308,7 +336,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $clientId, ?string $clientSecret, ?string $redirectUri, string $authorizationEndpoint, string $tokenEndpoint, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, array $scopes = [], ?string $tokenEndpointAuthMethod = null, array $defaultHeaders = [], int $leeway = 30, ?Closure $clock = null, ?Renesans\Jwt\Key\KeyInterface $dpopKey = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null)`
+- `public function __construct(string $clientId, ?string $clientSecret, ?string $redirectUri, string $authorizationEndpoint, string $tokenEndpoint, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, array $scopes = [], ?string $tokenEndpointAuthMethod = null, array $defaultHeaders = [], int $leeway = 30, ?Closure $clock = null, ?Renesans\Jwt\Key\KeyInterface $dpopKey = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, bool $allowInsecureHttp = false, bool $allowUnsafeRedirectingClient = false)`
 - `public function now(): int`
 - `public function withLeeway(int $leeway): Renesans\OAuth2\Client\OAuth2ClientOptions`
 - `public function withRedirectUri(?string $redirectUri): Renesans\OAuth2\Client\OAuth2ClientOptions`
@@ -340,6 +368,16 @@ _Публичных членов, объявленных в этом типе, �
 - `public function withRefreshToken(?string $refreshToken): Renesans\OAuth2\Client\OAuth2Token`
 - `public function withScopes(array $scopes): Renesans\OAuth2\Client\OAuth2Token`
 - `public function withTokens(string $accessToken, ?string $refreshToken = null, ?int $expiresAt = null, ?string $tokenType = null, ?array $scopes = null, ?array $rawResponse = null): Renesans\OAuth2\Client\OAuth2Token`
+
+## `Renesans\OAuth2\Client\PeekableAuthorizationStateStoreInterface`
+
+**interface** · namespace `Renesans\OAuth2\Client`
+
+- Расширяет интерфейсы: `Renesans\OAuth2\Client\AuthorizationStateStoreInterface`
+
+**Methods**
+
+- `public function peek(string $state, ?int $now = null): ?Renesans\OAuth2\Client\AuthorizationState`
 
 ## `Renesans\OAuth2\Client\Pkce`
 
@@ -375,13 +413,14 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\OAuth2\Client`
 
-- Реализует: `Renesans\OAuth2\Client\AuthorizationStateStoreInterface`
+- Реализует: `Renesans\OAuth2\Client\AuthorizationStateStoreInterface`, `Renesans\OAuth2\Client\PeekableAuthorizationStateStoreInterface`
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:state:', ?Closure $clock = null, int $ttl = 600)`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:state:', ?Closure $clock = null, int $ttl = 600, ?string $encryptionKey = null, bool $allowPlaintext = false)`
 - `public function cleanup(?int $now = null): int`
 - `public function consume(string $state, ?int $now = null): ?Renesans\OAuth2\Client\AuthorizationState`
+- `public function peek(string $state, ?int $now = null): ?Renesans\OAuth2\Client\AuthorizationState`
 - `public function save(Renesans\OAuth2\Client\AuthorizationState $state): void`
 
 ## `Renesans\OAuth2\Client\RedisTokenStore`
@@ -392,11 +431,30 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:token:', ?Closure $clock = null)`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:token:', ?Closure $clock = null, int $refreshTokenTtl = 2592000, ?string $encryptionKey = null, bool $allowPlaintext = false)`
 - `public function clear(string $key = 'default'): void`
 - `public function get(string $key = 'default'): ?Renesans\OAuth2\Client\OAuth2Token`
 - `public function has(string $key = 'default'): bool`
 - `public function save(Renesans\OAuth2\Client\OAuth2Token $token, string $key = 'default'): void`
+
+## `Renesans\OAuth2\Client\RefreshLockInterface`
+
+**interface** · namespace `Renesans\OAuth2\Client`
+
+**Methods**
+
+- `public function acquire(string $key, int $timeoutSeconds): bool`
+- `public function release(string $key): void`
+
+## `Renesans\OAuth2\Client\SensitivePayloadCipher`
+
+**final class** · namespace `Renesans\OAuth2\Client`
+
+**Methods**
+
+- `public static function decode(string $payload, ?string $key): ?string`
+- `public static function encode(string $payload, ?string $key): string`
+- `public static function validateConfiguration(?string $key, bool $allowPlaintext, string $context): void`
 
 ## `Renesans\OAuth2\Client\TokenStoreInterface`
 

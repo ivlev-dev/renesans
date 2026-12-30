@@ -59,6 +59,8 @@ class TestClient
 
     private bool $fetchingCsrf = false;
 
+    private bool $csrfTokenAuto = false;
+
     private ?Session $session = null;
 
     private ?AuthTestKit $auth = null;
@@ -230,7 +232,7 @@ class TestClient
                 continue;
             }
 
-            $this->cookieJar->set(new Cookie($name, $cookie, httpOnly: true));
+            $this->cookieJar->set(new Cookie($name, $cookie, httpOnly: true, secure: false));
         }
 
         return $this;
@@ -248,7 +250,7 @@ class TestClient
             throw new InvalidArgumentException('Cookie value is required when cookie name is a string');
         }
 
-        $this->cookieJar->set(new Cookie($name, $value, httpOnly: true));
+        $this->cookieJar->set(new Cookie($name, $value, httpOnly: true, secure: false));
 
         return $this;
     }
@@ -292,6 +294,7 @@ class TestClient
 
         if ($this->csrfEndpoint === null) {
             $this->csrfToken = null;
+            $this->csrfTokenAuto = false;
         }
 
         $endpointPath = $this->csrfEndpoint === null ? '' : self::endpointPath($this->csrfEndpoint);
@@ -303,6 +306,7 @@ class TestClient
     public function withCsrfToken(?string $token): static
     {
         $this->csrfToken = $token;
+        $this->csrfTokenAuto = false;
 
         return $this;
     }
@@ -434,16 +438,23 @@ class TestClient
         $this->lastResponse = $testResponse;
         $this->storeResponseCookies($response);
 
-        if (
-            $this->csrfEndpoint !== null
+        $isCsrfFetch = $this->csrfEndpoint !== null
             && strtoupper($psrRequest->getMethod()) === 'GET'
-            && $this->isCsrfEndpoint($psrRequest->getUri())
-        ) {
+            && $this->isCsrfEndpoint($psrRequest->getUri());
+
+        if ($isCsrfFetch) {
             $token = $this->extractCsrfToken($testResponse);
 
             if ($token !== null) {
                 $this->csrfToken = $token;
             }
+        } elseif (
+            $this->autoCsrf
+            && $this->csrfTokenAuto
+            && $response->hasHeader('Set-Cookie')
+        ) {
+            $this->csrfToken = null;
+            $this->csrfTokenAuto = false;
         }
 
         return $testResponse;
@@ -562,6 +573,10 @@ class TestClient
             $request = $request->withAttribute(Session::class, $this->session);
         }
 
+        if ($this->needsCsrfFetch($request)) {
+            $this->fetchCsrfToken();
+        }
+
         $request = $this->applyCookies($request);
         $request = $this->applyCsrf($request);
 
@@ -570,6 +585,10 @@ class TestClient
 
     private function applyCookies(ServerRequestInterface $request): ServerRequestInterface
     {
+        if (!$request->hasHeader('Cookie') && $request->getCookieParams() === [] && $this->cookieJar->all() === []) {
+            return $request;
+        }
+
         $requestCookies = $this->cookieParser->fromRequest($request);
         $jarCookies = $this->cookiesForUri($request->getUri(), $requestCookies);
 
@@ -649,6 +668,23 @@ class TestClient
         return $result;
     }
 
+    private function needsCsrfFetch(ServerRequestInterface $request): bool
+    {
+        $method = strtoupper($request->getMethod());
+
+        if ($method === 'GET' || $method === 'HEAD' || $method === 'OPTIONS' || $method === 'TRACE') {
+            return false;
+        }
+
+        if ($request->hasHeader($this->csrfHeader) || $this->csrfToken !== null || !$this->autoCsrf) {
+            return false;
+        }
+
+        return $this->csrfEndpoint !== null
+            && !$this->isCsrfEndpoint($request->getUri())
+            && !$this->fetchingCsrf;
+    }
+
     private function applyCsrf(ServerRequestInterface $request): ServerRequestInterface
     {
         $method = strtoupper($request->getMethod());
@@ -659,15 +695,6 @@ class TestClient
 
         if ($request->hasHeader($this->csrfHeader)) {
             return $request;
-        }
-
-        if (
-            $this->csrfToken === null
-            && $this->autoCsrf
-            && $this->csrfEndpoint !== null
-            && !$this->isCsrfEndpoint($request->getUri())
-        ) {
-            $this->fetchCsrfToken();
         }
 
         if ($this->csrfToken !== null) {
@@ -687,6 +714,7 @@ class TestClient
 
         try {
             $this->get($this->csrfEndpoint);
+            $this->csrfTokenAuto = $this->csrfToken !== null;
         } finally {
             $this->fetchingCsrf = false;
         }

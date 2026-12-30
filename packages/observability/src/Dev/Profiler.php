@@ -68,7 +68,7 @@ final class Profiler implements ProfilerCollectorInterface
         $builder = new ProfileBuilder(
             bin2hex(random_bytes(16)),
             strtoupper($method),
-            $path,
+            ProfileRedactor::truncate(ProfileRedactor::redactString($path)),
             ($this->clock)(),
             hrtime(true),
             $this->maxSectionEntries,

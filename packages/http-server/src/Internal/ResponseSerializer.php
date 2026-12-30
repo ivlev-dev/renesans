@@ -45,8 +45,8 @@ final class ResponseSerializer
         }
 
         $reason = self::sanitizeReasonPhrase($reason);
-        $responseVersion = $response->getProtocolVersion() === '1.0' ? '1.0' : '1.1';
         $requestIsHttp10 = $requestProtocolVersion === '1.0';
+        $responseVersion = $requestIsHttp10 || $response->getProtocolVersion() === '1.0' ? '1.0' : '1.1';
         $isHead = \strcasecmp($requestMethod, 'HEAD') === 0;
         $bodyAllowed = !($status >= 100 && $status < 200) && $status !== 204 && $status !== 304;
         $requestClose = \in_array('close', $requestConnectionTokens, true);
@@ -167,24 +167,7 @@ final class ResponseSerializer
      */
     private static function headerMap(ResponseInterface $response): array
     {
-        if ($response instanceof Response) {
-            return $response->getHeaderMap();
-        }
-
-        if (\method_exists($response, 'getHeaderMap')) {
-            /** @var array<string, array{name: string, values: array<string>}> $headerMap */
-            $headerMap = $response->getHeaderMap();
-
-            return $headerMap;
-        }
-
-        $headerMap = [];
-
-        foreach ($response->getHeaders() as $name => $values) {
-            $headerMap[\strtolower($name)] = ['name' => $name, 'values' => $values];
-        }
-
-        return $headerMap;
+        return ResponseHeaders::headerMap($response);
     }
 
     /**

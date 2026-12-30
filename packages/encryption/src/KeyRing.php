@@ -35,15 +35,27 @@ final class KeyRing
     /**
      * @param array<string, string> $secrets
      */
-    public static function fromSecrets(array $secrets, string $currentKid, string $salt = ''): self
-    {
+    public static function fromSecrets(
+        array $secrets,
+        string $currentKid,
+        string $salt = '',
+        KeyDerivation $derivation = KeyDerivation::V2,
+    ): self {
         $keys = [];
         foreach ($secrets as $kid => $secret) {
             self::assertKid($kid);
-            $keys[$kid] = Key::derive($secret, $salt . ':' . $kid);
+            $keys[$kid] = Key::derive($secret, $salt . ':' . $kid, $derivation);
         }
 
         return new self($keys, $currentKid);
+    }
+
+    /**
+     * @param array<string, string> $secrets
+     */
+    public static function fromLegacySecrets(array $secrets, string $currentKid, string $salt = ''): self
+    {
+        return self::fromSecrets($secrets, $currentKid, $salt, KeyDerivation::V1Legacy);
     }
 
     public function currentKid(): string

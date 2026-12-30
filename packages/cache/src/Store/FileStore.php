@@ -40,8 +40,12 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
     ) {
         $normalized = rtrim($directory, '/\\');
 
-        if ($normalized === '' || $extension === '') {
-            throw new CacheException('File cache directory and extension must not be empty');
+        if ($normalized === '') {
+            throw new CacheException('File cache directory must not be empty');
+        }
+
+        if ($extension === '' || preg_match('/^\.[A-Za-z0-9_.-]+$/D', $extension) !== 1 || str_contains($extension, '..')) {
+            throw new CacheException('File cache extension must start with a dot and contain only [A-Za-z0-9_.-]');
         }
 
         $this->directory = $normalized;
@@ -55,10 +59,9 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
     public function get(string $key): ?CacheEntry
     {
         $path = $this->path($key);
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $contents = @file_get_contents($path);
+        $contents = self::performFilesystemOperation(fn (): string|false => file_get_contents($path));
 
-        if ($contents === false) {
+        if (!is_string($contents)) {
             if (!is_file($path)) {
                 return null;
             }
@@ -69,18 +72,16 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
         $decoded = $this->serializer->decode($contents);
         $data = $decoded['value'];
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!$decoded['valid'] || !self::isValidPayload($data)) {
-            @unlink($path);
+            $this->removeCacheFile($path);
 
             return null;
         }
 
         $expiresAt = $data['expiresAt'] === null ? null : (float) $data['expiresAt'];
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($expiresAt !== null && $expiresAt <= microtime(true)) {
-            @unlink($path);
+            $this->removeCacheFile($path);
 
             return null;
         }
@@ -93,9 +94,8 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
         $path = $this->path($key);
 
         if ($expiresAt !== null && $expiresAt <= microtime(true)) {
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            if (is_file($path) && !@unlink($path)) {
-                throw new CacheException(sprintf('Unable to delete expired cache file: %s', $path));
+            if (is_file($path)) {
+                $this->removeCacheFile($path, 'Unable to delete expired cache file: %s');
             }
 
             return;
@@ -116,22 +116,26 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
         $temporary = $path . '.tmp.' . bin2hex(random_bytes(8));
 
         try {
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
+            $written = self::performFilesystemOperation(fn (): int|false => file_put_contents($temporary, $contents));
+
+            if ($written !== strlen($contents)) {
                 throw new CacheException(sprintf('Unable to write cache file: %s', $temporary));
-                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
-            @chmod($temporary, self::FILE_MODE);
+            $modeChanged = self::performFilesystemOperation(fn (): bool => chmod($temporary, self::FILE_MODE));
 
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            if (!@rename($temporary, $path)) {
+            if (!$modeChanged) {
+                throw new CacheException(sprintf('Unable to set permissions on cache file: %s', $temporary));
+            }
+
+            $moved = self::performFilesystemOperation(fn (): bool => rename($temporary, $path));
+
+            if (!$moved) {
                 throw new CacheException(sprintf('Unable to move cache file into place: %s', $path));
             }
         } catch (\Throwable $error) {
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($temporary)) {
-                @unlink($temporary);
+                self::performFilesystemOperation(fn (): bool => unlink($temporary));
             }
 
             if ($error instanceof CacheException) {
@@ -150,10 +154,7 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
             return false;
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        if (!@unlink($path) && is_file($path)) {
-            throw new CacheException(sprintf('Unable to delete cache file: %s', $path));
-        }
+        $this->removeCacheFile($path);
 
         return true;
     }
@@ -192,42 +193,75 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
      */
     public function deleteMany(array $keys): bool
     {
-        $success = true;
+        $unique = [];
 
         foreach ($keys as $key) {
-            if (!$this->delete($key)) {
-                $success = false;
-            }
+            $unique[$key] = true;
         }
 
-        return $success;
-    }
-
-    public function clear(): bool
-    {
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $entries = @scandir($this->directory);
-
-        if ($entries === false) {
-            throw new CacheException(sprintf('Unable to scan cache directory: %s', $this->directory));
-        }
-
-        $prefix = $this->namespaceHash . '_';
-
-        foreach ($entries as $entry) {
-            if (!str_starts_with($entry, $prefix) || !str_ends_with($entry, $this->extension)) {
-                continue;
-            }
-
-            $path = $this->directory . \DIRECTORY_SEPARATOR . $entry;
+        foreach (array_keys($unique) as $key) {
+            $path = $this->path($key);
 
             if (!is_file($path)) {
                 continue;
             }
 
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            if (!@unlink($path) && is_file($path)) {
-                throw new CacheException(sprintf('Unable to delete cache file: %s', $path));
+            $this->removeCacheFile($path);
+        }
+
+        return true;
+    }
+
+    public function clear(): bool
+    {
+        $entries = self::performFilesystemOperation(fn (): array|false => scandir($this->directory));
+
+        if (!is_array($entries)) {
+            throw new CacheException(sprintf('Unable to scan cache directory: %s', $this->directory));
+        }
+
+        $prefix = $this->namespaceHash . '_';
+        $lockPrefix = '.' . $this->namespaceHash . '_lock_';
+
+        foreach ($entries as $entry) {
+            if (str_starts_with($entry, $prefix) && str_ends_with($entry, $this->extension)) {
+                $path = $this->directory . \DIRECTORY_SEPARATOR . $entry;
+
+                if (!is_file($path)) {
+                    continue;
+                }
+
+                $this->removeCacheFile($path);
+
+                continue;
+            }
+
+            if (str_starts_with($entry, $prefix) && str_contains($entry, '.tmp.')) {
+                $path = $this->directory . \DIRECTORY_SEPARATOR . $entry;
+
+                if (is_file($path)) {
+                    $this->removeCacheFile($path);
+                }
+
+                continue;
+            }
+
+            if (str_starts_with($entry, $lockPrefix) && str_ends_with($entry, '.lock')) {
+                $path = $this->directory . \DIRECTORY_SEPARATOR . $entry;
+                $handle = self::performFilesystemOperation(fn (): mixed => fopen($path, 'r'));
+
+                if (is_resource($handle)) {
+                    try {
+                        $locked = self::performFilesystemOperation(fn (): bool => flock($handle, \LOCK_EX | \LOCK_NB));
+
+                        if ($locked) {
+                            $this->removeCacheFile($path);
+                            self::performFilesystemOperation(fn (): bool => flock($handle, \LOCK_UN));
+                        }
+                    } finally {
+                        self::performFilesystemOperation(fn (): bool => fclose($handle));
+                    }
+                }
             }
         }
 
@@ -243,27 +277,33 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
     {
         $this->ensureDirectory(false);
         $path = $this->lockPath($key);
-        $handle = @fopen($path, 'c');
+        $handle = self::performFilesystemOperation(fn (): mixed => fopen($path, 'c'));
 
-        if ($handle === false) {
+        if (!is_resource($handle)) {
             throw new CacheException(sprintf('Unable to open cache lock file: %s', $path));
         }
 
-        @chmod($path, self::FILE_MODE);
+        $modeChanged = self::performFilesystemOperation(fn (): bool => chmod($path, self::FILE_MODE));
+
+        if (!$modeChanged) {
+            self::performFilesystemOperation(fn (): bool => fclose($handle));
+
+            throw new CacheException(sprintf('Unable to set permissions on cache lock file: %s', $path));
+        }
 
         try {
             if (Coroutine::getCurrent() !== null) {
-                while (!@flock($handle, \LOCK_EX | \LOCK_NB)) {
+                while (!self::performFilesystemOperation(fn (): bool => flock($handle, \LOCK_EX | \LOCK_NB))) {
                     delay(0.005);
                 }
-            } elseif (!@flock($handle, \LOCK_EX)) {
+            } elseif (!self::performFilesystemOperation(fn (): bool => flock($handle, \LOCK_EX))) {
                 throw new CacheException(sprintf('Unable to lock cache file: %s', $path));
             }
 
             return $callback();
         } finally {
-            @flock($handle, \LOCK_UN);
-            @fclose($handle);
+            self::performFilesystemOperation(fn (): bool => flock($handle, \LOCK_UN));
+            self::performFilesystemOperation(fn (): bool => fclose($handle));
         }
     }
 
@@ -292,8 +332,9 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
     private function ensureDirectory(bool $validateWritable = true): void
     {
         if (!is_dir($this->directory)) {
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            if (!@mkdir($this->directory, self::DIRECTORY_MODE, true) && !is_dir($this->directory)) {
+            $created = self::performFilesystemOperation(fn (): bool => mkdir($this->directory, self::DIRECTORY_MODE, true));
+
+            if (!$created && !is_dir($this->directory)) {
                 throw new CacheException(sprintf('Unable to create cache directory: %s', $this->directory));
             }
         }
@@ -306,11 +347,32 @@ final class FileStore implements BatchStoreInterface, LockingStoreInterface
             throw new CacheException(sprintf('Cache directory is not writable: %s', $this->directory));
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $permissions = @fileperms($this->directory);
+        $permissions = self::performFilesystemOperation(fn (): int|false => fileperms($this->directory));
 
-        if ($permissions === false || ($permissions & 0222) === 0) {
+        if (!is_int($permissions) || ($permissions & 0222) === 0) {
             throw new CacheException(sprintf('Cache directory is not writable: %s', $this->directory));
+        }
+    }
+
+    private function removeCacheFile(string $path, string $message = 'Unable to delete cache file: %s'): void
+    {
+        $deleted = self::performFilesystemOperation(fn (): bool => unlink($path));
+
+        if (!$deleted && is_file($path)) {
+            throw new CacheException(sprintf($message, $path));
+        }
+    }
+
+    private static function performFilesystemOperation(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
         }
     }
 

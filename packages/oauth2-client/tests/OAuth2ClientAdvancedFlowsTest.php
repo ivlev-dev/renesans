@@ -308,7 +308,7 @@ final class OAuth2ClientAdvancedFlowsTest extends OAuth2ClientTestCase
         $key = $this->rsaKey();
         $manager = new JwtManager(
             new KeySet([$key]),
-            new JwtOptions(algorithm: Algorithm::RS256, clock: fn (): int => 1700000000),
+            new JwtOptions(algorithm: Algorithm::RS256, typ: 'oauth-authz-resp+jwt', clock: fn (): int => 1700000000),
         );
         $now = 1700000000;
         $keys = new KeySet([$key]);
@@ -401,7 +401,7 @@ final class OAuth2ClientAdvancedFlowsTest extends OAuth2ClientTestCase
         $now = 1_700_000_000;
         $manager = new JwtManager(
             $keys,
-            new JwtOptions(algorithm: Algorithm::ES256, clock: static fn (): int => $now),
+            new JwtOptions(algorithm: Algorithm::ES256, typ: 'oauth-authz-resp+jwt', clock: static fn (): int => $now),
         );
         $jwt = $manager->issue([
             'iss' => 'https://idp.example.com',

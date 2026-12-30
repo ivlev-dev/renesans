@@ -1,9 +1,9 @@
 # Production deployment
 
 Renesans is **API-only** (no template engine), licensed under **MIT**, and supports production
-deployment only through its own [`renesans/runtime`](../../packages/runtime/README.md) process
+deployment only through its own [`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md) process
 manager — there are no PHP-FPM/RoadRunner adapters. Versioning follows Semantic Versioning; current
-line is `0.1.0` (see [CHANGELOG.md](../../CHANGELOG.md)).
+line is `0.1.0` (see [CHANGELOG.md](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)).
 
 ## Build and release
 
@@ -146,7 +146,9 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 ## Security checklist
 
 - `APP_ENV=production`, `APP_DEBUG=false`; secure cookie attributes (`Secure`, `HttpOnly`,
-  `SameSite=Lax`), rotate session/CSRF token after login/2FA/passkey.
+  `SameSite=Lax`; `Cookie::$secure` defaults to `true`, `partitioned` requires `secure`),
+  rotate session/CSRF token after login/2FA/passkey (`SessionGuard::login()`/`logout()` do this
+  automatically; clients need the new token).
 - Passwords Argon2id (defaults; don't lower cost in production); 2FA/passkeys for sensitive
   accounts; API tokens hashed at rest and revocable.
 - JWT: asymmetric algorithms/`KeySet` where possible, short TTL; **`exp` is mandatory by default**
@@ -163,9 +165,11 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   `NonRedirectingHttpClientInterface` and `AddressFilteringHttpClientInterface`, with
   policy-aware discovery cache (`PolicyAwareDiscoveryCacheInterface`) and JWKS refresh cooldown
   (`refreshCooldownSeconds=30` against kid-storms).
-- 2FA/passkeys: `APP_KEY` >=32 chars for TOTP secret encryption at rest (fail-closed without it;
-  re-run `AuthSchema` migration for `auth_remember_token_consumed`, old base64 secrets require
-  re-enrollment). `TwoFactorManager::create()` requires an explicit shared `TimeStepStoreInterface`
+- 2FA/passkeys: `APP_KEY` >=32 chars for TOTP secret encryption at rest and as recovery-code pepper
+  (fail-closed without it; run `AuthSchema::upgrade($connection)` for existing databases; old base64
+  TOTP secrets require re-enrollment or one-time migration; recovery codes use HMAC `r1$`, legacy
+  Argon2 hashes remain verifiable; verification/enrollment throttles throw `TooManyAttemptsException`;
+  configure a shared `ThrottleStoreInterface` for multi-worker). `TwoFactorManager::create()` requires an explicit shared `TimeStepStoreInterface`
   (otherwise `InsecureTimeStepStoreException`; `allowInMemoryReplayProtection: true` is tests/
   single-process only); use `RedisTimeStepStore`/`DatabaseTimeStepStore` in production. WebSocket
   Hub stays fail-closed (`allowAnonymous: false`); CORS never combines
@@ -190,13 +194,14 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 - TLS terminated at proxy/edge with HSTS; `reloadTlsCertificates()`/`SIGUSR1` for in-place reload.
 - Secrets from env/secret store, not repository; logs redact tokens/passwords (`Logger` masks known
   secret keys); monitor `/health/ready`, Prometheus metrics, traces and error logs.
-- CI: tests with coverage gate (`scripts/check-coverage.php --min-total=80 --min-critical=70`),
+- CI: tests with coverage gate (`scripts/check-coverage.php --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1`),
   PHPStan level 8 over all paths including `packages/*/tests`, code-hygiene check
   (`scripts/check-code-hygiene.php`), whole-project
   PHP-CS-Fixer, API-drift check, MkDocs strict and benchmark thresholds
   (`check-thresholds.php --quick`; HTTP client quick run uses `--h2c`).
-- 2FA secrets: `APP_KEY` >=32 chars; existing databases re-run `AuthSchema` migration
-  (`auth_remember_token_consumed`); `SwaggerUiHandler` pinned `swagger-ui-dist@5.36.0` with SRI.
+- 2FA secrets: `APP_KEY` >=32 chars; existing databases run `AuthSchema::upgrade($connection)`
+  (creates `auth_remember_token_consumed` and new columns/indexes); `QueueSchema::upgrade()` for
+  existing queue tables (`metadata`); `SwaggerUiHandler` pinned `swagger-ui-dist@5.36.0` with SRI.
 
 ## Limitations
 

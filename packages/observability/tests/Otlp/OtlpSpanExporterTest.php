@@ -50,7 +50,7 @@ final class OtlpSpanExporterTest extends TestCase
     public function batchesSpansAndFlushesOnBatchSizeAndManually(): void
     {
         $client = new FakeHttpClient();
-        $exporter = new OtlpExporter($client, new OtlpExporterOptions(endpoint: 'http://collector:4318'));
+        $exporter = new OtlpExporter($client, new OtlpExporterOptions(endpoint: 'http://collector:4318', allowInsecureHttp: true));
         $batching = new OtlpSpanExporter($exporter, batchSize: 2, maxQueueSize: 4);
 
         self::assertSame(2, $batching->getBatchSize());
@@ -112,9 +112,15 @@ final class OtlpSpanExporterTest extends TestCase
 
         $batching->onEnd($this->span('failing'));
         self::assertFalse($batching->flush());
-        self::assertSame(0, $batching->getBufferedCount());
+        self::assertSame(1, $batching->getBufferedCount());
+        self::assertSame(0, $batching->getDroppedCount());
         self::assertSame(502, $batching->getExporter()->getLastStatusCode());
         self::assertNotNull($batching->getExporter()->getLastError());
+
+        $client->queueResponse(new Response(200));
+        self::assertTrue($batching->forceFlush());
+        self::assertSame(0, $batching->getBufferedCount());
+        self::assertCount(2, $client->requests);
     }
 
     #[Test]
@@ -136,6 +142,7 @@ final class OtlpSpanExporterTest extends TestCase
         $otlp = new OtlpExporter($client, new OtlpExporterOptions(
             endpoint: 'http://collector:4318',
             serviceName: 'api',
+            allowInsecureHttp: true,
         ));
         $batching = new OtlpSpanExporter($otlp, batchSize: 10, maxQueueSize: 20);
         $clock = new FakeClock(1700000000.5);
@@ -176,13 +183,56 @@ final class OtlpSpanExporterTest extends TestCase
     }
 
     #[Test]
+    public function requeuesFailedBatchAndDropsOverflowWithCounter(): void
+    {
+        $client = new FakeHttpClient();
+        $client->queueResponse(new Response(502));
+        $batching = new OtlpSpanExporter(new OtlpExporter($client), batchSize: 2, maxQueueSize: 2, maxRetries: 2, retryBaseDelaySeconds: 0.01);
+
+        $batching->onEnd($this->span('one'));
+        self::assertSame(1, $batching->getBufferedCount());
+        $batching->onEnd($this->span('two'));
+        self::assertSame(2, $batching->getBufferedCount());
+        self::assertSame(0, $batching->getDroppedCount());
+        self::assertCount(1, $client->requests);
+
+        $batching->onEnd($this->span('overflow'));
+        self::assertSame(1, $batching->getDroppedCount());
+        self::assertSame(2, $batching->getBufferedCount());
+
+        $client->queueResponse(new Response(200));
+        self::assertTrue($batching->forceFlush());
+        self::assertSame(0, $batching->getBufferedCount());
+        self::assertCount(2, $client->requests);
+    }
+
+    #[Test]
+    public function dropsBatchAfterConfiguredRetries(): void
+    {
+        $client = new FakeHttpClient();
+        for ($i = 0; $i < 3; $i++) {
+            $client->queueResponse(new Response(502));
+        }
+        $batching = new OtlpSpanExporter(new OtlpExporter($client), batchSize: 10, maxQueueSize: 20, maxRetries: 2, retryBaseDelaySeconds: 0.01);
+
+        $batching->onEnd($this->span('failing'));
+        self::assertFalse($batching->flush());
+        self::assertSame(1, $batching->getBufferedCount());
+        self::assertFalse($batching->flush());
+        self::assertSame(1, $batching->getBufferedCount());
+        self::assertFalse($batching->flush());
+        self::assertSame(0, $batching->getBufferedCount());
+        self::assertSame(1, $batching->getDroppedCount());
+    }
+
+    #[Test]
     public function validatesBatchConfiguration(): void
     {
         $exporter = new OtlpExporter(new FakeHttpClient());
 
-        foreach ([[0, 10], [10, 0], [10, 5]] as [$batchSize, $maxQueueSize]) {
+        foreach ([[0, 10, 3], [10, 0, 3], [10, 5, 3], [10, 10, 0]] as [$batchSize, $maxQueueSize, $maxRetries]) {
             try {
-                new OtlpSpanExporter($exporter, $batchSize, $maxQueueSize);
+                new OtlpSpanExporter($exporter, $batchSize, $maxQueueSize, $maxRetries);
                 self::fail('Invalid batch configuration must fail');
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);

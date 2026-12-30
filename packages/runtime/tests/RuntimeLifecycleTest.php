@@ -301,6 +301,179 @@ final class RuntimeLifecycleTest extends RuntimeTestCase
         }
     }
 
+
+    #[Test]
+    public function hangingCommandWorkerIsKilledAtStartupTimeoutWithoutReady(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $pids = $dir . '/pids.log';
+        $command = \json_encode([\PHP_BINARY, $this->fixture('hanging_worker.php'), $pids]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_MAX_RESTARTS' => '0',
+            'RUNTIME_STARTUP_TIMEOUT' => '0.25',
+        ]);
+
+        try {
+            $this->assertSame(1, $this->waitProcess($spawn['process'], 4.0));
+            $messages = \array_map(static fn (array $entry): string => $entry['message'], $this->readLog($log));
+            $this->assertContains('worker startup timed out, killed', $messages);
+            $this->assertNotContains('worker ready', $messages);
+            $workerPid = (int) ($this->readLines($pids)[0] ?? 0);
+            $this->assertGreaterThan(0, $workerPid);
+            $this->waitUntil(fn (): bool => !$this->processAlive($workerPid), 1.0, 'Hanging command worker survived startup timeout');
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function legacyCommandReadyFallbackRequiresExplicitOptInWithWarning(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $pids = $dir . '/pids.log';
+        $command = \json_encode([\PHP_BINARY, $this->fixture('hanging_worker.php'), $pids]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_STARTUP_TIMEOUT' => '1.5',
+            'RUNTIME_COMMAND_READY_FALLBACK' => '0.08',
+        ]);
+
+        try {
+            $this->waitUntil(
+                fn (): bool => $this->logContains($log, 'command worker marked ready without confirmation')
+                    && $this->logContains($log, 'worker ready'),
+                3.0,
+                'Explicit command readiness fallback did not mark worker ready',
+            );
+            $warning = array_values(array_filter(
+                $this->readLog($log),
+                static fn (array $entry): bool => $entry['message'] === 'command worker marked ready without confirmation',
+            ));
+            $this->assertCount(1, $warning);
+            $this->assertSame('warning', $warning[0]['level']);
+            $this->assertSame(0.08, $warning[0]['context']['fallback_seconds'] ?? null);
+            $workerPid = (int) ($this->readLines($pids)[0] ?? 0);
+            $this->assertTrue($this->processAlive($workerPid));
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+            $this->waitUntil(fn (): bool => !$this->processAlive($workerPid), 1.0, 'Legacy command worker survived shutdown');
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function failedCommandExecIsReportedWithoutReady(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $command = \json_encode(['/nonexistent-renesans-worker-binary']);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_MAX_RESTARTS' => '0',
+            'RUNTIME_RESTART_BACKOFF' => '0.01',
+        ]);
+
+        try {
+            $this->assertSame(1, $this->waitProcess($spawn['process'], 4.0));
+            $logEntries = $this->readLog($log);
+            $messages = \array_map(static fn (array $entry): string => $entry['message'], $logEntries);
+            $this->assertContains('worker error', $messages);
+            $this->assertNotContains('worker ready', $messages);
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function commandWorkerReadyIsDetectedByUnixListeningSocket(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $socketPath = $dir . '/worker.sock';
+        $code = '$server = stream_socket_server("unix://' . $socketPath . '"); for (;;) { usleep(100000); }';
+        $command = \json_encode([\PHP_BINARY, '-r', $code]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_STARTUP_TIMEOUT' => '2.0',
+        ]);
+
+        try {
+            $this->waitUntil(
+                fn (): bool => $this->logContains($log, 'worker ready'),
+                3.0,
+                'Command worker listening on Unix socket was not marked ready',
+            );
+            $this->assertFileExists($socketPath);
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+            @\unlink($socketPath);
+        }
+    }
+
+    #[Test]
+    public function oversizedIpcLineTerminatesWorker(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $command = \json_encode([\PHP_BINARY, $this->fixture('ipc_overflow_worker.php')]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_MAX_RESTARTS' => '0',
+            'RUNTIME_STARTUP_TIMEOUT' => '3.0',
+        ]);
+
+        try {
+            $this->assertSame(1, $this->waitProcess($spawn['process'], 4.0));
+            $this->assertTrue($this->logContains($log, 'worker IPC buffer limit exceeded'));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function processGroupKillsWorkerDescendants(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $pids = $dir . '/pids.log';
+        $command = \json_encode([\PHP_BINARY, $this->fixture('tree_worker.php'), $pids]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_GRACEFUL' => '0.2',
+        ]);
+
+        try {
+            $this->waitUntil(fn (): bool => \count($this->readLines($pids)) === 2, 3.0, 'Worker tree did not start');
+            $workerPids = \array_map('intval', $this->readLines($pids));
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->waitProcess($spawn['process'], 3.0);
+
+            foreach ($workerPids as $workerPid) {
+                $this->waitUntil(fn (): bool => !$this->processAlive($workerPid), 1.5, 'Worker descendant survived process group shutdown');
+            }
+        } finally {
+            foreach ($this->readLines($pids) as $pid) {
+                if ($this->processAlive((int) $pid)) {
+                    @\posix_kill((int) $pid, \SIGKILL);
+                }
+            }
+
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
     private function countLogEntries(string $logFile, string $message): int
     {
         $count = 0;

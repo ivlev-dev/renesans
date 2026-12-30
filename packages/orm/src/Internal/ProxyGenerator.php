@@ -113,17 +113,20 @@ final class ProxyGenerator
         $code = "namespace {$namespace};\n\n";
         $code .= "class {$proxyShort} extends \\{$class}\n{\n";
         $code .= "    private bool \$renesansProxyInitialized = false;\n\n";
+        $code .= "    private bool \$renesansProxyInitializing = false;\n\n";
         $code .= "    private ?\\Renesans\\Orm\\EntityManager \$renesansProxyManager = null;\n\n";
         $code .= "    private mixed \$renesansProxyId = null;\n\n";
         $code .= "    public function renesansProxyGetId(): mixed\n    {\n        return \$this->renesansProxyId;\n    }\n\n";
+        $code .= "    public function renesansProxyIsInitialized(): bool\n    {\n        return \$this->renesansProxyInitialized;\n    }\n\n";
         $code .= "    public function renesansProxySetManager(\\Renesans\\Orm\\EntityManager \$manager, mixed \$id): void\n    {\n        \$this->renesansProxyManager = \$manager;\n        \$this->renesansProxyId = \$id;\n    }\n\n";
         $code .= "    public function renesansProxyMarkInitialized(): void\n    {\n        \$this->renesansProxyInitialized = true;\n    }\n\n";
         $code .= "    private function renesansProxyInitialize(): void\n    {\n";
-        $code .= "        if (\$this->renesansProxyInitialized) {\n            return;\n        }\n\n";
-        $code .= "        \$this->renesansProxyInitialized = true;\n";
+        $code .= "        if (\$this->renesansProxyInitialized || \$this->renesansProxyInitializing) {\n            return;\n        }\n\n";
         $code .= "        \$manager = \$this->renesansProxyManager;\n\n";
         $code .= "        if (\$manager === null) {\n            throw new \\Renesans\\Orm\\Exception\\ProxyException('Proxy manager is not initialized');\n        }\n\n";
-        $code .= "        \$manager->initializeProxy(\$this);\n";
+        $code .= "        \$this->renesansProxyInitializing = true;\n\n";
+        $code .= "        try {\n            \$manager->initializeProxy(\$this);\n        } finally {\n            \$this->renesansProxyInitializing = false;\n        }\n\n";
+        $code .= "        if (!\$this->renesansProxyInitialized) {\n            \$this->renesansProxyInitialized = true;\n        }\n";
         $code .= "    }";
 
         if ($methods !== []) {

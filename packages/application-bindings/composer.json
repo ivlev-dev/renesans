@@ -43,6 +43,9 @@
         "renesans/webhooks": "^0.1.0",
         "renesans/websocket": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Bindings\\": "src/"

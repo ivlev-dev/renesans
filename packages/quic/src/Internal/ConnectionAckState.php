@@ -23,6 +23,14 @@ final class ConnectionAckState
     /** @var array<int, int> */
     private array $largestReceivedNumbers;
 
+    /** @var array<int, int> */
+    private array $minimumTrackedNumbers = [
+        0 => -1,
+        1 => -1,
+        2 => -1,
+        3 => -1,
+    ];
+
     /** @var array<int, string|null> */
     private array $ackPayloadCache = [];
 
@@ -47,7 +55,7 @@ final class ConnectionAckState
      */
     public function registerReceived(int $level, int $numberSpace, int $packetNumber): bool
     {
-        if ($packetNumber < 0) {
+        if ($packetNumber < 0 || $packetNumber <= $this->minimumTrackedNumbers[$numberSpace]) {
             return false;
         }
 
@@ -89,7 +97,16 @@ final class ConnectionAckState
         $rangeCount = \count($ranges);
 
         if ($rangeCount > self::MAX_TRACKED_RANGES) {
-            \array_splice($ranges, 0, $rangeCount - self::MAX_TRACKED_RANGES);
+            $remove = $rangeCount - self::MAX_TRACKED_RANGES;
+            $dropped = \array_slice($ranges, 0, $remove);
+            $lastDropped = $dropped[\count($dropped) - 1];
+            $lastDroppedEnd = $lastDropped['end'] ?? $lastDropped['start'];
+
+            if ($lastDroppedEnd > $this->minimumTrackedNumbers[$numberSpace]) {
+                $this->minimumTrackedNumbers[$numberSpace] = $lastDroppedEnd;
+            }
+
+            \array_splice($ranges, 0, $remove);
         }
 
         unset($this->ackPayloadCache[$level], $this->ackPayloadCache[$numberSpace]);
@@ -120,7 +137,13 @@ final class ConnectionAckState
     {
         $this->receivedRanges[$level] = [];
         $this->largestReceivedNumbers[$level] = -1;
+        $this->minimumTrackedNumbers[$level] = -1;
         unset($this->ackPayloadCache[$level]);
+    }
+
+    public function minimumTracked(int $numberSpace): int
+    {
+        return $this->minimumTrackedNumbers[$numberSpace] ?? -1;
     }
 
     public function buildPayload(int $level): ?string

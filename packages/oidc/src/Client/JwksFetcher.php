@@ -162,10 +162,16 @@ final class JwksFetcher implements JwksProviderInterface
         }
 
         try {
-            return JwkSet::fromArray($decoded)->toKeySet();
+            $keys = JwkSet::fromArray($decoded)->toKeySet();
         } catch (JwtException $exception) {
             throw new JwksException('JWKS response is invalid: ' . $exception->getMessage(), 0, $exception);
         }
+
+        if ($keys->count() === 0) {
+            throw new JwksException('JWKS response contains no usable signing keys');
+        }
+
+        return $keys;
     }
 
     private function now(): int

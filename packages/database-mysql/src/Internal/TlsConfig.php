@@ -46,7 +46,10 @@ final class TlsConfig
         $allowInsecure = self::parseAllowInsecure($options);
         $rawMode = $options->getOption('sslmode');
         $explicitMode = $rawMode !== null && !(\is_string($rawMode) && \trim($rawMode) === '');
-        $effectiveHost = $options->host !== '' ? $options->host : $defaultPeerName;
+        $optionHost = $options->getOption('host');
+        $effectiveHost = \is_string($optionHost) && \trim($optionHost) !== ''
+            ? \trim($optionHost)
+            : ($options->host !== '' ? $options->host : $defaultPeerName);
 
         if (!$explicitMode) {
             $mode = ($allowInsecure || self::isLoopbackHost($effectiveHost))
@@ -218,7 +221,10 @@ final class TlsConfig
         $value = $options->getOption('ssl_peer_name');
 
         if ($value === null) {
-            $value = $defaultPeerName;
+            $optionHost = $options->getOption('host');
+            $value = \is_string($optionHost) && \trim($optionHost) !== ''
+                ? \trim($optionHost)
+                : $defaultPeerName;
         }
 
         if (!\is_string($value) || \trim($value) === '') {

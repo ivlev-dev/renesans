@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Renesans\Http\Error;
 
 use Psr\Http\Message\ResponseInterface;
-use Renesans\Http\Exception\HttpException as PublicHttpException;
-use Renesans\Http\Internal\HttpException as InternalHttpException;
+use Renesans\Http\Message\HttpExceptionInterface;
+use Renesans\Http\Message\ReasonPhrases;
 use Throwable;
 
 /**
@@ -32,7 +32,7 @@ final class ExceptionMapper
      */
     private function map(Throwable $error, bool $debug): array
     {
-        if ($error instanceof PublicHttpException) {
+        if ($error instanceof HttpExceptionInterface) {
             return [
                 $error->getStatusCode(),
                 $error->getMessage(),
@@ -41,18 +41,9 @@ final class ExceptionMapper
             ];
         }
 
-        if ($error instanceof InternalHttpException) {
-            return [
-                $error->getStatusCode(),
-                $error->getMessage(),
-                [],
-                $error->getHeaders(),
-            ];
-        }
+        if ($this->isValidationException($error)) {
+            $validation = $this->validationErrors($error) ?? [];
 
-        $validation = $this->validationErrors($error);
-
-        if ($validation !== null) {
             return [
                 422,
                 $error->getMessage() !== '' ? $error->getMessage() : 'Validation failed',
@@ -61,12 +52,10 @@ final class ExceptionMapper
             ];
         }
 
-        $shortName = self::shortClassName($error::class);
-        $genericStatus = $this->statusFromExceptionName($shortName);
+        $genericStatus = $this->statusFromFrameworkException($error);
 
         if ($genericStatus !== null) {
             $headers = $this->headersFromError($error);
-            $detail = $error->getMessage();
 
             if ($genericStatus === 405 && !isset($headers['Allow'])) {
                 $allowed = $this->allowedMethodsFromError($error);
@@ -78,22 +67,23 @@ final class ExceptionMapper
 
             return [
                 $genericStatus,
-                $detail !== '' ? $detail : '',
+                $debug && $error->getMessage() !== '' ? $error->getMessage() : ReasonPhrases::get($genericStatus),
                 [],
                 $headers,
             ];
         }
 
-        // Any foreign exception exposing getStatusCode()/getHeaders() is treated as an HTTP error.
         if (\method_exists($error, 'getStatusCode')) {
             $status = \call_user_func([$error, 'getStatusCode']);
 
             if (\is_int($status) && $status >= 400 && $status <= 599) {
+                $title = ReasonPhrases::get($status);
+
                 return [
                     $status,
-                    $error->getMessage(),
+                    $debug && $error->getMessage() !== '' ? $error->getMessage() : ($title !== '' ? $title : 'HTTP Error'),
                     [],
-                    $this->headersFromError($error),
+                    [],
                 ];
             }
         }
@@ -104,6 +94,11 @@ final class ExceptionMapper
             [],
             [],
         ];
+    }
+
+    private function isValidationException(Throwable $error): bool
+    {
+        return \is_a($error, 'Renesans\\Validation\\ValidationException');
     }
 
     /**
@@ -139,18 +134,33 @@ final class ExceptionMapper
         return $errors;
     }
 
-    private function statusFromExceptionName(string $shortName): ?int
+    private function statusFromFrameworkException(Throwable $error): ?int
     {
-        return match ($shortName) {
-            'UnsupportedMediaTypeException' => 415,
-            'MalformedPayloadException', 'MappingException' => 400,
-            'AuthenticationException' => 401,
-            'AuthorizationException', 'ForbiddenException', 'AccessDeniedException' => 403,
-            'NotFoundException', 'RouteNotFoundException', 'ModelNotFoundException', 'EntityNotFoundException' => 404,
-            'MethodNotAllowedException' => 405,
-            'UnprocessableEntityException' => 422,
-            default => null,
-        };
+        if (\is_a($error, 'Renesans\\Serializer\\Exception\\UnsupportedMediaTypeException')) {
+            return 415;
+        }
+
+        if (\is_a($error, 'Renesans\\Serializer\\Exception\\MalformedPayloadException')) {
+            return 400;
+        }
+
+        if (\is_a($error, 'Renesans\\Serializer\\Exception\\MappingException')) {
+            return 400;
+        }
+
+        if (\is_a($error, 'Renesans\\Auth\\AuthenticationException')) {
+            return 401;
+        }
+
+        if (\is_a($error, 'Renesans\\Auth\\Contracts\\AuthorizationException')) {
+            return 403;
+        }
+
+        if (\is_a($error, 'Renesans\\Orm\\Exception\\EntityNotFoundException')) {
+            return 404;
+        }
+
+        return null;
     }
 
     /**
@@ -171,12 +181,15 @@ final class ExceptionMapper
         $result = [];
 
         foreach ($headers as $name => $value) {
-            if (!\is_string($name)) {
+            if (!\is_string($name) || \preg_match('/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/D', $name) !== 1) {
                 continue;
             }
 
             if (\is_string($value)) {
-                $result[$name] = $value;
+                if (\strcspn($value, "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F") === \strlen($value)) {
+                    $result[$name] = $value;
+                }
+
                 continue;
             }
 
@@ -184,7 +197,7 @@ final class ExceptionMapper
                 $list = [];
 
                 foreach ($value as $item) {
-                    if (\is_string($item)) {
+                    if (\is_string($item) && \strcspn($item, "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F") === \strlen($item)) {
                         $list[] = $item;
                     }
                 }
@@ -245,10 +258,4 @@ final class ExceptionMapper
         return $result;
     }
 
-    private static function shortClassName(string $class): string
-    {
-        $position = \strrpos($class, '\\');
-
-        return $position === false ? $class : \substr($class, $position + 1);
-    }
 }

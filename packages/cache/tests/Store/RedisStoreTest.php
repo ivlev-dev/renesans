@@ -80,6 +80,13 @@ final class RedisStoreTest extends TestCase
         return 'renesans:cache:test:' . bin2hex(random_bytes(8)) . ':';
     }
 
+    private static function redisKey(RedisStore $store, string $key): string
+    {
+        $method = new \ReflectionMethod($store, 'redisKey');
+
+        return (string) $method->invoke($store, $key);
+    }
+
     #[Test]
     public function itStoresGetsDeletesAndClearsEntries(): void
     {
@@ -179,12 +186,53 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    public function itDoesNotDeleteForeignKeysWhenClearingWidePrefix(): void
+    {
+        $client = $this->client();
+        $store = new RedisStore($client, 'renesans:');
+        $otherStore = new RedisStore($client, $this->prefix());
+        $sessionKey = 'renesans:session:' . bin2hex(random_bytes(8));
+        $lockKey = 'renesans:cache-lock:' . bin2hex(random_bytes(8));
+
+        $this->runCoroutine(function () use ($client, $store, $otherStore, $sessionKey, $lockKey): void {
+            $store->set('own', 'value', null);
+            $otherStore->set('other', 'other-value', null);
+            $client->command('SET', $sessionKey, 'session-value');
+            $client->command('SET', $lockKey, 'lock-token');
+
+            self::assertTrue($store->clear());
+            self::assertNull($store->get('own'));
+            self::assertSame('other-value', $otherStore->get('other')?->value);
+            self::assertSame('session-value', $client->command('GET', $sessionKey));
+            self::assertSame('lock-token', $client->command('GET', $lockKey));
+
+            $client->command('DEL', $sessionKey, $lockKey);
+            $otherStore->clear();
+        });
+    }
+
+    #[Test]
+    public function itRejectsEmptyPrefix(): void
+    {
+        $client = $this->client();
+
+        foreach (['', '   '] as $prefix) {
+            try {
+                new RedisStore($client, $prefix);
+                self::fail('Expected RedisStoreException for an empty prefix');
+            } catch (RedisStoreException $error) {
+                self::assertStringContainsString('prefix', strtolower($error->getMessage()));
+            }
+        }
+    }
+
+    #[Test]
     public function itTreatsCorruptedPayloadAsMissAndDeletesIt(): void
     {
         $client = $this->client();
         $prefix = $this->prefix();
         $store = new RedisStore($client, $prefix);
-        $redisKey = $prefix . hash('sha256', 'broken');
+        $redisKey = self::redisKey($store, 'broken');
 
         $this->runCoroutine(function () use ($client, $store, $redisKey): void {
             $client->command('SET', $redisKey, 'not-a-serialized-value');
@@ -236,7 +284,7 @@ final class RedisStoreTest extends TestCase
         $client = $this->client();
         $prefix = $this->prefix();
         $store = new RedisStore($client, $prefix);
-        $redisKey = $prefix . hash('sha256', 'injected');
+        $redisKey = self::redisKey($store, 'injected');
         $probe = new InjectionProbe();
         $payload = serialize($probe);
         unset($probe);
@@ -314,12 +362,30 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    public function itRenewsLockTtlDuringLongCriticalSection(): void
+    {
+        $client = $this->client();
+        $store = new RedisStore($client, $this->prefix(), [], 120);
+        $lockKeyMethod = new \ReflectionMethod(RedisStore::class, 'lockKey');
+
+        $this->runCoroutine(static function () use ($client, $store, $lockKeyMethod): void {
+            $store->withLock('long', static function () use ($client, $store, $lockKeyMethod): void {
+                $lockKey = $lockKeyMethod->invoke($store, 'long');
+                self::assertIsString($lockKey);
+                delay(0.2);
+                $pttl = (int) $client->command('PTTL', $lockKey);
+                self::assertGreaterThan(0, $pttl);
+            });
+        });
+    }
+
+    #[Test]
     public function itSupportsBatchGetSetAndDelete(): void
     {
         $client = $this->client();
         $prefix = $this->prefix();
         $store = new RedisStore($client, $prefix);
-        $redisKey = $prefix . hash('sha256', 'broken');
+        $redisKey = self::redisKey($store, 'broken');
 
         $this->runCoroutine(function () use ($client, $store, $redisKey): void {
             self::assertSame([], $store->getMany([]));
@@ -344,7 +410,7 @@ final class RedisStoreTest extends TestCase
             self::assertFalse($store->has('broken'));
 
             self::assertTrue($store->deleteMany(['one', 'two']));
-            self::assertFalse($store->deleteMany(['one', 'two']));
+            self::assertTrue($store->deleteMany(['one', 'two']));
             self::assertSame([], $store->getMany(['one', 'two']));
         });
     }

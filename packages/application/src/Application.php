@@ -37,10 +37,18 @@ final class Application implements ContainerInterface, ApplicationContextInterfa
     /** @var array<string, true> */
     private array $providerKeys = [];
 
+    /** @var array<string, true> */
+    private array $registeredProviderKeys = [];
+
+    /** @var array<string, true> */
+    private array $bootedProviderKeys = [];
+
     /** @var list<callable> */
     private array $shutdownCallbacks = [];
 
     private bool $booted = false;
+
+    private bool $booting = false;
 
     private bool $shutdown = false;
 
@@ -181,6 +189,10 @@ final class Application implements ContainerInterface, ApplicationContextInterfa
             throw new ApplicationException('Cannot register service provider after the application has booted');
         }
 
+        if ($this->booting) {
+            throw new ApplicationException('Cannot register service provider while the application is booting');
+        }
+
         if (is_string($provider)) {
             if (!$this->container->has($provider)) {
                 throw new ApplicationException("Service provider '$provider' is not registered in the container");
@@ -244,20 +256,47 @@ final class Application implements ContainerInterface, ApplicationContextInterfa
             return;
         }
 
-        $this->registerConfiguredProviders();
-
-        foreach ($this->providers as $provider) {
-            $provider->register($this);
+        if ($this->booting) {
+            throw new ApplicationException('Application is already booting');
         }
 
-        $this->dispatchEvent(new ApplicationBooting($this));
+        try {
+            $this->registerConfiguredProviders();
+            $this->booting = true;
+            $providers = $this->providers;
 
-        foreach ($this->providers as $provider) {
-            $provider->boot($this);
+            foreach ($providers as $provider) {
+                $key = $provider::class;
+
+                if (isset($this->registeredProviderKeys[$key])) {
+                    continue;
+                }
+
+                $provider->register($this);
+                $this->registeredProviderKeys[$key] = true;
+            }
+
+            $this->dispatchEvent(new ApplicationBooting($this));
+
+            foreach ($providers as $provider) {
+                $key = $provider::class;
+
+                if (isset($this->bootedProviderKeys[$key])) {
+                    continue;
+                }
+
+                $provider->boot($this);
+                $this->bootedProviderKeys[$key] = true;
+            }
+
+            $this->booted = true;
+            $this->dispatchEvent(new ApplicationBooted($this));
+        } catch (Throwable $error) {
+            $this->booted = false;
+            throw $error;
+        } finally {
+            $this->booting = false;
         }
-
-        $this->booted = true;
-        $this->dispatchEvent(new ApplicationBooted($this));
     }
 
     public function isBooted(): bool
@@ -282,8 +321,14 @@ final class Application implements ContainerInterface, ApplicationContextInterfa
         }
 
         $this->shutdown = true;
-        $dispatcher = $this->resolveEventDispatcher();
         $errors = [];
+        $dispatcher = null;
+
+        try {
+            $dispatcher = $this->resolveEventDispatcher();
+        } catch (Throwable $error) {
+            $errors[] = $error;
+        }
 
         if ($dispatcher !== null) {
             try {

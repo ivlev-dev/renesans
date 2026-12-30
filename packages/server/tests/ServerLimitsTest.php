@@ -67,7 +67,7 @@ final class ServerLimitsTest extends ServerTestCase
             $errors[] = $error;
         });
 
-        $server = $this->createServer('127.0.0.1:0', new ServerOptions(idleTimeout: 0.05));
+        $server = $this->createServer('127.0.0.1:0', new ServerOptions(readTimeout: 0.0, idleTimeout: 0.05));
         $server->onConnection(static function ($connection): void {
             $connection->read();
         });

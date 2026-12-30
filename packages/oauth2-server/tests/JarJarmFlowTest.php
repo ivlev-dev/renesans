@@ -196,6 +196,9 @@ final class JarJarmFlowTest extends OAuthTestCase
             $this->requestObject(['iss' => 'other-client']),
             $this->requestObject(['client_id' => 'other-client']),
             $this->requestObject(['exp' => $this->now - 301]),
+            $this->requestObject(['exp' => $this->now - 1]),
+            $this->requestObject(['exp' => $this->now + 301]),
+            $this->requestObject(['jti' => null]),
             $this->requestObject(['nbf' => $this->now + 301]),
             $this->requestObject(['iat' => $this->now + 301]),
             $this->requestObject(['exp' => null]),
@@ -254,7 +257,7 @@ final class JarJarmFlowTest extends OAuthTestCase
         $expectedModes = [
             'query.jwt' => 'query',
             'fragment.jwt' => 'fragment',
-            'jwt' => 'fragment',
+            'jwt' => 'query',
             'form_post.jwt' => 'form_post',
         ];
 
@@ -336,7 +339,7 @@ final class JarJarmFlowTest extends OAuthTestCase
             } else {
                 self::assertSame(302, $response->getStatusCode());
                 $location = $response->getHeaderLine('Location');
-                if ($mode === 'query.jwt') {
+                if ($mode === 'query.jwt' || $mode === 'jwt') {
                     $query = [];
                     parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
                     self::assertIsString($query['response'] ?? null);
@@ -427,6 +430,8 @@ final class JarJarmFlowTest extends OAuthTestCase
             deviceVerificationEndpoint: 'https://auth.example.com/device/verify',
             authorizationSigningAlgValues: ['RS256'],
             requirePushedAuthorizationRequests: true,
+            requestParameterSupported: true,
+            requestUriParameterSupported: true,
         );
         $data = $metadata->toArray();
         self::assertSame('https://auth.example.com/par', $data['pushed_authorization_request_endpoint']);

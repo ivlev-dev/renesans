@@ -286,7 +286,7 @@ final class QuicServerHardeningTest extends TestCase
                 return false;
             }, 0.05, allowTimeout: true);
 
-            self::assertCount(1, $server->connections());
+            self::assertCount(0, $server->connections());
         } finally {
             $socketA->stop();
             $socketB->stop();

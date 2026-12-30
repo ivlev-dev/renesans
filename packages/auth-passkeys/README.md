@@ -1,5 +1,7 @@
 # renesans/auth-passkeys
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Passkey/WebAuthn-аутентификация для `renesans/auth`: `PasskeyLoginService` (регистрация и вход по passkey, remember-me, аудит) и наследник `PasskeyAuthenticator`. Вынесен из `renesans/auth`, чтобы базовый auth-пакет не требовал `renesans/webauthn`.
 
 ## Установка

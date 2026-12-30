@@ -25,7 +25,7 @@ Namespace: `Renesans\Cookie`. Публичных типов: 10.
 
 **Methods**
 
-- `public function __construct(string $name, string $value = '', ?DateTimeImmutable $expiresAt = null, ?int $maxAge = null, string $path = '/', ?string $domain = null, bool $secure = false, bool $httpOnly = true, Renesans\Cookie\SameSite $sameSite = Renesans\Cookie\SameSite::Lax, bool $partitioned = false)`
+- `public function __construct(string $name, string $value = '', ?DateTimeImmutable $expiresAt = null, ?int $maxAge = null, string $path = '/', ?string $domain = null, bool $secure = true, bool $httpOnly = true, Renesans\Cookie\SameSite $sameSite = Renesans\Cookie\SameSite::Lax, bool $partitioned = false)`
 - `public function isDeleted(): bool`
 - `public function isExpired(?int $now = null): bool`
 - `public function toSetCookieHeader(): string`
@@ -108,12 +108,12 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(array|string $secrets)`
-- `public function sign(string $value, int $ttlSeconds = 0, ?int $now = null): string`
-- `public function signCookie(Renesans\Cookie\Cookie $cookie, int $ttlSeconds = 0, ?int $now = null): Renesans\Cookie\Cookie`
-- `public function unsign(string $signed, ?int $now = null): string`
-- `public function verify(string $signed, ?int $now = null): ?string`
-- `public function verifyCookie(Renesans\Cookie\Cookie $cookie, ?int $now = null): ?string`
+- `public function __construct(array|string $secrets, bool $allowLegacyV1 = false, ?int $legacyV1Until = null)`
+- `public function sign(string $value, int $ttlSeconds = 0, ?int $now = null, string $context = ''): string`
+- `public function signCookie(Renesans\Cookie\Cookie $cookie, int $ttlSeconds = 0, ?int $now = null, string $purpose = ''): Renesans\Cookie\Cookie`
+- `public function unsign(string $signed, ?int $now = null, string $context = ''): string`
+- `public function verify(string $signed, ?int $now = null, string $context = ''): ?string`
+- `public function verifyCookie(Renesans\Cookie\Cookie $cookie, ?int $now = null, string $purpose = ''): ?string`
 
 ## `Renesans\Cookie\InvalidCookieException`
 

@@ -46,7 +46,11 @@ final class ConfigCacheCommand extends AbstractCommand
             $configured = $input->getOption('path');
 
             if ($configured === null) {
-                $configured = $this->app->config('console.config_cache.path', 'storage/cache/config.php');
+                $configured = $this->app->config('console.config_cache.path');
+            }
+
+            if ($configured === null) {
+                $configured = ConfigCache::defaultPath($this->app->basePath());
             }
 
             if (!is_string($configured) || trim($configured) === '') {
@@ -62,11 +66,12 @@ final class ConfigCacheCommand extends AbstractCommand
             }
 
             $configDirectory = $this->app->basePath('config');
+            $env = $this->app->getEnv();
 
             if (is_dir($configDirectory)) {
-                ConfigCache::storeCompiled($this->app->getConfig(), $path, $configDirectory);
+                ConfigCache::storeCompiled($this->app->getConfig(), $path, $configDirectory, null, $env);
             } else {
-                ConfigCache::store($this->app->getConfig(), $path);
+                ConfigCache::store($this->app->getConfig(), $path, null);
             }
 
             $output->writeln(sprintf('Configuration cached successfully to %s.', $path));

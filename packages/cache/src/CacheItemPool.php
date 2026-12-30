@@ -128,8 +128,9 @@ final class CacheItemPool implements CacheItemPoolInterface, LockingCacheItemPoo
     public function deleteItem(mixed $key): bool
     {
         $validated = $this->validateKey($key);
+        $this->store->delete($this->storeKey($validated));
 
-        return $this->store->delete($this->storeKey($validated));
+        return true;
     }
 
     public function deleteItems(array $keys): bool
@@ -140,7 +141,13 @@ final class CacheItemPool implements CacheItemPoolInterface, LockingCacheItemPoo
             $storeKeys[] = $this->storeKey($this->validateKey($key));
         }
 
-        return $this->batch->deleteMany($storeKeys);
+        $unique = [];
+
+        foreach ($storeKeys as $storeKey) {
+            $unique[$storeKey] = true;
+        }
+
+        return $this->batch->deleteMany(array_keys($unique));
     }
 
     public function save(mixed $item): bool

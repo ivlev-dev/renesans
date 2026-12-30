@@ -27,16 +27,22 @@ final class Http2ConnectionRunner
 
     private ?LoggerInterface $logger;
 
+    /** @var (\Closure(\Throwable, ServerRequestInterface): ResponseInterface)|null */
+    private readonly ?\Closure $errorDispatch;
+
     /**
      * @param \Closure(ServerRequestInterface): ResponseInterface $dispatch
+     * @param (callable(\Throwable, ServerRequestInterface): ResponseInterface)|null $errorDispatch
      */
     public function __construct(
         private readonly HttpServerOptions $options,
         private readonly \Closure $dispatch,
         private readonly RequestScopeRunner $scope,
         ?LoggerInterface $logger = null,
+        ?callable $errorDispatch = null,
     ) {
         $this->logger = $logger;
+        $this->errorDispatch = $errorDispatch === null ? null : \Closure::fromCallable($errorDispatch);
     }
 
     public function setLogger(?LoggerInterface $logger): void
@@ -103,6 +109,7 @@ final class Http2ConnectionRunner
             $pushHandler,
             requestScope: $this->scope->getScope(),
             logger: $this->logger,
+            errorDispatch: $this->errorDispatch,
         );
         $http2->run($buffered, $prefaceExpected, $settingsPayload, $upgradeRequest);
     }

@@ -8,7 +8,7 @@ lifecycle events, dev/maintenance) and `renesans/http-server` (`HttpServer`, `Ht
 HTTP/1.1/HTTP-2 transport, upgrade/push, `onWebTransport()`, `Server/*`). Both share namespace
 `Renesans\Http\` without duplicate classes (`http-server -> http-core`); HTTP tests stay in
 `packages/http/tests`. There is no PHP-FPM/RoadRunner adapter: run the server directly or under
-[`renesans/runtime`](../../packages/runtime/README.md).
+[`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md).
 
 ## Minimal server and router
 
@@ -168,8 +168,13 @@ $compressed = new HttpServer(
 Compression is enabled by default (`zstd`, `br`, `gzip`, `deflate`) and negotiates `Accept-Encoding`
 with q-values; it skips `HEAD`/`1xx`/`204`/`205`/`206`/`304`, responses with `Content-Encoding`,
 `Content-Range`, `no-transform` and small bodies. `ResponseCacheMiddleware` understands `Vary`,
-`Cache-Control`, adds `X-Cache: HIT/MISS/BYPASS`, and stores uncompressed bodies; for multi-worker
-deployments a `RedisResponseCacheStore` is available.
+`Cache-Control`, adds `X-Cache: HIT/MISS/BYPASS`, and stores uncompressed bodies; by default
+`requireExplicitCacheability: true` (only responses with explicit `public`/`max-age`/`s-maxage` are
+cached; set it to `false` for the legacy `defaultTtl` behavior). For multi-worker deployments a
+`RedisResponseCacheStore` is available. `StaticFileHandler` sends
+`X-Content-Type-Options: nosniff` by default (`nosniff: false` opts out);
+`HttpServerOptions::maxMultipartFieldBytes` defaults to 1 MiB and returns `413` on oversized
+multipart fields.
 
 ## TLS, HTTP/2 and HTTP client
 
@@ -202,7 +207,7 @@ requests forbid connection-specific headers and `TE` except `te: trailers`.
 
 ## Skeleton middleware pipeline
 
-The [`skeleton`](../../skeleton/README.md) wires `config/http.php` into `HttpKernel` in this order:
+The [`skeleton`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) wires `config/http.php` into `HttpKernel` in this order:
 
 1. `RequestIdMiddleware` — `X-Request-Id` and request attribute `request_id`;
 2. `SecurityHeadersMiddleware` — strict CSP (`CspBuilder::strict()`), `X-Frame-Options: DENY`,

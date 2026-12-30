@@ -9,6 +9,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Http\Message\Response;
+use Renesans\OAuth2\Server\ServerOptions;
 
 final class DiscoveryHandler implements RequestHandlerInterface
 {
@@ -16,6 +17,7 @@ final class DiscoveryHandler implements RequestHandlerInterface
 
     public function __construct(
         private readonly OidcProviderOptions $options,
+        private readonly ?ServerOptions $oauth2Options = null,
     ) {
     }
 
@@ -24,7 +26,18 @@ final class DiscoveryHandler implements RequestHandlerInterface
      */
     public function metadata(): array
     {
-        return [
+        $serverAllowPlainPkce = $this->oauth2Options !== null && $this->oauth2Options->allowPlainPkce;
+        $serverJarm = $this->oauth2Options !== null && $this->oauth2Options->authorizationResponseJwtManager !== null;
+        $serverRequirePar = $this->oauth2Options !== null && $this->oauth2Options->requirePushedAuthorizationRequests;
+        $allowPlainPkce = $this->options->allowPlainPkce || $serverAllowPlainPkce;
+        $jarm = $this->options->authorizationResponseJwtManager !== null || $serverJarm;
+        $responseModes = ['query', 'fragment', 'form_post'];
+
+        if ($jarm) {
+            $responseModes = ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt', 'form_post.jwt', 'jwt'];
+        }
+
+        $metadata = [
             'issuer' => $this->options->issuer,
             'authorization_endpoint' => $this->options->authorizationEndpoint,
             'token_endpoint' => $this->options->tokenEndpoint,
@@ -37,7 +50,7 @@ final class DiscoveryHandler implements RequestHandlerInterface
             'device_authorization_endpoint' => $this->options->deviceAuthorizationEndpoint,
             'device_verification_endpoint' => $this->options->deviceVerificationEndpoint,
             'response_types_supported' => ['code'],
-            'response_modes_supported' => ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt', 'form_post.jwt', 'jwt'],
+            'response_modes_supported' => $responseModes,
             'grant_types_supported' => [
                 'authorization_code',
                 'refresh_token',
@@ -46,16 +59,21 @@ final class DiscoveryHandler implements RequestHandlerInterface
             ],
             'subject_types_supported' => [$this->options->subjectType],
             'id_token_signing_alg_values_supported' => [$this->options->signingAlgorithm],
-            'authorization_signing_alg_values_supported' => [$this->options->signingAlgorithm],
             'dpop_signing_alg_values_supported' => ['ES256', 'ES384', 'ES512', 'RS256', 'RS384', 'RS512', 'EdDSA'],
-            'request_parameter_supported' => true,
-            'request_uri_parameter_supported' => true,
-            'require_pushed_authorization_requests' => $this->options->requirePushedAuthorizationRequests,
+            'request_parameter_supported' => $this->options->requestParameterSupported,
+            'request_uri_parameter_supported' => $this->options->requestUriParameterSupported,
+            'require_pushed_authorization_requests' => $this->options->requirePushedAuthorizationRequests || $serverRequirePar,
             'scopes_supported' => $this->options->allowedScopes,
             'token_endpoint_auth_methods_supported' => ['client_secret_basic', 'client_secret_post', 'none'],
-            'code_challenge_methods_supported' => ['S256', 'plain'],
+            'code_challenge_methods_supported' => $allowPlainPkce ? ['S256', 'plain'] : ['S256'],
             'claims_supported' => $this->options->claimsSupported,
         ];
+
+        if ($jarm) {
+            $metadata['authorization_signing_alg_values_supported'] = [$this->options->signingAlgorithm];
+        }
+
+        return $metadata;
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface

@@ -12,7 +12,6 @@ use Renesans\EventLoop\EventLoop;
 use Renesans\Http\Client\Exception\HttpClientException;
 use Renesans\Http\Client\Exception\NetworkException;
 use Renesans\Http\Client\Exception\TimeoutException;
-use Time\Duration;
 
 final class ResponseBodyStream implements StreamInterface
 {
@@ -251,7 +250,7 @@ final class ResponseBodyStream implements StreamInterface
 
         $deferred = new Deferred($this->loop);
 
-        Coroutine::createOn($this->loop, function () use ($length, $deferred): void {
+        $coroutine = Coroutine::createOn($this->loop, function () use ($length, $deferred): void {
             try {
                 $chunk = $this->source->readChunk($length, true, $this->deadline);
 
@@ -263,19 +262,31 @@ final class ResponseBodyStream implements StreamInterface
                     $deferred->reject($error);
                 }
             }
+
+            $this->loop->stop();
         });
 
         $future = $deferred->getFuture();
-        $tick = Duration::fromMicroseconds(50);
 
         while (!$future->isSettled()) {
-            $this->loop->runOnce($tick);
+            $this->loop->runOnce();
 
             if ($future->isPending() && $this->loop->isIdle()) {
-                throw new NetworkException(
+                if (!$coroutine->isTerminated()) {
+                    $coroutine->cancel();
+                }
+
+                $error = new NetworkException(
                     'Event loop became idle before response body read completed',
                     $this->request,
                 );
+                $this->fail();
+
+                if (!$deferred->isSettled()) {
+                    $deferred->reject($error);
+                }
+
+                throw $error;
             }
         }
 

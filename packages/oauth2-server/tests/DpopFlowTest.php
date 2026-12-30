@@ -224,12 +224,10 @@ final class DpopFlowTest extends OAuthTestCase
         self::assertNotNull($refresh);
         self::assertSame($jkt, $refresh->dpopJkt);
 
-        $replayProof = $token->handle($this->formPost([
+        $replayProof = $token->handle($this->tokenRequest([
             'grant_type' => 'client_credentials',
             'scope' => 'read',
-            'client_id' => 'service',
-            'client_secret' => 'service-secret',
-        ])->withHeader('DPoP', $proof));
+        ], 'service', 'service-secret')->withHeader('DPoP', $proof));
         self::assertSame(400, $replayProof->getStatusCode());
         self::assertSame('invalid_dpop_proof', $this->decodeJson($replayProof)['error']);
 

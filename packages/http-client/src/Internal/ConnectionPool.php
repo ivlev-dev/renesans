@@ -28,7 +28,7 @@ final class ConnectionPool
 
     private int $nextWaiterId = 0;
 
-    /** @var array<int, array{coroutine: Coroutine, timer: ?Timer}> */
+    /** @var array<int, array{coroutine: Coroutine, timer: ?Timer, origin: Origin}> */
     private array $waiters = [];
 
     private ?Timer $sweepTimer = null;
@@ -173,7 +173,7 @@ final class ConnectionPool
             });
         }
 
-        $this->waiters[$id] = ['coroutine' => $current, 'timer' => $timer];
+        $this->waiters[$id] = ['coroutine' => $current, 'timer' => $timer, 'origin' => $origin];
 
         $onCancel = function () use ($id): void {
             if (!isset($this->waiters[$id])) {
@@ -381,10 +381,65 @@ final class ConnectionPool
             return;
         }
 
-        $waiters = $this->waiters;
-        $this->waiters = [];
+        $totalLimit = $this->options->maxConnectionsTotal;
+        $perOriginLimit = $this->options->maxConnectionsPerOrigin;
+        $totalAvailable = $totalLimit > 0 ? max(0, $totalLimit - $this->totalConnections) : PHP_INT_MAX;
+        $idleAvailable = [];
+        $evictableIdle = 0;
 
-        foreach ($waiters as $waiter) {
+        foreach ($this->idle as $key => $list) {
+            $idleAvailable[$key] = count($list);
+            $evictableIdle += count($list);
+        }
+
+        $originAvailable = [];
+        $woken = [];
+        $kept = [];
+
+        foreach ($this->waiters as $id => $waiter) {
+            $key = $waiter['origin']->getKey();
+
+            if (($idleAvailable[$key] ?? 0) > 0) {
+                $idleAvailable[$key]--;
+                $evictableIdle--;
+                $woken[] = $waiter;
+
+                continue;
+            }
+
+            if (!isset($originAvailable[$key])) {
+                $originAvailable[$key] = $perOriginLimit > 0
+                    ? max(0, $perOriginLimit - ($this->originConnections[$key] ?? 0))
+                    : PHP_INT_MAX;
+            }
+
+            if ($originAvailable[$key] > 0 && $totalAvailable > 0) {
+                $totalAvailable--;
+                $originAvailable[$key]--;
+                $woken[] = $waiter;
+
+                continue;
+            }
+
+            if ($originAvailable[$key] > 0 && $evictableIdle > 0) {
+                foreach ($idleAvailable as $idleKey => $count) {
+                    if ($count > 0) {
+                        $idleAvailable[$idleKey]--;
+                        $evictableIdle--;
+                        $originAvailable[$key]--;
+                        $woken[] = $waiter;
+
+                        continue 2;
+                    }
+                }
+            }
+
+            $kept[$id] = $waiter;
+        }
+
+        $this->waiters = $kept;
+
+        foreach ($woken as $waiter) {
             $waiter['timer']?->cancel();
             $waiter['coroutine']->resume(null);
         }

@@ -1,11 +1,11 @@
 # Конфигурация, DI, Application и консоль
 
-Пакеты: [`renesans/config`](../../packages/config/README.md),
-[`renesans/di`](../../packages/di/README.md),
-[`renesans/application`](../../packages/application/README.md),
-[`renesans/console`](../../packages/console/README.md),
-[`renesans/application-bindings`](../../packages/application-bindings/README.md),
-[`renesans/logger`](../../packages/logger/README.md).
+Пакеты: [`renesans/config`](https://github.com/ivlev-dev/renesans/blob/main/packages/config/README.md),
+[`renesans/di`](https://github.com/ivlev-dev/renesans/blob/main/packages/di/README.md),
+[`renesans/application`](https://github.com/ivlev-dev/renesans/blob/main/packages/application/README.md),
+[`renesans/console`](https://github.com/ivlev-dev/renesans/blob/main/packages/console/README.md),
+[`renesans/application-bindings`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/README.md),
+[`renesans/logger`](https://github.com/ivlev-dev/renesans/blob/main/packages/logger/README.md).
 
 ## Конфигурация и окружение
 
@@ -151,8 +151,10 @@ $app->shutdown();
 (`format: 2`, реализация payload — base64 от `serialize` с последующим
 `unserialize(..., ['allowed_classes' => false])`). Кэш **никогда не подключается** через
 `include`/`require` и не исполняется как PHP: файл читается через `file_get_contents()` и
-декодируется как JSON. Имя файла по умолчанию сохранено для обратной совместимости —
-`storage/cache/config.php`, но содержимое является JSON.
+декодируется как JSON. Путь по умолчанию — `storage/cache/config.json`
+(`ConfigCache::defaultPath()`); прежний `storage/cache/config.php` (формат 1, PHP) не исполняется и
+игнорируется — после обновления его нужно удалить вручную (команда `config:clear` очищает новый
+путь).
 
 - Каталог/файл кэша создаются атомарно с правами `0700`/`0600`; при чтении проверяются
   владелец (текущий пользователь) и отсутствие доступа group/others, а symlink отклоняется.
@@ -160,9 +162,10 @@ $app->shutdown();
   `config/*.php` и `.env`/`.env.local` (явный `$envFile` переопределяет кандидатов); изменение
   окружения или конфигов инвалидирует кэш, а `store()`/`compile()` отклоняют
   замыкания/ресурсы/объекты с путём до проблемного ключа.
-- Старые PHP-кэши (формат 1) не исполняются и игнорируются: `load()` бросает
-  `ConfigException`, `isFresh()` возвращает `false`, `loadIfFresh()` — `null`; пересоберите кэш
-  командой `config:cache` (удалить — `config:clear`).
+- Старые PHP-кэши (формат 1, `storage/cache/config.php`) не исполняются и игнорируются: `load()`
+  бросает `ConfigException`, `isFresh()` возвращает `false`, `loadIfFresh()` — `null`; пересоберите
+  кэш командой `config:cache` (удалить новый `config.json` — `config:clear`; старый `config.php`
+  удалите вручную, он больше не используется).
 - `ext-posix` требуется для проверки владельца (`posix_geteuid()`). Без расширения кэш отключён
   fail-closed: `store()`/`compile()`/`load()` бросают `ConfigException` с объяснением,
   `isFresh()` возвращает `false`, `loadIfFresh()` — `null` (приложение просто загружает
@@ -315,5 +318,5 @@ exit((new ConsoleKernel($app))->run());
 opt-in `allowInsecureMissingPosixFallback(true)` — только для не-POSIX/разработки); `LineFormatter`
 экранирует CR/LF и управляющие символы.
 Подробнее — в
-[`packages/console/README.md`](../../packages/console/README.md) и
-[`packages/application-bindings/README.md`](../../packages/application-bindings/README.md).
+[`packages/console/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/console/README.md) и
+[`packages/application-bindings/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/README.md).

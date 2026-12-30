@@ -17,6 +17,8 @@ final class PacketStream
 
     private const WRITE_CHUNK_SIZE = 65536;
 
+    public const MAX_MESSAGE_SIZE = 67108864;
+
     /** @var resource|null */
     private mixed $stream;
 
@@ -95,6 +97,10 @@ final class PacketStream
 
     public function enableTls(TlsConfig $config, ?int $deadline): void
     {
+        if (!\extension_loaded('openssl')) {
+            throw new ConnectionException('MySQL TLS requires the openssl extension');
+        }
+
         $stream = $this->requireStream();
 
         while (true) {
@@ -108,8 +114,10 @@ final class PacketStream
             if ($result === false) {
                 $errors = [];
 
-                while (($error = \openssl_error_string()) !== false) {
-                    $errors[] = $error;
+                if (\function_exists('openssl_error_string')) {
+                    while (($error = \openssl_error_string()) !== false) {
+                        $errors[] = $error;
+                    }
                 }
 
                 $message = 'MySQL TLS handshake failed';
@@ -135,16 +143,35 @@ final class PacketStream
     /**
      * @return array{payload: string, sequence: int}
      */
-    public function readPacket(?int $deadline, string $timeoutMessage = 'MySQL read timed out'): array
-    {
+    public function readPacket(
+        ?int $deadline,
+        string $timeoutMessage = 'MySQL read timed out',
+        ?int $expectedSequence = null,
+    ): array {
         $payload = '';
         $sequence = 0;
+        $totalLength = 0;
+        $expected = $expectedSequence;
 
         while (true) {
             $header = $this->readExact(4, $deadline, $timeoutMessage);
             $decoded = PacketCodec::decodeFrameHeader($header);
             $length = $decoded['length'];
             $sequence = $decoded['sequence'];
+
+            if ($expected !== null && $sequence !== $expected) {
+                $this->close();
+                throw new ProtocolException('MySQL packet sequence mismatch');
+            }
+
+            $expected = ($sequence + 1) & 0xFF;
+            $totalLength += $length;
+
+            if ($totalLength > self::MAX_MESSAGE_SIZE) {
+                $this->close();
+                throw new ProtocolException('MySQL message exceeds maximum allowed size');
+            }
+
             $payload .= $length > 0 ? $this->readExact($length, $deadline, $timeoutMessage) : '';
 
             if ($length < Protocol::MAX_PACKET_LENGTH) {
@@ -264,6 +291,7 @@ final class PacketStream
             }
 
             if (!$this->fill($deadline, $timeoutMessage)) {
+                $this->close();
                 throw new ConnectionException('MySQL connection closed by peer');
             }
         }
@@ -324,6 +352,7 @@ final class PacketStream
             }
 
             if (feof($stream)) {
+                $this->close();
                 return false;
             }
 
@@ -337,6 +366,7 @@ final class PacketStream
         $remaining = $deadline === null ? null : $deadline - hrtime(true);
 
         if ($remaining !== null && $remaining <= 0) {
+            $this->close();
             throw new ConnectionException($timeoutMessage);
         }
 
@@ -368,13 +398,14 @@ final class PacketStream
         if ($remaining !== null) {
             $state->timer = $loop->delay(
                 $remaining / 1_000_000_000,
-                static function () use ($state, $coroutine, $timeoutMessage): void {
+                function () use ($state, $coroutine, $timeoutMessage): void {
                     if (!$state->active) {
                         return;
                     }
 
                     $state->active = false;
                     $state->watcher?->cancel();
+                    $this->close();
 
                     $coroutine->resumeWithError(new ConnectionException($timeoutMessage));
                 },
@@ -394,6 +425,7 @@ final class PacketStream
         try {
             Coroutine::suspend($onCancel);
         } catch (OperationCancelledException) {
+            $this->close();
             throw new ConnectionException($timeoutMessage);
         } finally {
             if ($state->active) {

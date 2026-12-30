@@ -79,9 +79,32 @@ final class ProfileRedactor
 
     public static function sanitizeUrl(string $url): string
     {
+        $url = preg_replace('#^([a-z][a-z0-9+.-]*://)[^/@]+@#i', '$1' . self::REDACTED . '@', $url) ?? $url;
         $length = strcspn($url, '?#');
 
         return $length < strlen($url) ? substr($url, 0, $length) : $url;
+    }
+
+    public static function redactString(string $value): string
+    {
+        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $value) === 1) {
+            $value = self::sanitizeUrl($value);
+        }
+
+        $value = preg_replace(
+            '/(^|[?&\s])((?:access_token|refresh_token|token|password|passwd|secret|api_key|apikey|key|auth|signature|session|code|email)=)[^&#\s"\'<>]+/i',
+            '$1$2' . self::REDACTED,
+            $value,
+        ) ?? $value;
+        $value = preg_replace('/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/i', '$1 ' . self::REDACTED, $value) ?? $value;
+        $value = preg_replace(
+            '#(/(?:reset|verify|confirm|invite|password|token|auth|magic)[^/\s]*/)[A-Za-z0-9._~-]{6,}#i',
+            '$1' . self::REDACTED,
+            $value,
+        ) ?? $value;
+        $value = preg_replace('/\b[A-Za-z0-9_-]{32,}\b/', self::REDACTED, $value) ?? $value;
+
+        return $value;
     }
 
     public static function truncate(string $value, int $maxLength = 2000): string
@@ -96,7 +119,7 @@ final class ProfileRedactor
     private static function safeScalar(mixed $value): mixed
     {
         if (is_string($value)) {
-            return self::truncate($value);
+            return self::truncate(self::redactString($value));
         }
 
         if (is_int($value) || is_float($value) || is_bool($value) || $value === null) {

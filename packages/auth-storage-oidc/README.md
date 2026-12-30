@@ -1,5 +1,7 @@
 # renesans/auth-storage-oidc
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 SQL-хранилища OIDC поверх `renesans/database`, `renesans/auth-storage`, `renesans/oidc` и `renesans/jwt`: authorization state, discovery cache и JWKS cache.
 
 ## Установка

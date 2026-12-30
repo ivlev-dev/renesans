@@ -318,8 +318,27 @@ final class AuthManager
             $user = $guard->authenticateToken($token);
 
             if ($user !== null) {
+                $userId = $user->getAuthIdentifier();
+                $this->audit->record(
+                    AuditAction::AUTH_LOGIN_SUCCESS,
+                    AuditOutcome::SUCCESS,
+                    actorId: $userId,
+                    actorType: AuditAction::ACTOR_USER,
+                    request: $request,
+                    resource: 'user:' . $userId,
+                    metadata: ['method' => 'jwt'],
+                );
+
                 return new AuthContext($user, $name, $gate, false);
             }
+
+            $this->audit->record(
+                AuditAction::AUTH_LOGIN_FAILED,
+                AuditOutcome::FAILURE,
+                actorType: AuditAction::ACTOR_ANONYMOUS,
+                request: $request,
+                metadata: ['method' => 'jwt', 'reason' => 'invalid_token'],
+            );
 
             if ($allowApiTokenFallback) {
                 $api = $this->findApiTokenGuard();
@@ -328,6 +347,8 @@ final class AuthManager
                     $apiResult = $this->authenticateApiTokenGuard($request, $api[1]);
 
                     if ($apiResult !== null) {
+                        $this->recordApiTokenSuccess($request, $api[0], $apiResult);
+
                         return $this->apiContext($apiResult, $gate, $api[0]);
                     }
                 }
@@ -343,9 +364,31 @@ final class AuthManager
         }
 
         if ($guard instanceof ApiTokenGuard) {
-            $apiResult = $this->authenticateApiTokenGuard($request, $guard);
+            $tokens = $guard->tokensFromRequest($request);
 
-            return $apiResult !== null ? $this->apiContext($apiResult, $gate, $name) : null;
+            if ($tokens === []) {
+                return null;
+            }
+
+            foreach ($tokens as $token) {
+                $apiResult = $guard->authenticateTokenResult($token);
+
+                if ($apiResult !== null) {
+                    $this->recordApiTokenSuccess($request, $name, $apiResult);
+
+                    return $this->apiContext($apiResult, $gate, $name);
+                }
+            }
+
+            $this->audit->record(
+                AuditAction::AUTH_LOGIN_FAILED,
+                AuditOutcome::FAILURE,
+                actorType: AuditAction::ACTOR_ANONYMOUS,
+                request: $request,
+                metadata: ['method' => 'api_token', 'reason' => 'invalid_token'],
+            );
+
+            return null;
         }
 
         if ($guard instanceof RememberMeGuard) {
@@ -390,6 +433,27 @@ final class AuthManager
     private function apiContext(ApiTokenAuthenticationResult $result, Gate $gate, string $guardName = 'api'): AuthContext
     {
         return new AuthContext($result->user, $guardName, $gate, false, $result->token->permissions);
+    }
+
+    private function recordApiTokenSuccess(
+        ServerRequestInterface $request,
+        string $guardName,
+        ApiTokenAuthenticationResult $result,
+    ): void {
+        $userId = $result->user->getAuthIdentifier();
+        $this->audit->record(
+            AuditAction::AUTH_LOGIN_SUCCESS,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            request: $request,
+            resource: 'user:' . $userId,
+            metadata: [
+                'method' => 'api_token',
+                'token_id' => $result->token->id,
+                'guard' => $guardName,
+            ],
+        );
     }
 
     private function resolveSessionGuard(): SessionGuard

@@ -8,19 +8,12 @@ use Renesans\Quic\QuicException;
 
 final class TlsSignature
 {
-    /** @var array<int, array{algorithm: string|int, padding: int, saltLength: int}> */
-    private static array $cache = [];
-
     /**
      * @return array{algorithm: string|int, padding: int, saltLength: int}
      */
     public static function parameters(int $scheme): array
     {
-        if (isset(self::$cache[$scheme])) {
-            return self::$cache[$scheme];
-        }
-
-        return self::$cache[$scheme] = match ($scheme) {
+        return match ($scheme) {
             CertificateVerify::ECDSA_SECP256R1_SHA256 => [
                 'algorithm' => 'sha256', 'padding' => 0, 'saltLength' => 0,
             ],

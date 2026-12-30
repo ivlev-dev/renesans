@@ -11,6 +11,7 @@ use Renesans\Encryption\EncryptedPayload;
 use Renesans\Encryption\Encrypter;
 use Renesans\Encryption\InvalidKeyException;
 use Renesans\Encryption\Key;
+use Renesans\Encryption\KeyDerivation;
 use Renesans\Encryption\KeyNotFoundException;
 
 final class EncrypterTest extends TestCase
@@ -156,6 +157,10 @@ final class EncrypterTest extends TestCase
         $key = Key::derive('secret', 'salt');
         self::assertSame(32, strlen($key->bytes()));
         self::assertSame($key->bytes(), Key::derive('secret', 'salt')->bytes());
+        self::assertSame(
+            hash_hkdf('sha256', 'secret', 32, 'renesans-encryption-v1', 'salt'),
+            $key->bytes(),
+        );
         self::assertNotSame($key->bytes(), Key::derive('secret', 'other')->bytes());
         self::assertSame($key->bytes(), Key::fromBase64(base64_encode($key->bytes()))->bytes());
         self::assertSame($key->bytes(), Key::fromHex(bin2hex($key->bytes()))->bytes());
@@ -181,6 +186,32 @@ final class EncrypterTest extends TestCase
 
         $this->expectException(InvalidKeyException::class);
         Key::fromBytes('too-short');
+    }
+
+    #[Test]
+    public function itSupportsExplicitLegacyKeyDerivationForOldCiphertexts(): void
+    {
+        $legacyKey = Key::deriveLegacy('secret', 'salt');
+        $expected = hash_hkdf('sha256', 'secret', 32, 'renesans-encryption-v1' . 'salt');
+
+        self::assertSame($expected, $legacyKey->bytes());
+        self::assertNotSame($legacyKey->bytes(), Key::derive('secret', 'salt')->bytes());
+        self::assertSame($expected, Key::derive('secret', 'salt', KeyDerivation::V1Legacy)->bytes());
+        self::assertSame(Key::derive('secret')->bytes(), Key::deriveLegacy('secret')->bytes());
+
+        $legacyEncrypter = Encrypter::fromSecret('secret', 'k1', 'salt', KeyDerivation::V1Legacy);
+        $payload = $legacyEncrypter->encrypt('old data', 'aad');
+
+        self::assertSame('old data', $legacyEncrypter->decrypt($payload, 'aad'));
+
+        $current = Encrypter::fromSecret('secret', 'k1', 'salt');
+
+        try {
+            $current->decrypt($payload, 'aad');
+            self::fail('Current derivation must not decrypt a legacy payload');
+        } catch (DecryptionException) {
+            $this->addToAssertionCount(1);
+        }
     }
 
     #[Test]

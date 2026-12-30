@@ -178,6 +178,12 @@ final class StaticFileHandler implements RequestHandlerInterface
             return $this->missing($request);
         }
 
+        $resource = $this->openVerified($real, $stat);
+
+        if ($resource === null) {
+            return $this->missing($request);
+        }
+
         $size = (int) $stat['size'];
         $mtime = (int) $stat['mtime'];
         $rangeValues = self::headerValues($request, 'range');
@@ -187,6 +193,8 @@ final class StaticFileHandler implements RequestHandlerInterface
             $precompressed = $this->selectPrecompressed($request, $real, $mtime);
 
             if ($precompressed !== null) {
+                \fclose($resource);
+
                 return $this->servePrecompressed($request, $real, $precompressed);
             }
         }
@@ -195,6 +203,8 @@ final class StaticFileHandler implements RequestHandlerInterface
         $lastModified = $this->formatHttpDate($mtime);
 
         if ($this->isNotModified($request, $etag, $mtime)) {
+            \fclose($resource);
+
             return $this->notModifiedResponse($etag, $lastModified);
         }
 
@@ -202,6 +212,10 @@ final class StaticFileHandler implements RequestHandlerInterface
             'Content-Type' => self::mimeType($real),
             'Cache-Control' => $this->options->cacheControlHeader(),
         ];
+
+        if ($this->options->nosniff) {
+            $headers['X-Content-Type-Options'] = 'nosniff';
+        }
 
         if ($this->options->lastModified) {
             $headers['Last-Modified'] = $lastModified;
@@ -221,6 +235,8 @@ final class StaticFileHandler implements RequestHandlerInterface
             $range = $this->parseRange(\trim($rangeHeader), $size);
 
             if ($range === null) {
+                \fclose($resource);
+
                 return new Response(
                     416,
                     \array_merge(
@@ -236,13 +252,6 @@ final class StaticFileHandler implements RequestHandlerInterface
 
             [$start, $end] = $range;
             $length = $end - $start + 1;
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            $resource = @\fopen($real, 'rb');
-
-            if ($resource === false) {
-                return $this->missing($request);
-            }
-
             $headers['Content-Length'] = (string) $length;
             $headers['Content-Range'] = 'bytes ' . $start . '-' . $end . '/' . $size;
 
@@ -254,20 +263,50 @@ final class StaticFileHandler implements RequestHandlerInterface
             );
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $resource = @\fopen($real, 'rb');
-
-        if ($resource === false) {
-            return $this->missing($request);
-        }
-
         $headers['Content-Length'] = (string) $size;
 
         return new Response(200, $headers, new Stream($resource), '1.1');
     }
 
     /**
-     * @return array{path: string, token: string, size: int, mtime: int, inode: int}|null
+     * @param array<int|string, mixed> $stat
+     * @return resource|null
+     */
+    private function openVerified(string $path, array $stat): mixed
+    {
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
+        $resource = @\fopen($path, 'rb');
+
+        if ($resource === false) {
+            return null;
+        }
+
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
+        $opened = @\fstat($resource);
+
+        if ($opened === false) {
+            \fclose($resource);
+
+            return null;
+        }
+
+        if (
+            ((int) $opened['mode'] & 0o170000) !== 0o100000
+            || (int) $opened['size'] !== (int) $stat['size']
+            || (int) $opened['mtime'] !== (int) $stat['mtime']
+            || (int) $opened['ino'] !== (int) $stat['ino']
+            || (int) $opened['dev'] !== (int) $stat['dev']
+        ) {
+            \fclose($resource);
+
+            return null;
+        }
+
+        return $resource;
+    }
+
+    /**
+     * @return array{path: string, token: string, size: int, mtime: int, inode: int, dev: int}|null
      */
     private function selectPrecompressed(ServerRequestInterface $request, string $real, int $originalMtime): ?array
     {
@@ -317,6 +356,7 @@ final class StaticFileHandler implements RequestHandlerInterface
                 'size' => (int) $stat['size'],
                 'mtime' => $sidecarMtime,
                 'inode' => (int) $stat['ino'],
+                'dev' => (int) $stat['dev'],
             ];
         }
 
@@ -344,7 +384,7 @@ final class StaticFileHandler implements RequestHandlerInterface
     }
 
     /**
-     * @param array{path: string, token: string, size: int, mtime: int, inode: int} $precompressed
+     * @param array{path: string, token: string, size: int, mtime: int, inode: int, dev: int} $precompressed
      */
     private function servePrecompressed(ServerRequestInterface $request, string $real, array $precompressed): ResponseInterface
     {
@@ -357,10 +397,15 @@ final class StaticFileHandler implements RequestHandlerInterface
             return $this->notModifiedResponse($etag, $lastModified, $precompressed['token']);
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $resource = @\fopen($precompressed['path'], 'rb');
+        $resource = $this->openVerified($precompressed['path'], [
+            'mode' => 0o100000,
+            'size' => $size,
+            'mtime' => $mtime,
+            'ino' => $precompressed['inode'],
+            'dev' => $precompressed['dev'],
+        ]);
 
-        if ($resource === false) {
+        if ($resource === null) {
             return $this->missing($request);
         }
 
@@ -370,6 +415,10 @@ final class StaticFileHandler implements RequestHandlerInterface
             'Content-Length' => (string) $size,
             'Cache-Control' => $this->options->cacheControlHeader(),
         ];
+
+        if ($this->options->nosniff) {
+            $headers['X-Content-Type-Options'] = 'nosniff';
+        }
 
         if ($this->options->lastModified) {
             $headers['Last-Modified'] = $lastModified;
@@ -406,6 +455,10 @@ final class StaticFileHandler implements RequestHandlerInterface
 
         if ($contentEncoding !== null) {
             $headers['Content-Encoding'] = $contentEncoding;
+        }
+
+        if ($this->options->nosniff) {
+            $headers['X-Content-Type-Options'] = 'nosniff';
         }
 
         return new Response(304, $headers, '', '1.1');

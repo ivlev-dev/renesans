@@ -12,6 +12,7 @@ use Renesans\Filesystem\Exception\InvalidConfigurationException;
 use Renesans\Filesystem\Exception\InvalidUploadException;
 use Renesans\Filesystem\Exception\UploadException;
 use Renesans\Filesystem\Exception\UploadTooLargeException;
+use Renesans\Filesystem\ExclusiveFilesystemInterface;
 use Renesans\Filesystem\FilesystemInterface;
 use Renesans\Filesystem\PathNormalizer;
 use Renesans\Http\Message\StreamFactory;
@@ -65,40 +66,59 @@ final class UploadManager
             throw new InvalidUploadException('Unable to read uploaded file', 0, $exception);
         }
 
-        $clientFilename = $file->getClientFilename();
-        $sanitizedOriginal = $clientFilename !== null ? $this->sanitizeName($clientFilename, 'upload') : '';
-        $mimeType = $this->detectMimeType($prepared['prefix'], $file->getClientMediaType());
-        $this->assertMimeTypeAllowed($mimeType, $settings);
-
-        $finalName = $this->resolveFinalName($name, $sanitizedOriginal, $settings);
-        $this->assertExtensionAllowed($finalName, $settings);
-
-        $normalizedDirectory = PathNormalizer::normalize($directory);
-        $path = $this->uniquePath($normalizedDirectory, $finalName);
-
-        $putOptions = $settings->putOptions;
-        if ($settings->visibility !== null) {
-            $putOptions['visibility'] = $settings->visibility;
-        }
-        $putOptions['contentType'] = $mimeType;
-
-        $this->filesystem->writeStream($path, $prepared['stream'], $putOptions);
-
-        $url = null;
         try {
-            $url = $this->filesystem->url($path);
-        } catch (Throwable) {
-            $url = null;
-        }
+            $clientFilename = $file->getClientFilename();
+            $sanitizedOriginal = $clientFilename !== null ? $this->sanitizeName($clientFilename, 'upload') : '';
+            $mimeType = $this->detectMimeType($prepared['prefix'], $file->getClientMediaType());
+            $this->assertMimeTypeAllowed($mimeType, $settings);
 
-        return new StoredFile(
-            $path,
-            $sanitizedOriginal,
-            $prepared['size'] ?? $declaredSize ?? 0,
-            $mimeType,
-            $url,
-            $settings->visibility,
-        );
+            $finalName = $this->resolveFinalName($name, $sanitizedOriginal, $settings);
+            $this->assertExtensionAllowed($finalName, $settings);
+
+            $normalizedDirectory = PathNormalizer::normalize($directory);
+            $putOptions = $settings->putOptions;
+            if ($settings->visibility !== null) {
+                $putOptions['visibility'] = $settings->visibility;
+            }
+            $putOptions['contentType'] = $mimeType;
+
+            if ($this->filesystem instanceof ExclusiveFilesystemInterface) {
+                $path = $this->writeExclusive(
+                    $this->filesystem,
+                    $normalizedDirectory,
+                    $finalName,
+                    $prepared['stream'],
+                    $putOptions,
+                );
+            } else {
+                $path = $this->uniquePath($normalizedDirectory, $finalName);
+                $this->filesystem->writeStream($path, $prepared['stream'], $putOptions);
+            }
+
+            $url = null;
+            try {
+                $url = $this->filesystem->url($path);
+            } catch (Throwable) {
+                $url = null;
+            }
+
+            return new StoredFile(
+                $path,
+                $sanitizedOriginal,
+                $prepared['size'] ?? $declaredSize ?? 0,
+                $mimeType,
+                $url,
+                $settings->visibility,
+            );
+        } finally {
+            if ($prepared['owned']) {
+                try {
+                    $prepared['stream']->close();
+                } catch (Throwable) {
+                    \error_clear_last();
+                }
+            }
+        }
     }
 
     private function assertUploadStatus(int $error): void
@@ -123,7 +143,7 @@ final class UploadManager
     }
 
     /**
-     * @return array{stream: StreamInterface, prefix: string, size: ?int}
+     * @return array{stream: StreamInterface, prefix: string, size: ?int, owned: bool}
      */
     private function prepareStream(StreamInterface $stream, int $maxSize): array
     {
@@ -137,6 +157,46 @@ final class UploadManager
             if ($actualSize !== null && $maxSize > 0 && $actualSize > $maxSize) {
                 throw new UploadTooLargeException('Uploaded file exceeds maximum allowed size of ' . $maxSize . ' bytes');
             }
+
+            if ($actualSize === null && $maxSize > 0) {
+                $prefix = '';
+                $prefixLength = 0;
+                $total = 0;
+
+                while (!$stream->eof()) {
+                    $readLength = 65536;
+                    $remaining = $maxSize - $total;
+
+                    if ($remaining < 65535) {
+                        $readLength = max(1, $remaining + 1);
+                    }
+
+                    $chunk = $stream->read($readLength);
+                    if ($chunk === '') {
+                        break;
+                    }
+
+                    $chunkLength = strlen($chunk);
+                    $total += $chunkLength;
+
+                    if ($total > $maxSize) {
+                        throw new UploadTooLargeException(
+                            'Uploaded file exceeds maximum allowed size of ' . $maxSize . ' bytes',
+                        );
+                    }
+
+                    if ($prefixLength < 8192) {
+                        $take = min($chunkLength, 8192 - $prefixLength);
+                        $prefix .= $take === $chunkLength ? $chunk : substr($chunk, 0, $take);
+                        $prefixLength += $take;
+                    }
+                }
+
+                $stream->rewind();
+
+                return ['stream' => $stream, 'prefix' => $prefix, 'size' => $total, 'owned' => false];
+            }
+
             $prefix = '';
             $prefixLength = 0;
             while ($prefixLength < 8192 && !$stream->eof()) {
@@ -149,7 +209,7 @@ final class UploadManager
             }
             $stream->rewind();
 
-            return ['stream' => $stream, 'prefix' => $prefix, 'size' => $actualSize];
+            return ['stream' => $stream, 'prefix' => $prefix, 'size' => $actualSize, 'owned' => false];
         }
 
         $memoryLimit = 2097152;
@@ -217,7 +277,7 @@ final class UploadManager
                 $buffered = $this->streams->createStreamFromResource($resource);
             }
 
-            return ['stream' => $buffered, 'prefix' => $prefix, 'size' => $total];
+            return ['stream' => $buffered, 'prefix' => $prefix, 'size' => $total, 'owned' => true];
         } catch (Throwable $exception) {
             if (is_resource($resource)) {
                 fclose($resource);
@@ -419,6 +479,40 @@ final class UploadManager
         }
 
         return $mimeType === $rule;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function writeExclusive(
+        ExclusiveFilesystemInterface $filesystem,
+        string $directory,
+        string $filename,
+        StreamInterface $stream,
+        array $options,
+    ): string {
+        for ($counter = 0; $counter <= 1000; $counter++) {
+            if ($counter > 0) {
+                $dot = strrpos($filename, '.');
+                $candidate = $dot !== false && $dot > 0
+                    ? substr($filename, 0, $dot) . '-' . $counter . substr($filename, $dot)
+                    : $filename . '-' . $counter;
+            } else {
+                $candidate = $filename;
+            }
+
+            $path = $directory === '' ? $candidate : $directory . '/' . $candidate;
+
+            if ($stream->isSeekable()) {
+                $stream->rewind();
+            }
+
+            if ($filesystem->writeStreamExclusive($path, $stream, $options)) {
+                return $path;
+            }
+        }
+
+        throw new UploadException('Unable to generate unique filename for: ' . $filename);
     }
 
     private function uniquePath(string $directory, string $filename): string

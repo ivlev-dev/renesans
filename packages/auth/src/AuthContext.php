@@ -36,7 +36,7 @@ final readonly class AuthContext
 
     public function isApiToken(): bool
     {
-        return $this->guard === 'api';
+        return $this->apiTokenPermissions !== null || $this->guard === 'api';
     }
 
     public function user(): ?UserInterface
@@ -69,7 +69,11 @@ final readonly class AuthContext
 
     public function hasRole(string $role): bool
     {
-        if ($this->user === null) {
+        if ($this->user === null || $role === '') {
+            return false;
+        }
+
+        if (!$this->tokenPermissionsAllow('role:' . $role)) {
             return false;
         }
 

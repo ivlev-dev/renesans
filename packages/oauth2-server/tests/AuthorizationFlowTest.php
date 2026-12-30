@@ -235,19 +235,51 @@ final class AuthorizationFlowTest extends OAuthTestCase
     public function confidentialClientCanAuthenticateWithFormCredentials(): void
     {
         [$server, $clients, $codes, , , $options] = $this->createDefaults();
+        $clients->addClient(\Renesans\OAuth2\Server\Model\Client::confidential(
+            'form-app',
+            'form-secret',
+            ['https://form.example/callback'],
+            ['read'],
+            ['authorization_code'],
+            'Form App',
+            'client_secret_post',
+        ));
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
-        $obtained = $this->obtainAuthorizationCode($auth);
+        $obtained = $this->obtainAuthorizationCode($auth, [
+            'client_id' => 'form-app',
+            'redirect_uri' => 'https://form.example/callback',
+            'scope' => 'read',
+        ]);
 
         $response = $token->handle($this->formPost([
             'grant_type' => 'authorization_code',
             'code' => $obtained['code'],
+            'redirect_uri' => 'https://form.example/callback',
+            'client_id' => 'form-app',
+            'client_secret' => 'form-secret',
+        ]));
+
+        self::assertSame(200, $response->getStatusCode());
+
+        $basicRejected = $token->handle($this->tokenRequest([
+            'grant_type' => 'authorization_code',
+            'code' => $obtained['code'],
+            'redirect_uri' => 'https://form.example/callback',
+        ], 'form-app', 'form-secret'));
+        self::assertSame(401, $basicRejected->getStatusCode());
+        self::assertSame('invalid_client', $this->decodeJson($basicRejected)['error']);
+
+        $obtainedBasic = $this->obtainAuthorizationCode($auth);
+        $postRejected = $token->handle($this->formPost([
+            'grant_type' => 'authorization_code',
+            'code' => $obtainedBasic['code'],
             'redirect_uri' => 'https://client.example/callback',
             'client_id' => 'web-app',
             'client_secret' => 'app-secret',
         ]));
-
-        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(401, $postRejected->getStatusCode());
+        self::assertSame('invalid_client', $this->decodeJson($postRejected)['error']);
     }
 
     #[Test]

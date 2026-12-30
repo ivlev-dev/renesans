@@ -1,5 +1,7 @@
 # renesans/auth
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Аутентификация для Renesans: пользователи и провайдеры, вход по паролю с rehash, guards для сессии и JWT, remember-me с ротацией токена, API-токены, сброс пароля, подтверждение email и PSR-15 middleware. Авторизация (Gate, роли, права, RBAC-реестры) вынесена в пакет `renesans/auth-rbac` и подключается транзитивно.
 
 ## Установка
@@ -186,6 +188,8 @@ final class OrmUserProvider implements UserProviderInterface
 
 `new PasswordAuthenticator(UserProviderInterface $provider, PasswordHasher $hasher)`.
 
+> **Пароли/bcrypt 72 байта:** `PasswordHasher::hash()` для bcrypt бросает `PasswordException` на пароль >72 байт; `PasswordPolicy::forHasher($hasher)`/`fromHasherOptions($options)` подбирает `maxBytes: 72` для bcrypt (см. `packages/password/README.md`).
+
 - `validate(array $credentials): ?UserInterface` — извлекает непустой строковый `password`, остальные поля передаёт в `retrieveByCredentials()`. Если пользователь не найден или без хеша, вызывает `verifyDummy()` для выравнивания времени. При неверном пароле возвращает `null`. При успехе проверяет `needsRehash()`, сохраняет новый хеш через `updatePassword()` и возвращает обновлённого пользователя (`withPassword()`). Пароли не логируются и исключения на неверные креды не бросаются.
 
 ## Guards
@@ -197,8 +201,8 @@ final class OrmUserProvider implements UserProviderInterface
 `new SessionGuard(UserProviderInterface $provider, string $sessionKey = 'auth.user_id')`.
 
 - `authenticate()` — читает id из `Session`, найденного через `SessionMiddleware::sessionFromRequest()`, и возвращает пользователя из провайдера. Если пользователь не найден, удаляет ключ из сессии.
-- `login()` — требует наличие `Session` в запросе (иначе `AuthenticationException`), записывает id и вызывает `$session->regenerate()` для защиты от session fixation; данные, flash и CSRF сохраняются.
-- `logout()` — удаляет ключ и вызывает `$session->regenerate()`, сохраняя остальные данные сессии; без сессии — no-op.
+- `login()` — требует наличие `Session` в запросе (иначе `AuthenticationException`), записывает id, вызывает `$session->regenerate()` (защита от session fixation) и `$session->regenerateCsrfToken()`; данные и flash сохраняются, но **CSRF-токен ротируется**, поэтому клиенту нужно передать новый токен (например, через `/auth/csrf` или ответ).
+- `logout()` — удаляет ключ, вызывает `$session->regenerate()` и `$session->regenerateCsrfToken()`; без сессии — no-op. После `login()`/`logout()` старый `X-CSRF-Token`/`_token` больше не принимается (`403`).
 - `id(ServerRequestInterface $request): ?string` — идентификатор пользователя из сессии.
 
 ### JwtGuard
@@ -233,10 +237,12 @@ final class OrmUserProvider implements UserProviderInterface
 
 - `define(string $ability, callable $callback): self` — callback вызывается как `(UserInterface $user, mixed ...$arguments): bool`.
 - `policy(string $modelClass, object|callable $policy): self` — объект-политика с методами по именам abilities (`method(UserInterface $user, mixed ...$arguments): bool`) или callable `(UserInterface $user, string $ability, mixed ...$arguments): bool`.
-- `allows(?UserInterface $user, string $ability, mixed ...$arguments): bool` — `null` всегда запрещён; permissions пользователя проверяются на точное совпадение или `'*'`; затем ability callback; затем политика для класса первого аргумента, его родителей или интерфейсов. `denies()` — отрицание.
+- `allows(?UserInterface $user, string $ability, mixed ...$arguments): bool` — `null` всегда запрещён; permissions API-токена проверяются первыми (пустой список запрещает всё, `*`/список — allowlist); далее **authoritative** ability callback, затем политика для класса первого аргумента, его родителей или интерфейсов; только если ни callback, ни политика не найдены — fallback на `allowsPermission($user, $ability)` (права пользователя/RBAC). `denies()` — отрицание.
 - `authorize(?UserInterface $user, string $ability, mixed ...$arguments): void` — бросает `AuthorizationException` с `getAbility()` и `getUser()`, код 403.
 
-`AuthContext` (readonly): свойства и методы `user`, `guard`, `viaRemember`, `apiTokenPermissions` (опциональный `list<string>|null`), `isAuthenticated()`, `isApiToken()`, `user()`, `id()`, `guard()`, `viaRemember()`, `apiTokenPermissions()`, `hasRole(string $role)`, `hasPermission(string $permission)` (учитывает `'*'` и ограничения API-токена), `can(string $ability, mixed ...$arguments)`, `cannot()`, `authorize()`. Для API-токена `guard = 'api'`; `apiTokenPermissions = null` означает отсутствие ограничений токена (обычная аутентификация), пустой список `[]` запрещает все ability, а `'*'` или непустой список ограничивают ability пересечением с permissions пользователя/callback политики.
+> **BC-изменение порядка проверки:** раньше permission пользователя мог разрешить ability до вызова callback/политики; теперь callback/политика авторитетны, а `allowsPermission()` используется только как fallback при отсутствии callback/политики.
+
+`AuthContext` (readonly): свойства и методы `user`, `guard`, `viaRemember`, `apiTokenPermissions` (опциональный `list<string>|null`), `isAuthenticated()`, `isApiToken()`, `user()`, `id()`, `guard()`, `viaRemember()`, `apiTokenPermissions()`, `hasRole(string $role)`, `hasPermission(string $permission)` (учитывает `'*'` и ограничения API-токена), `can(string $ability, mixed ...$arguments)`, `cannot()`, `authorize()`. Для API-токена `guard = 'api'`; `apiTokenPermissions = null` означает отсутствие ограничений токена (обычная аутентификация), пустой список `[]` запрещает все ability, а `'*'` или непустой список ограничивают ability пересечением с permissions/ability callback/политикой. `hasRole($role)` для API-токена требует permission `role:<role>` (или `'*'`); токен с permissions без `role:*` не проходит проверку роли.
 
 ## AuthManager
 
@@ -303,13 +309,13 @@ $verificationStore = new Renesans\Auth\RedisEmailVerificationStore($redis, 'app:
 
 - `ApiToken` (readonly): `id` (selector), `name`, `userId`, `permissions` (`list<string>`), `expiresAt`, `lastUsedAt`, `revokedAt`, `createdAt`, `metadata`, `tokenHash`, `fingerprint`; методы `isRevoked()`, `isExpired()`, `isActive()`, `hasPermission()`, `restrictsPermissions()`, `withLastUsedAt()`, `withRevokedAt()`, `withDetails()`.
 - `IssuedApiToken`: `token` (`ApiToken`) и `plainToken` (plain-токен возвращается только при выдаче; не логируйте его).
-- `ApiTokenOptions`: `prefix` (`rnsp_`), `defaultTtl` (`null`), `selectorBytes` (16), `tokenBytes` (32).
+- `ApiTokenOptions`: `prefix` (`rnsp_`), `defaultTtl` (`2592000` — 30 дней по умолчанию; явный `null` отключает TTL), `selectorBytes` (16), `tokenBytes` (32). `ApiToken::restrictsPermissions()` возвращает `true` для пустого списка permissions (empty `[]` = deny-all).
 - Формат plain-токена: `<prefix><selector>.<secret>`, где selector и secret — канонический base64url; в хранилище лежат только selector и `hash('sha256', полный plain-токен)`. `fingerprint` — безопасный для отображения префикс.
 - `ApiTokenStoreInterface`: `save`, `findBySelector`, `findById` (id = selector), `listForUser`, `revoke($id, $revokedAt)`, `revokeAllForUser($userId, $revokedAt)`, `touchLastUsed`, `gc`. Реализации: `InMemoryApiTokenStore`, `RedisApiTokenStore` (TTL по `expiresAt`, user set-индекс, JSON-значение, GC).
 
 `ApiTokenManager(ApiTokenStoreInterface $store, ApiTokenOptions $options = new ApiTokenOptions(), ?\Closure $clock = null)`:
 
-- `issue(string $userId, string $name, ?array $permissions = null, ?int $expiresAt = null, array $metadata = []): IssuedApiToken` — при `expiresAt = null` применяет `defaultTtl`; прошедший `expiresAt`, пустые id/name, невалидные permissions/metadata дают `ApiTokenException`.
+- `issue(string $userId, string $name, ?array $permissions = null, ?int $expiresAt = null, array $metadata = []): IssuedApiToken` — при `expiresAt = null` применяет `defaultTtl` (по умолчанию 30 дней; `new ApiTokenOptions(defaultTtl: null)` — бессрочные токены); прошедший `expiresAt`, пустые id/name, невалидные permissions/metadata дают `ApiTokenException`. **BC:** ранее `defaultTtl` был `null`, теперь выпуск без `expiresAt` создаёт токен со сроком 30 дней.
 - `find(string $plainToken, ?int $now = null): ?ApiToken` / `verify(...)` — разбирает формат, находит по selector, сравнивает SHA-256 через `hash_equals()`, проверяет `revokedAt` и `expiresAt`.
 - `touch(string $id, ?int $now = null)`, `revoke(string $id): ?ApiToken`, `revokeAllForUser(string $userId): int`, `listForUser(string $userId): list<ApiToken>`.
 - `rotate(ApiToken $token, ?string $name = null, ?array $permissions = null, ?int $expiresAt = null, ?array $metadata = null): IssuedApiToken` — выпускает новый токен с теми же/переданными параметрами и отзывает старый.
@@ -342,7 +348,7 @@ $manager = new AuthManager(
 // Authorization: Bearer rnsp_<selector>.<secret> или X-API-Key: rnsp_...
 ```
 
-`AuthMiddleware`, `RequireAuthMiddleware`, `RequireRoleMiddleware`, `RequireAbilityMiddleware` работают с API-токеном без изменений: контекст получает `guard = 'api'`, `RequireAbilityMiddleware`/`AuthContext::can()` учитывают пересечение permissions токена и прав пользователя/политик.
+`AuthMiddleware`, `RequireAuthMiddleware`, `RequireRoleMiddleware`, `RequireAbilityMiddleware` работают с API-токеном без изменений: контекст получает `guard = 'api'`, `RequireAbilityMiddleware`/`AuthContext::can()` учитывают пересечение permissions токена и прав пользователя/callback/политик/политик RBAC, а `RequireRoleMiddleware`/`AuthContext::hasRole()` требуют у токена `role:<role>` или `*`.
 
 ## Password reset
 
@@ -351,20 +357,22 @@ $manager = new AuthManager(
 - `PasswordResetOptions`: `ttl` (3600), `tokenBytes` (32).
 - `PasswordResetStoreInterface`: `save` (инвалидирует прежние токены пользователя), `findByTokenHash`, `consume($tokenHash, $now)` (атомарно одноразово), `deleteByTokenHash`, `deleteForUser`, `gc`. Реализации: `InMemoryPasswordResetStore`, `RedisPasswordResetStore` (ключ по SHA-256 токена с TTL, user set-индекс, атомарный `GET+DEL` через Lua, GC повреждённых/истёкших ключей).
 
-`PasswordResetManager(PasswordResetStoreInterface $store, UserProviderInterface $provider, PasswordHasher $hasher, ?PasswordPolicy $policy = null, PasswordResetOptions $options = new PasswordResetOptions(), ?\Closure $clock = null, AuditLogInterface|AuditTrail|null $audit = null)`:
+`PasswordResetManager(PasswordResetStoreInterface $store, UserProviderInterface $provider, PasswordHasher $hasher, ?PasswordPolicy $policy = null, PasswordResetOptions $options = new PasswordResetOptions(), ?\Closure $clock = null, AuditLogInterface|AuditTrail|null $audit = null, callable|array|null $revokers = null)`:
 
+- Политика по умолчанию — `PasswordPolicy::forHasher($hasher)` (для bcrypt включает `maxBytes: 72`); `PasswordHasher::hash()` для bcrypt бросает `PasswordException` на пароль >72 байт.
+- `addRevoker(callable $revoker): void` / `$revokers` — callbacks `(string $userId): void`, вызываются после успешной смены пароля (например, отзыв сессий/remember/API-токенов); по умолчанию revoker-ов нет (прежнее поведение).
 - `request(string $userId): PasswordResetTokenResult` — генерирует случайный base64url-токен, сохраняет только `hash('sha256', токен)`, инвалидирует прежние токены, возвращает plain-токен для письма. Оба пути (известный и неизвестный пользователь) выполняют одинаковый набор крипто- и store-операций: генерация/hash токена, `save()`, затем ровно один `deleteByTokenHash()` (для неизвестного удаляется временный токен, для известного — несовпадающий probe-hash, реальный токен остаётся); результат возвращается той же формы, чтобы не раскрывать существование аккаунта по ответу/таймингу; причина `user_not_found` пишется только во внутренний audit log. Пустой `userId`/null-byte — `PasswordResetException`.
 - `validateToken(string $plainToken): ?string` — возвращает `userId` без consume; истёкший/неизвестный токен удаляется/даёт `null`.
-- `resetPassword(string $plainToken, string $newPassword): ?UserInterface` — проверяет токен и срок, валидирует пароль через `PasswordPolicy` (`PasswordPolicyException` при слабом пароле, токен при этом не тратится), атомарно consume-ит токен, хеширует `PasswordHasher` и вызывает `provider->updatePassword()`, возвращает обновлённого пользователя. Невалидный/истёкший/уже использованный токен или отсутствующий пользователь — `null`; повторное использование невозможно.
+- `resetPassword(string $plainToken, string $newPassword): ?UserInterface` — проверяет токен и срок, валидирует пароль через `PasswordPolicy` (`PasswordPolicyException` при слабом пароле, токен при этом не тратится), атомарно consume-ит токен, хеширует `PasswordHasher`, вызывает `provider->updatePassword()` и revoker-ы, возвращает обновлённого пользователя. Невалидный/истёкший/уже использованный токен или отсутствующий пользователь — `null`; повторное использование невозможно.
 - `revokeForUser(string $userId): void`, `gc(int $now): int`, `options()`, `now()`.
 
 ## Email verification
 
 Устроено аналогично password reset; email/пользовательские атрибуты остаются в приложении/провайдере, в токене хранится только `userId`.
 
-- `EmailVerificationToken` (`userId`, `tokenHash`, `expiresAt`, `createdAt`), `EmailVerificationResult` (`plainToken`, `token`), `EmailVerificationOptions` (`ttl` 86400, `tokenBytes` 32).
+- `EmailVerificationToken` (`userId`, `tokenHash`, `expiresAt`, `createdAt`, nullable `email`), `EmailVerificationResult` (`plainToken`, `token`), `EmailVerificationOptions` (`ttl` 86400, `tokenBytes` 32).
 - `EmailVerificationStoreInterface`: `save`, `findByTokenHash`, `consume`, `deleteByTokenHash`, `deleteForUser`, `gc`; реализации `InMemoryEmailVerificationStore` и `RedisEmailVerificationStore` (TTL, user-индекс, атомарный consume, GC).
-- `EmailVerificationManager(EmailVerificationStoreInterface $store, UserProviderInterface $provider, EmailVerificationOptions $options = new EmailVerificationOptions(), ?\Closure $clock = null, ?callable $onVerified = null, AuditLogInterface|AuditTrail|null $audit = null)`: `request(string $userId): EmailVerificationResult` (инвалидирует прежние; оба пути выполняют одинаковую последовательность `save()` + один `deleteByTokenHash()`: для неизвестного временный токен удаляется, для известного реальный остаётся; результат той же формы, `user_not_found` фиксируется во внутреннем audit log), `validateToken(string $plainToken): ?string`, `verify(string $plainToken): ?UserInterface` (одноразовый consume, при успехе вызывает `onVerified($user)`, повтор/invalid/expired — `null`), `revokeForUser()`, `gc()`, `options()`, `now()`.
+- `EmailVerificationManager(EmailVerificationStoreInterface $store, UserProviderInterface $provider, EmailVerificationOptions $options = new EmailVerificationOptions(), ?\Closure $clock = null, ?callable $onVerified = null, AuditLogInterface|AuditTrail|null $audit = null)`: `request(string $userId, ?string $email = null): EmailVerificationResult` — сохраняет email (аргумент или `GenericUser::getEmail()`) в токене; инвалидирует прежние; оба пути выполняют одинаковую последовательность `save()` + один `deleteByTokenHash()`: для неизвестного временный токен удаляется, для известного реальный остаётся; результат той же формы, `user_not_found` фиксируется во внутреннем audit log. `validateToken(string $plainToken): ?string`; `verify(string $plainToken, ?string $expectedEmail = null): ?UserInterface` — одноразовый consume, при наличии сохранённого email сверяет его case-insensitive с `$expectedEmail`/email пользователя (при несовпадении возвращает `null` и пишет audit `email_mismatch`); legacy-токены с `email = null` (после миграции колонки) не проверяют email; до `AuthSchema::upgrade()` чтение строки без колонки `email` fail-closed. При успехе вызывает `onVerified($user)`, повтор/invalid/expired — `null`. Также `revokeForUser()`, `gc()`, `options()`, `now()`.
 
 ```php
 $passwordReset = new Renesans\Auth\PasswordResetManager($resetStore, $provider, $hasher);
@@ -495,8 +503,8 @@ $manager = new AuthManager(..., accessControl: $registry);
 $manager->gate()->accessControl();    // ?AccessControl
 ```
 
-- `Gate::allowsRole(?UserInterface $user, string $role)` — учитывает иерархию ролей; `Gate::allowsPermission(?UserInterface $user, string $permission)` — права из ролей/наследования/импликаций/wildcard. `Gate::allows()/allowsWithPermissions()` используют их до ability-callback/политик.
-- `AuthContext::hasRole()`/`hasPermission()` делегируют в `Gate`; `can()/authorize()` учитывают пересечение с `apiTokenPermissions` (пустой список по-прежнему запрещает всё).
+- `Gate::allowsRole(?UserInterface $user, string $role)` — учитывает иерархию ролей; `Gate::allowsPermission(?UserInterface $user, string $permission)` — права из ролей/наследования/импликаций/wildcard. Ability callback/политика авторитетны в `Gate::allows()/allowsWithPermissions()`; `allowsPermission()` используется только как fallback, когда callback/политика не заданы (permissions больше не короткозамыкают callback/политику).
+- `AuthContext::hasRole()`/`hasPermission()` делегируют в `Gate`; `hasRole()` для API-токена дополнительно требует permission `role:<role>` или `'*'`; `can()/authorize()` учитывают пересечение с `apiTokenPermissions` (пустой список по-прежнему запрещает всё).
 - `RequireRoleMiddleware`/`RequireAbilityMiddleware` работают через `AuthContext` и автоматически начинают учитывать реестр.
 - Обратная совместимость: если реестр не задан (`new Gate()`, `AuthManager` без `accessControl`), поведение прежнее — роли проверяются точным совпадением, права — точным совпадением или `*` (без частичных wildcard'ов).
 

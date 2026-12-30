@@ -10,7 +10,7 @@ use Renesans\Redis\Exception\RedisException;
 use Renesans\Redis\RedisClient;
 use Renesans\WebAuthn\Internal\RedisStoreCodec;
 
-final class RedisCredentialStore implements CredentialStoreInterface
+final class RedisCredentialStore implements AtomicCredentialStoreInterface
 {
     private const int KEY_CACHE_LIMIT = 256;
 
@@ -23,6 +23,15 @@ if old then
             redis.call('SREM', decoded.userIndex, ARGV[2])
         end
     end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+redis.call('SADD', KEYS[2], ARGV[2])
+return 1
+LUA;
+
+    private const string SAVE_IF_ABSENT_SCRIPT = <<<'LUA'
+if redis.call('EXISTS', KEYS[1]) == 1 then
+    return 0
 end
 redis.call('SET', KEYS[1], ARGV[1])
 redis.call('SADD', KEYS[2], ARGV[2])
@@ -150,6 +159,38 @@ LUA;
         if ($this->intValue($result) !== 1) {
             throw new WebAuthnException('Credential store returned an unexpected response.');
         }
+    }
+
+    public function saveIfAbsent(Credential $credential): bool
+    {
+        $credentialKey = $this->credentialKey($credential->credentialId);
+        $userKey = $this->userKey($credential->userId);
+
+        try {
+            $payload = RedisStoreCodec::encodeCredential($credential, $userKey);
+        } catch (InvalidArgumentException $exception) {
+            throw new WebAuthnException('Unable to encode credential data.', 0, $exception);
+        }
+
+        $result = $this->execute(
+            fn (): mixed => $this->redis->eval(
+                self::SAVE_IF_ABSENT_SCRIPT,
+                [$credentialKey, $userKey],
+                [$payload, $credential->credentialId],
+            ),
+        );
+
+        $status = $this->intValue($result);
+
+        if ($status === 0) {
+            return false;
+        }
+
+        if ($status !== 1) {
+            throw new WebAuthnException('Credential store returned an unexpected response.');
+        }
+
+        return true;
     }
 
     public function findByCredentialId(string $credentialId): ?Credential

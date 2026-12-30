@@ -615,6 +615,81 @@ final class HpackTest extends TestCase
     }
 
     #[Test]
+    public function decoderEnforcesFieldCountAndHeaderListSizeLimits(): void
+    {
+        $block = "\x82\x84\x87\x88";
+
+        $fieldLimited = new HpackDecoder(4096, 3, 0);
+        try {
+            $fieldLimited->decode($block);
+            self::fail('Expected header count limit');
+        } catch (CompressionException) {
+            self::assertSame([], $fieldLimited->getDynamicTable());
+        }
+
+        $headerSize = 42 + 38 + 44 + 42;
+        $sizeLimited = new HpackDecoder(4096, 0, $headerSize - 1);
+        try {
+            $sizeLimited->decode($block);
+            self::fail('Expected header list size limit');
+        } catch (CompressionException) {
+            self::assertSame([], $sizeLimited->getDynamicTable());
+        }
+
+        $exact = new HpackDecoder(4096, 4, $headerSize);
+        self::assertCount(4, $exact->decode($block));
+
+        $override = new HpackDecoder(4096, 1, 1);
+        self::assertCount(4, $override->decode($block, 10, 10_000));
+
+        $defaultLimited = new HpackDecoder();
+        try {
+            $defaultLimited->decode(\str_repeat("\x82", HpackDecoder::DEFAULT_MAX_FIELD_COUNT + 1));
+            self::fail('Expected default header count limit');
+        } catch (CompressionException) {
+            self::assertSame([], $defaultLimited->getDynamicTable());
+        }
+    }
+
+    #[Test]
+    public function decoderRollsBackDynamicTableAndStatsAfterCompressionError(): void
+    {
+        $decoder = new HpackDecoder();
+        $first = $decoder->decode("\x40\x01a\x01b");
+        self::assertSame([['a', 'b']], $first);
+        $tableBefore = $decoder->getDynamicTable();
+        $sizeBefore = $decoder->getTableSize();
+        $countBefore = $decoder->getLastHeaderCount();
+        $headerSizeBefore = $decoder->getLastHeaderSize();
+
+        $brokenBlock = "\x40\x01c\x01d\x7f";
+        try {
+            $decoder->decode($brokenBlock);
+            self::fail('Expected truncated integer error');
+        } catch (CompressionException) {
+            self::assertSame($tableBefore, $decoder->getDynamicTable());
+            self::assertSame($sizeBefore, $decoder->getTableSize());
+            self::assertSame($countBefore, $decoder->getLastHeaderCount());
+            self::assertSame($headerSizeBefore, $decoder->getLastHeaderSize());
+        }
+    }
+
+    #[Test]
+    public function decoderRejectsIndexedAmplificationWithHeaderListLimit(): void
+    {
+        $decoder = new HpackDecoder(4096, 16, 200);
+        $entry = "\x40\x03x-big\x7f\x01" . \str_repeat('a', 128);
+        $bomb = $entry . \str_repeat("\xbe", 10);
+
+        try {
+            $decoder->decode($bomb);
+            self::fail('Expected header list size limit for indexed amplification');
+        } catch (CompressionException) {
+            self::assertSame([], $decoder->getDynamicTable());
+        }
+    }
+
+    #[Test]
     public function handlesLargeValuesAndManyHeaders(): void
     {
         $encoder = new HpackEncoder();

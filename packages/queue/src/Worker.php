@@ -6,6 +6,8 @@ namespace Renesans\Queue;
 
 use Psr\Log\LoggerInterface;
 use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Exception\TimeoutException;
 use Renesans\Coroutine\Future;
 use Renesans\Queue\Exception\IsolatedHandlerException;
 use Renesans\Queue\Exception\QueueException;
@@ -13,6 +15,7 @@ use Renesans\Queue\Internal\IsolatedHandlerExecutor;
 use Renesans\Queue\Internal\LeaseRenewer;
 
 use function Renesans\Coroutine\delay;
+use function Renesans\Coroutine\timeout;
 
 class Worker
 {
@@ -81,8 +84,6 @@ class Worker
         $maxTime = $workerOptions->maxTime;
         $memoryLimitBytes = $workerOptions->memoryLimitBytes;
         $visibilityTimeout = $workerOptions->visibilityTimeout ?? $this->options->visibilityTimeout;
-        $driver = $this->driver;
-        $clock = $this->clock;
         $startedAt = hrtime(true) / 1_000_000_000;
         $handledCount = 0;
         $this->stopRequested = false;
@@ -91,6 +92,8 @@ class Worker
         $this->isolationUnavailableWarned = false;
 
         while (true) {
+            LeaseRenewer::dispatchPending();
+
             if ($this->shouldStop()) {
                 $this->stopReason = 'stopped';
 
@@ -115,7 +118,35 @@ class Worker
                 break;
             }
 
-            $reserved = $driver->reserve($queue, $clock->now(), $visibilityTimeout);
+            try {
+                $reserved = $this->reserveNext($queue, $visibilityTimeout);
+            } catch (\Throwable $error) {
+                if ($this->logger !== null) {
+                    $this->logger->error('Queue job reservation failed', [
+                        'queue' => $queue,
+                        'error_class' => $error::class,
+                        'error' => $error->getMessage(),
+                    ]);
+                }
+
+                $sleep = min(5.0, max($effectiveSleep, 0.1));
+
+                if ($maxTime !== null) {
+                    $remaining = $maxTime - (hrtime(true) / 1_000_000_000 - $startedAt);
+
+                    if ($remaining <= 0.0) {
+                        $this->stopReason = 'max_time';
+
+                        break;
+                    }
+
+                    $sleep = min($sleep, $remaining);
+                }
+
+                $this->sleep($sleep);
+
+                continue;
+            }
 
             if ($reserved === null) {
                 if ($workerOptions->stopWhenEmpty) {
@@ -208,9 +239,26 @@ class Worker
         try {
             $handler = $this->resolver->resolve($message->jobClass);
             $result = $this->executeHandler($handler, $message);
+            $timeoutSeconds = $message->timeout;
 
             if ($result instanceof Future) {
+                if ($timeoutSeconds !== null) {
+                    $result = timeout(
+                        $result,
+                        $timeoutSeconds,
+                        sprintf('Queue job "%s" timed out after %.3f seconds', $message->id, $timeoutSeconds),
+                    );
+                }
+
                 $result->await();
+            } elseif ($timeoutSeconds !== null) {
+                $elapsed = (hrtime(true) - $startedAt) / 1_000_000_000;
+
+                if ($elapsed > $timeoutSeconds) {
+                    throw new TimeoutException(
+                        sprintf('Queue job "%s" timed out after %.3f seconds', $message->id, $timeoutSeconds),
+                    );
+                }
             }
         } catch (\Throwable $caught) {
             $error = $caught;
@@ -270,9 +318,108 @@ class Worker
         $this->notifyProcessed($jobResult);
     }
 
+    private function reserveNext(string $queue, int $visibilityTimeout): ?ReservedJob
+    {
+        $reserveTimeout = (float) $this->options->reserveTimeout;
+
+        if (Coroutine::getCurrent() === null) {
+            $startedAt = hrtime(true);
+            $reserved = $this->driver->reserve($queue, $this->clock->now(), $visibilityTimeout);
+
+            if (
+                $reserveTimeout > 0.0
+                && $reserved !== null
+                && (hrtime(true) - $startedAt) / 1_000_000_000 > $reserveTimeout
+            ) {
+                $this->releaseTimedOutReservation($reserved);
+
+                throw new TimeoutException(
+                    sprintf('Queue reserve timed out after %d seconds', $this->options->reserveTimeout),
+                );
+            }
+
+            return $reserved;
+        }
+
+        if ($reserveTimeout <= 0.0) {
+            return $this->driver->reserve($queue, $this->clock->now(), $visibilityTimeout);
+        }
+
+        $driver = $this->driver;
+        $clock = $this->clock;
+        $coroutine = Coroutine::create(static fn (): ?ReservedJob => $driver->reserve(
+            $queue,
+            $clock->now(),
+            $visibilityTimeout,
+        ));
+        $sourceFuture = $coroutine->getFuture();
+
+        try {
+            return timeout(
+                $sourceFuture,
+                $reserveTimeout,
+                sprintf('Queue reserve timed out after %d seconds', $this->options->reserveTimeout),
+            )->await();
+        } catch (TimeoutException $error) {
+            $coroutine->cancel($error);
+            $lateReservation = null;
+
+            try {
+                $lateReservation = $sourceFuture->await();
+            } catch (OperationCancelledException) {
+                $lateReservation = null;
+            } catch (\Throwable $lateError) {
+                if ($this->logger !== null) {
+                    $this->logger->error('Queue reserve failed after timeout', [
+                        'queue' => $queue,
+                        'error_class' => $lateError::class,
+                        'error' => $lateError->getMessage(),
+                    ]);
+                } else {
+                    \error_log(sprintf(
+                        'Queue reserve failed after timeout on "%s": %s: %s',
+                        $queue,
+                        $lateError::class,
+                        $lateError->getMessage(),
+                    ));
+                }
+            }
+
+            if ($lateReservation instanceof ReservedJob) {
+                $this->releaseTimedOutReservation($lateReservation);
+            }
+
+            throw $error;
+        }
+    }
+
+    private function releaseTimedOutReservation(ReservedJob $reserved): void
+    {
+        try {
+            $this->driver->release($reserved->message, 0, $this->clock->now());
+        } catch (\Throwable $error) {
+            if ($this->logger !== null) {
+                $this->logError('Queue timed out reservation release failed', $reserved->message, [
+                    'error_class' => $error::class,
+                    'error' => $error->getMessage(),
+                ]);
+            } else {
+                \error_log(sprintf(
+                    'Queue timed out reservation release failed for job "%s": %s',
+                    $reserved->message->id,
+                    $error->getMessage(),
+                ));
+            }
+        }
+    }
+
     private function startLeaseRenewal(ReservedJob $reserved, int $visibilityTimeout): ?LeaseRenewer
     {
         if (!$this->driver instanceof QueueLeaseRenewalInterface) {
+            return null;
+        }
+
+        if ($this->driver instanceof InMemoryQueueDriver && Coroutine::getCurrent() === null) {
             return null;
         }
 

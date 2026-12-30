@@ -8,6 +8,7 @@ use Closure;
 use OpenSSLAsymmetricKey;
 use Renesans\Quic\ConnectionId;
 use Renesans\Quic\Crypto\InitialSecrets;
+use Renesans\Quic\Crypto\PacketCipher;
 use Renesans\Quic\Crypto\PacketKeys;
 use Renesans\Quic\Crypto\StatelessReset;
 use Renesans\Quic\Frame\CryptoFrame;
@@ -34,6 +35,10 @@ final class ConnectionCryptoState
     private const int LEVEL_HANDSHAKE = 1;
     private const int LEVEL_APPLICATION = 2;
     private const int LEVEL_EARLY = 3;
+    private const int ERROR_CRYPTO_BUFFER_EXCEEDED = 0x0D;
+    private const int DEFAULT_MAX_CRYPTO_OFFSET = 262_144;
+    private const int DEFAULT_MAX_CRYPTO_BUFFER_BYTES = 65_536;
+    private const int DEFAULT_MAX_CRYPTO_PENDING_CHUNKS = 1024;
 
     private string $clientHelloData = '';
 
@@ -53,7 +58,8 @@ final class ConnectionCryptoState
 
     private OpenSSLAsymmetricKey|string|null $serverPrivateKey = null;
 
-    private ?string $serverCertificate = null;
+    /** @var string|list<string>|null */
+    private string|array|null $serverCertificate = null;
 
     private ?CertificateValidator $clientCertificateValidator = null;
 
@@ -65,7 +71,21 @@ final class ConnectionCryptoState
 
     private bool $serverTransportParametersValidated = false;
 
+    private bool $clientTransportParametersValidated = false;
+
     private bool $applicationKeyPhase = false;
+
+    private bool $receiveKeyPhase = false;
+
+    private ?PacketKeys $previousPeerApplicationKeys = null;
+
+    private bool $keyUpdateQueued = false;
+
+    private bool $keyUpdateAwaitingAck = false;
+
+    private ?int $keyUpdateAwaitingPacketNumber = null;
+
+    private ?string $pendingKeyUpdateBytes = null;
 
     /** @var array<int, int> */
     private array $sendCryptoOffsets = [
@@ -75,11 +95,14 @@ final class ConnectionCryptoState
         self::LEVEL_EARLY => 0,
     ];
 
-    /** @var array<int, array{buffer: string, pending: array<int, string>}> */
+    /** @var array<int, ReassemblyBufferState> */
     private array $receiveCrypto = [];
 
-    public function __construct(private readonly bool $isClient)
-    {
+    public function __construct(
+        private readonly bool $isClient,
+        private readonly int $maxCryptoOffset = self::DEFAULT_MAX_CRYPTO_OFFSET,
+        private readonly int $maxCryptoBufferBytes = self::DEFAULT_MAX_CRYPTO_BUFFER_BYTES,
+    ) {
     }
 
     public function configureClient(
@@ -111,10 +134,11 @@ final class ConnectionCryptoState
     }
 
     /**
+     * @param string|list<string> $certificate
      * @param OpenSSLAsymmetricKey|string $privateKey
      */
     public function configureServer(
-        string $certificate,
+        string|array $certificate,
         OpenSSLAsymmetricKey|string $privateKey,
         ?TransportParameters $parameters,
         int $signatureScheme,
@@ -212,6 +236,8 @@ final class ConnectionCryptoState
      */
     public function receiveTlsData(string $data): array
     {
+        $previousPeerKeys = $this->currentPeerApplicationKeys();
+
         if ($this->isClient) {
             $tlsClient = $this->tlsClient;
 
@@ -219,27 +245,70 @@ final class ConnectionCryptoState
                 throw new QuicException('TLS client is not initialized');
             }
 
-            return $tlsClient->receive($data);
+            $outputs = $tlsClient->receive($data);
+        } else {
+            $tlsServer = $this->tlsServer;
+
+            if ($tlsServer === null) {
+                throw new QuicException('TLS server is not initialized');
+            }
+
+            $outputs = $tlsServer->receive($data);
         }
 
-        $tlsServer = $this->tlsServer;
+        $newPeerKeys = $this->currentPeerApplicationKeys();
 
-        if ($tlsServer === null) {
-            throw new QuicException('TLS server is not initialized');
+        if ($previousPeerKeys !== null
+            && $newPeerKeys !== null
+            && ($previousPeerKeys->key !== $newPeerKeys->key || $previousPeerKeys->iv !== $newPeerKeys->iv)) {
+            $this->previousPeerApplicationKeys = $previousPeerKeys;
+            $this->receiveKeyPhase = !$this->receiveKeyPhase;
         }
 
-        return $tlsServer->receive($data);
+        return $outputs;
     }
 
     public function receiveCryptoData(int $level, int $offset, string $data): string
     {
-        if (!isset($this->receiveCrypto[$level])) {
-            $this->receiveCrypto[$level] = ['buffer' => '', 'pending' => []];
+        $state = $this->receiveCrypto[$level] ??= new ReassemblyBufferState(
+            self::DEFAULT_MAX_CRYPTO_PENDING_CHUNKS,
+            $this->maxCryptoBufferBytes,
+        );
+
+        try {
+            $result = $state->append(
+                $offset,
+                $data,
+                $this->maxCryptoOffset,
+                null,
+                0,
+                self::ERROR_CRYPTO_BUFFER_EXCEEDED,
+            );
+        } catch (QuicException $exception) {
+            if ($exception->transportErrorCode() === null) {
+                throw new QuicException($exception->getMessage(), self::ERROR_CRYPTO_BUFFER_EXCEEDED);
+            }
+
+            throw $exception;
         }
 
-        $state = &$this->receiveCrypto[$level];
+        return $result['appended'];
+    }
 
-        return ReassemblyBuffer::append($state['buffer'], $state['pending'], $offset, $data);
+    public function releaseCryptoData(int $level, int $bytes = PHP_INT_MAX): void
+    {
+        $state = $this->receiveCrypto[$level] ?? null;
+
+        if ($state === null) {
+            return;
+        }
+
+        $state->take($bytes);
+    }
+
+    public function bufferedCryptoBytes(int $level): int
+    {
+        return isset($this->receiveCrypto[$level]) ? $this->receiveCrypto[$level]->size() : 0;
     }
 
     public function prepareRetry(ConnectionId $newDestination, Closure $queuePacket): void
@@ -247,7 +316,10 @@ final class ConnectionCryptoState
         $this->initialSecrets = InitialSecrets::derive($newDestination);
         $this->initialClientKeys = null;
         $this->initialServerKeys = null;
-        $this->receiveCrypto[self::LEVEL_INITIAL] = ['buffer' => '', 'pending' => []];
+        $this->receiveCrypto[self::LEVEL_INITIAL] = new ReassemblyBufferState(
+            self::DEFAULT_MAX_CRYPTO_PENDING_CHUNKS,
+            $this->maxCryptoBufferBytes,
+        );
         $this->sendCryptoOffsets[self::LEVEL_INITIAL] = 0;
         $clientHello = $this->clientHelloData;
 
@@ -432,6 +504,10 @@ final class ConnectionCryptoState
      */
     public function queueKeyUpdate(bool $requestPeerUpdate, Closure $queuePacket): void
     {
+        if ($this->keyUpdateQueued || $this->keyUpdateAwaitingAck) {
+            throw new QuicException('Previous KeyUpdate has not been acknowledged');
+        }
+
         if ($this->isClient) {
             $tls = $this->tlsClient;
 
@@ -453,7 +529,23 @@ final class ConnectionCryptoState
         $bytes = $message->encode();
         $offset = $this->sendCryptoOffsets[self::LEVEL_APPLICATION];
         $this->sendCryptoOffsets[self::LEVEL_APPLICATION] = $offset + \strlen($bytes);
+        $this->pendingKeyUpdateBytes = $bytes;
+        $this->keyUpdateQueued = true;
         $queuePacket(self::LEVEL_APPLICATION, [new CryptoFrame($offset, $bytes)]);
+    }
+
+    public function isPendingKeyUpdateFrame(CryptoFrame $frame): bool
+    {
+        return $this->keyUpdateQueued
+            && $this->pendingKeyUpdateBytes !== null
+            && $frame->data === $this->pendingKeyUpdateBytes;
+    }
+
+    public function confirmKeyUpdateSent(int $packetNumber): void
+    {
+        if (!$this->keyUpdateQueued) {
+            return;
+        }
 
         if ($this->isClient) {
             $this->tlsClient?->rotateSendApplicationSecret();
@@ -462,6 +554,120 @@ final class ConnectionCryptoState
         }
 
         $this->applicationKeyPhase = !$this->applicationKeyPhase;
+        $this->keyUpdateQueued = false;
+        $this->pendingKeyUpdateBytes = null;
+        $this->keyUpdateAwaitingAck = true;
+        $this->keyUpdateAwaitingPacketNumber = $packetNumber;
+    }
+
+    public function acknowledgeKeyUpdate(int $packetNumber): void
+    {
+        if ($this->keyUpdateAwaitingAck && $this->keyUpdateAwaitingPacketNumber === $packetNumber) {
+            $this->keyUpdateAwaitingAck = false;
+            $this->keyUpdateAwaitingPacketNumber = null;
+        }
+    }
+
+    public function isKeyUpdateAwaitingAck(): bool
+    {
+        return $this->keyUpdateAwaitingAck;
+    }
+
+    public function keyUpdateAwaitingPacketNumber(): ?int
+    {
+        return $this->keyUpdateAwaitingPacketNumber;
+    }
+
+    public function isKeyUpdateQueued(): bool
+    {
+        return $this->keyUpdateQueued;
+    }
+
+    /**
+     * @return array{payload: string, packetNumber: int, sourceConnectionId: ?\Renesans\Quic\ConnectionId, keyPhase: bool, reservedBits: int}
+     */
+    public function openPeerApplicationPacket(
+        string $datagram,
+        int $shortDestinationIdLength,
+        int $largestReceived,
+    ): array {
+        $current = $this->currentPeerApplicationKeys();
+
+        if ($current === null) {
+            throw new QuicException('QUIC 1-RTT keys are not available');
+        }
+
+        try {
+            return PacketCipher::openRaw($datagram, $current, $shortDestinationIdLength, false, $largestReceived);
+        } catch (QuicException $exception) {
+            if ($exception->getMessage() !== 'QUIC packet authentication failed') {
+                throw $exception;
+            }
+
+            $firstException = $exception;
+        }
+
+        if ($this->previousPeerApplicationKeys !== null) {
+            try {
+                return PacketCipher::openRaw($datagram, $this->previousPeerApplicationKeys, $shortDestinationIdLength, false, $largestReceived);
+            } catch (QuicException $exception) {
+                if ($exception->getMessage() !== 'QUIC packet authentication failed') {
+                    throw $exception;
+                }
+            }
+        }
+
+        $next = $this->nextPeerApplicationKeys();
+
+        if ($next !== null) {
+            try {
+                return PacketCipher::openRaw($datagram, $next, $shortDestinationIdLength, false, $largestReceived);
+            } catch (QuicException $exception) {
+                if ($exception->getMessage() !== 'QUIC packet authentication failed') {
+                    throw $exception;
+                }
+            }
+        }
+
+        throw $firstException;
+    }
+
+    public function validateClientTransportParameters(ConnectionId $peerConnectionId): void
+    {
+        if ($this->isClient || $this->clientTransportParametersValidated) {
+            return;
+        }
+
+        $parameters = $this->tlsServer?->peerTransportParameters();
+
+        if ($parameters === null) {
+            return;
+        }
+
+        $this->clientTransportParametersValidated = true;
+
+        if ($parameters->initialSourceConnectionId === null
+            || !$parameters->initialSourceConnectionId->equals($peerConnectionId)) {
+            throw new QuicException('Client initial_source_connection_id transport parameter mismatch', 0x08);
+        }
+    }
+
+    private function currentPeerApplicationKeys(): ?PacketKeys
+    {
+        $secrets = $this->applicationSecrets();
+
+        if ($secrets === null) {
+            return null;
+        }
+
+        return $this->isClient ? $secrets->serverKeys : $secrets->clientKeys;
+    }
+
+    private function nextPeerApplicationKeys(): ?PacketKeys
+    {
+        return $this->isClient
+            ? $this->tlsClient?->nextPeerApplicationKeys()
+            : $this->tlsServer?->nextPeerApplicationKeys();
     }
 
     public function validateServerTransportParameters(
@@ -483,22 +689,22 @@ final class ConnectionCryptoState
 
         if ($parameters->originalDestinationConnectionId === null
             || !$parameters->originalDestinationConnectionId->equals($originalDestination)) {
-            throw new QuicException('Server original_destination_connection_id transport parameter mismatch');
+            throw new QuicException('Server original_destination_connection_id transport parameter mismatch', 0x08);
         }
 
         if ($parameters->initialSourceConnectionId === null
             || $peerConnectionId === null
             || !$parameters->initialSourceConnectionId->equals($peerConnectionId)) {
-            throw new QuicException('Server initial_source_connection_id transport parameter mismatch');
+            throw new QuicException('Server initial_source_connection_id transport parameter mismatch', 0x08);
         }
 
         if ($retrySourceId !== null) {
             if ($parameters->retrySourceConnectionId === null
                 || !$parameters->retrySourceConnectionId->equals($retrySourceId)) {
-                throw new QuicException('Server retry_source_connection_id transport parameter mismatch');
+                throw new QuicException('Server retry_source_connection_id transport parameter mismatch', 0x08);
             }
         } elseif ($parameters->retrySourceConnectionId !== null) {
-            throw new QuicException('Unexpected retry_source_connection_id in server transport parameters');
+            throw new QuicException('Unexpected retry_source_connection_id in server transport parameters', 0x08);
         }
     }
 

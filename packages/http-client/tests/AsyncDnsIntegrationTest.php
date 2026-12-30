@@ -139,14 +139,14 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('ok:/via-dns', (string) $response->getBody());
-        self::assertSame(['renesans.test'], $this->dnsQuestions);
+        self::assertSame(['renesans.test', 'renesans.test'], $this->dnsQuestions);
         self::assertSame([
             ['host' => 'renesans.test:' . $httpPort, 'path' => '/via-dns'],
         ], $seen);
 
         $ipResponse = $client->sendRequest(new Request('GET', 'http://127.0.0.1:' . $httpPort . '/ip'));
         self::assertSame('ok:/ip', (string) $ipResponse->getBody());
-        self::assertSame(['renesans.test'], $this->dnsQuestions);
+        self::assertSame(['renesans.test', 'renesans.test'], $this->dnsQuestions);
     }
 
     #[Test]
@@ -175,7 +175,7 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
 
         $result = $this->awaitFuture($future);
         self::assertSame(['/one', '/two'], $result);
-        self::assertSame(['renesans.test'], $this->dnsQuestions);
+        self::assertSame(['renesans.test', 'renesans.test'], $this->dnsQuestions);
     }
 
     #[Test]
@@ -281,6 +281,83 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
         $response = $allowedClient->sendRequest(new Request('GET', 'http://pinned.test:' . $port . '/allowed'));
         self::assertSame('ok', (string) $response->getBody());
         self::assertSame(['127.0.0.1'], $seen);
+    }
+
+    #[Test]
+    public function validatesCanonicalAnswersForAllRecordTypes(): void
+    {
+        $dnsPort = $this->startDnsServer(static function (Message $query): Message {
+            $response = Message::responseTo($query);
+
+            foreach ($query->questions as $question) {
+                if ($question->type === RecordType::A->value) {
+                    $response->answers[] = new ResourceRecord($question->name, RecordType::A, 60, '127.0.0.1');
+                } elseif ($question->type === RecordType::AAAA->value) {
+                    $response->answers[] = new ResourceRecord($question->name, RecordType::AAAA, 60, '0:0:0:0:0:0:0:1');
+                }
+            }
+
+            return $response;
+        });
+        $server = $this->startHttpServer();
+        $seen = [];
+        $client = $this->createClient(new HttpClientOptions(
+            http2: false,
+            connectTimeout: 2.0,
+            requestTimeout: 2.0,
+            dnsNameserver: '127.0.0.1:' . $dnsPort,
+            addressFilter: static function (string $ip) use (&$seen): bool {
+                $seen[] = $ip;
+
+                return $ip === '127.0.0.1';
+            },
+        ));
+
+        try {
+            $client->sendRequest(new Request('GET', 'http://mixed.test:' . $server->getPort() . '/'));
+            self::fail('Expected blocked IPv6 answer');
+        } catch (NetworkException $error) {
+            self::assertStringContainsString('blocked', $error->getMessage());
+            self::assertStringContainsString('::1', $error->getMessage());
+        }
+
+        self::assertSame(['127.0.0.1', '::1'], $seen);
+        self::assertSame(0, $server->getConnectionCount());
+    }
+
+    #[Test]
+    public function failsOverAcrossMultipleResolvedAddresses(): void
+    {
+        $dnsPort = $this->startDnsServer(static function (Message $query): Message {
+            $response = Message::responseTo($query);
+
+            foreach ($query->questions as $question) {
+                if ($question->type === RecordType::A->value) {
+                    $response->answers[] = new ResourceRecord($question->name, RecordType::A, 60, '127.0.0.2');
+                    $response->answers[] = new ResourceRecord($question->name, RecordType::A, 60, '127.0.0.1');
+                }
+            }
+
+            return $response;
+        });
+        $server = $this->startHttpServer();
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+        $seen = [];
+        $client = $this->createClient(new HttpClientOptions(
+            http2: false,
+            connectTimeout: 2.0,
+            requestTimeout: 3.0,
+            dnsNameserver: '127.0.0.1:' . $dnsPort,
+            addressFilter: static function (string $ip) use (&$seen): bool {
+                $seen[] = $ip;
+
+                return true;
+            },
+        ));
+        $response = $client->sendRequest(new Request('GET', 'http://multi.test:' . $server->getPort() . '/ok'));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(['127.0.0.2', '127.0.0.1'], $seen);
     }
 
     private function httpClientOptions(int $dnsPort): HttpClientOptions

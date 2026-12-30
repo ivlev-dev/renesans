@@ -1,7 +1,7 @@
 # QUIC, HTTP/3 и WebTransport: статус и фундамент
 
-Пакет: [`renesans/quic`](../../packages/quic/README.md), UDP-транспорт —
-[`renesans/server`](../../packages/server/README.md).
+Пакет: [`renesans/quic`](https://github.com/ivlev-dev/renesans/blob/main/packages/quic/README.md), UDP-транспорт —
+[`renesans/server`](https://github.com/ivlev-dev/renesans/blob/main/packages/server/README.md).
 
 Направление развития: собственный QUIC/HTTP-3 транспорт поверх UDP для WebTransport.
 Реализованы QUIC v1 connection поверх UDP, TLS 1.3 1-RTT handshake с 0-RTT и PSK, RFC 5280 validation, HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel), WebTransport-h3 (draft-17) с flow-control/blocked capsules и WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16 (capsules на одном extended CONNECT stream, `WebTransportHttp2Settings`/`WebTransportInit`, `Http2WebTransportServer` поверх `Connection`/event loop и `HttpServer::onWebTransport()`); ограничения перечислены ниже.

@@ -378,3 +378,18 @@ final class HiddenController
         return new UserResponse(1, 'x');
     }
 }
+
+final class PrivatePromotedDto
+{
+    public function __construct(
+        public string $visible = 'visible',
+        private string $hidden = 'hidden',
+        protected int $protectedValue = 1,
+    ) {
+    }
+
+    public function getHidden(): string
+    {
+        return $this->hidden;
+    }
+}

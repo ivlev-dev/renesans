@@ -1,14 +1,14 @@
 # Архитектура WebAuthn/passkeys и 2FA
 
-Пакеты: [`renesans/webauthn`](../../packages/webauthn/README.md),
-[`renesans/two-factor`](../../packages/two-factor/README.md),
-[`renesans/auth`](../../packages/auth/README.md),
-[`renesans/auth-contracts`](../../packages/auth-contracts/README.md) (`UserInterface`/`AuthException`),
-[`renesans/auth-rbac`](../../packages/auth-rbac/README.md) (`Gate`/RBAC),
-[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
-[`renesans/auth-audit`](../../packages/auth-audit/README.md),
-[`renesans/auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md),
-[`renesans/auth-storage-two-factor`](../../packages/auth-storage-two-factor/README.md).
+Пакеты: [`renesans/webauthn`](https://github.com/ivlev-dev/renesans/blob/main/packages/webauthn/README.md),
+[`renesans/two-factor`](https://github.com/ivlev-dev/renesans/blob/main/packages/two-factor/README.md),
+[`renesans/auth`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth/README.md),
+[`renesans/auth-contracts`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-contracts/README.md) (`UserInterface`/`AuthException`),
+[`renesans/auth-rbac`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-rbac/README.md) (`Gate`/RBAC),
+[`renesans/auth-passkeys`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-passkeys/README.md),
+[`renesans/auth-audit`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-audit/README.md),
+[`renesans/auth-storage-webauthn`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-webauthn/README.md),
+[`renesans/auth-storage-two-factor`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-two-factor/README.md).
 
 ## WebAuthn: регистрация
 

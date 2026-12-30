@@ -58,20 +58,34 @@ final class DefaultPayloadNormalizer implements PayloadNormalizerInterface
         }
 
         if (\is_array($value)) {
-            $result = [];
+            $result = null;
 
             foreach ($value as $key => $item) {
-                $result[$key] = $this->normalizeValue($item, $seen);
+                if ($item === null || \is_scalar($item)) {
+                    continue;
+                }
+
+                $normalized = $this->normalizeValue($item, $seen);
+
+                if ($normalized !== $item) {
+                    if ($result === null) {
+                        $result = $value;
+                    }
+
+                    $result[$key] = $normalized;
+                }
             }
 
-            return $result;
+            return $result ?? $value;
         }
 
         if ($value instanceof Traversable) {
             $result = [];
 
             foreach ($value as $key => $item) {
-                $result[$key] = $this->normalizeValue($item, $seen);
+                $result[$key] = $item === null || \is_scalar($item)
+                    ? $item
+                    : $this->normalizeValue($item, $seen);
             }
 
             return $result;
@@ -100,7 +114,9 @@ final class DefaultPayloadNormalizer implements PayloadNormalizerInterface
                 $result = [];
 
                 foreach ($properties as $key => $item) {
-                    $result[$key] = $this->normalizeValue($item, $seen);
+                    $result[$key] = $item === null || \is_scalar($item)
+                        ? $item
+                        : $this->normalizeValue($item, $seen);
                 }
 
                 return $result;

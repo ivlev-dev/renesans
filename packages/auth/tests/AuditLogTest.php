@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LogLevel;
+use Renesans\Auth\ApiTokenGuard;
 use Renesans\Auth\ApiTokenManager;
 use Renesans\Auth\ApiTokenOptions;
 use Renesans\Auth\Audit\AuditAction;
@@ -37,6 +38,8 @@ use Renesans\Auth\SessionGuard;
 use Renesans\Auth\Tests\Support\AuthTestSupport;
 use Renesans\Cookie\CookieJar;
 use Renesans\Http\Message\ServerRequest;
+use Renesans\Security\ClientIpResolver;
+use Renesans\Security\TrustedProxies;
 use Renesans\Password\PasswordHasher;
 use Renesans\Password\PasswordHasherOptions;
 use Renesans\Password\PasswordPolicy;
@@ -122,7 +125,12 @@ final class AuditLogTest extends TestCase
             static fn () => new AuditEvent(-1, null, 'user', 'action'),
             static fn () => new AuditEvent(100, "a\0b", 'user', 'action'),
             static fn () => new AuditEvent(100, null, 'user', 'action', resource: "r\0"),
-            static fn () => new AuditEvent(100, null, 'user', 'action', metadata: ['']),
+            static fn () => new AuditEvent(100, "a\nb", 'user', 'action'),
+            static fn () => new AuditEvent(100, null, 'user', 'action', resource: "r\r\ninjected"),
+            static fn () => new AuditEvent(100, null, 'user', 'action', ip: "1.2.3.4\n"),
+            static fn () => new AuditEvent(100, null, 'user', 'action', requestId: "req\t1"),
+            static fn () => new AuditEvent(100, null, 'user', 'action', metadata: ["bad\nkey" => 'x']),
+            static fn () => new AuditEvent(100, null, 'user', 'action', resource: str_repeat('r', 1025)),
         ];
 
         foreach ($invalidCases as $case) {
@@ -133,6 +141,105 @@ final class AuditLogTest extends TestCase
                 self::addToAssertionCount(1);
             }
         }
+    }
+
+    #[Test]
+    public function masksSecretsInUrlsAndTextAndEscapesControlCharacters(): void
+    {
+        $event = new AuditEvent(
+            timestamp: 100,
+            actorId: 'u-1',
+            actorType: 'user',
+            action: 'test.event',
+            metadata: [
+                'reset_link' => 'https://example.com/reset?token=secret-reset-token&lang=en',
+                'signed_url' => 'https://example.com/file?X-Amz-Signature=abc123&expires=10',
+                'message' => "Authorization: Bearer abc.def.ghi\nline2 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+                'control' => "a\r\nb\tc",
+                'long' => str_repeat('x', 5000),
+            ],
+        );
+
+        $resetLink = $event->metadata['reset_link'] ?? null;
+        self::assertIsString($resetLink);
+        self::assertStringNotContainsString('secret-reset-token', $resetLink);
+        self::assertStringContainsString('token=' . SensitiveDataMasker::REDACTED, $resetLink);
+        self::assertStringContainsString('lang=en', $resetLink);
+
+        $signedUrl = $event->metadata['signed_url'] ?? null;
+        self::assertIsString($signedUrl);
+        self::assertStringNotContainsString('abc123', $signedUrl);
+        self::assertStringContainsString('Signatur' . 'e=' . SensitiveDataMasker::REDACTED, $signedUrl);
+
+        $message = $event->metadata['message'] ?? null;
+        self::assertIsString($message);
+        self::assertStringNotContainsString('abc.def.ghi', $message);
+        self::assertStringNotContainsString('eyJhbGciOiJIUzI1NiJ9', $message);
+        self::assertStringNotContainsString("\n", $message);
+        self::assertStringContainsString('\\x0A', $message);
+
+        $control = $event->metadata['control'] ?? null;
+        self::assertIsString($control);
+        self::assertStringNotContainsString("\r", $control);
+        self::assertStringNotContainsString("\n", $control);
+        self::assertStringNotContainsString("\t", $control);
+
+        $long = $event->metadata['long'] ?? null;
+        self::assertIsString($long);
+        self::assertLessThanOrEqual(4096 + 20, strlen($long));
+        self::assertStringContainsString('truncated', $long);
+    }
+
+    #[Test]
+    public function auditTrailUsesTrustedProxyResolverAndSanitizesRequestId(): void
+    {
+        $log = new InMemoryAuditLog();
+        $resolver = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']));
+        $trail = new AuditTrail($log, static fn (): int => 100, $resolver);
+
+        $request = (new ServerRequest(
+            'GET',
+            'https://example.com/',
+            ['X-Forwarded-For' => '203.0.113.7'],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '10.0.0.2'],
+        ))->withAttribute('requestId', "bad\r\ninjected");
+        $event = $trail->record('auth.login.success', actorId: 'u-1', request: $request);
+        self::assertSame('203.0.113.7', $event->ip);
+        self::assertNull($event->requestId);
+        self::assertTrue($trail->hasLog());
+
+        $spoofed = new ServerRequest(
+            'GET',
+            'https://example.com/',
+            [
+                'Forwarded' => 'for=198.51.100.1',
+                'X-Forwarded-For' => '203.0.113.7',
+                'X-Request-Id' => str_repeat('a', 200),
+            ],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '10.0.0.2'],
+        );
+        $event2 = $trail->record('auth.login.success', actorId: 'u-1', request: $spoofed);
+        self::assertSame('10.0.0.2', $event2->ip);
+        self::assertSame(128, strlen($event2->requestId ?? ''));
+
+        $rawTrail = new AuditTrail(new NullAuditLog(), static fn (): int => 100);
+        $raw = new ServerRequest(
+            'GET',
+            'https://example.com/',
+            ['X-Request-Id' => 'req-1'],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '203.0.113.5'],
+        );
+        $event3 = $rawTrail->record('test', request: $raw, metadata: ['newline' => "value\n"]);
+        self::assertSame('203.0.113.5', $event3->ip);
+        self::assertSame('req-1', $event3->requestId);
+        self::assertSame('value\\x0A', $event3->metadata['newline'] ?? null);
+        self::assertFalse($rawTrail->hasLog());
     }
 
     #[Test]
@@ -385,6 +492,61 @@ final class AuditLogTest extends TestCase
             self::assertStringNotContainsString($token->plainToken, $encoded);
             self::assertStringNotContainsString($token->token->tokenHash, $encoded);
         }
+    }
+
+    #[Test]
+    public function apiTokenAuthenticationRecordsSuccessAndFailureWithoutSecrets(): void
+    {
+        $now = 1000;
+        $clock = $this->clock($now);
+        $log = new InMemoryAuditLog();
+        $trail = new AuditTrail($log, $clock);
+        $provider = new InMemoryUserProvider();
+        $provider->add(new GenericUser('u-1', null, ['admin'], ['*']), ['email' => 'alice@example.com']);
+        $tokenManager = new ApiTokenManager(new InMemoryApiTokenStore(), new ApiTokenOptions(defaultTtl: 3600), $clock);
+        $apiGuard = new ApiTokenGuard($tokenManager, $provider);
+        $manager = new AuthManager(
+            new SessionGuard($provider),
+            new PasswordAuthenticator($provider, $this->fastHasher()),
+            null,
+            null,
+            new Gate(),
+            $apiGuard,
+            null,
+            null,
+            $trail,
+        );
+        $issued = $tokenManager->issue('u-1', 'CLI', ['posts.read']);
+        $log->clear();
+
+        $successRequest = new ServerRequest(
+            'GET',
+            'https://example.com/',
+            ['Authorization' => 'Bearer ' . $issued->plainToken],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '203.0.113.5'],
+        );
+        $context = $manager->authenticate($successRequest);
+        self::assertTrue($context->isApiToken());
+        self::assertSame('api_token', $log->all()[0]->metadata['method'] ?? null);
+        self::assertSame($issued->token->id, $log->all()[0]->metadata['token_id'] ?? null);
+        self::assertSame('u-1', $log->all()[0]->actorId);
+
+        $invalidRequest = new ServerRequest(
+            'GET',
+            'https://example.com/',
+            ['Authorization' => 'Bearer rnsp_invalid'],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '203.0.113.5'],
+        );
+        self::assertFalse($manager->authenticate($invalidRequest)->isAuthenticated());
+        $failed = $log->all()[1];
+        self::assertSame(AuditAction::AUTH_LOGIN_FAILED, $failed->action);
+        self::assertSame('api_token', $failed->metadata['method'] ?? null);
+        $encoded = json_encode(array_map(static fn (AuditEvent $event): array => $event->toArray(), $log->all()), JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString($issued->plainToken, $encoded);
     }
 
     #[Test]

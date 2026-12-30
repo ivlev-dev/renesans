@@ -15,7 +15,7 @@ final class SignalState
     public function __construct(
         public readonly int $id,
         public readonly array $signals,
-        public readonly \Closure $callback,
+        public ?\Closure $callback,
         public ?SignalWatcher $publicWatcher = null,
         public bool $active = true,
     ) {

@@ -11,6 +11,13 @@ use Renesans\Oidc\Exception\InvalidIdTokenException;
 
 class IdTokenIssuer
 {
+    private const SCOPE_CLAIMS = [
+        'profile' => ['name', 'family_name', 'given_name', 'middle_name', 'nickname', 'preferred_username', 'profile', 'picture', 'website', 'gender', 'birthdate', 'zoneinfo', 'locale', 'updated_at'],
+        'email' => ['email', 'email_verified'],
+        'phone' => ['phone_number', 'phone_number_verified'],
+        'address' => ['address'],
+    ];
+
     private ?Algorithm $algorithm = null;
 
     private ?string $algorithmName = null;
@@ -32,6 +39,7 @@ class IdTokenIssuer
         ?string $accessToken = null,
         ?int $authTime = null,
         array $extraClaims = [],
+        ?string $code = null,
     ): string {
         if (trim($subject) === '') {
             throw new InvalidIdTokenException('ID token subject must not be empty');
@@ -55,7 +63,16 @@ class IdTokenIssuer
         $algorithm = $this->algorithm;
 
         $now = $this->options->now();
-        $claims = $extraClaims;
+        $allowedClaims = $this->allowedScopeClaims($scopes);
+        $claims = [];
+
+        foreach ($extraClaims as $name => $value) {
+            if ($this->isStandardClaim((string) $name) && !isset($allowedClaims[$name])) {
+                continue;
+            }
+
+            $claims[$name] = $value;
+        }
         $claims['iss'] = $this->options->issuer;
         $claims['sub'] = $subject;
         $claims['aud'] = $clientId;
@@ -71,10 +88,42 @@ class IdTokenIssuer
             $claims['at_hash'] = $this->tokenHash($algorithm, $accessToken);
         }
 
+        if ($code !== null && $code !== '') {
+            $claims['c_hash'] = $this->tokenHash($algorithm, $code);
+        }
+
         return $this->options->idTokenManager->issue(
             $claims,
             algorithm: $this->options->signingAlgorithm,
         );
+    }
+
+    /**
+     * @param list<string> $scopes
+     * @return array<string, true>
+     */
+    private function allowedScopeClaims(array $scopes): array
+    {
+        $allowed = [];
+
+        foreach ($scopes as $scope) {
+            foreach (self::SCOPE_CLAIMS[$scope] ?? [] as $claim) {
+                $allowed[$claim] = true;
+            }
+        }
+
+        return $allowed;
+    }
+
+    private function isStandardClaim(string $name): bool
+    {
+        foreach (self::SCOPE_CLAIMS as $claims) {
+            if (in_array($name, $claims, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function tokenHash(Algorithm $algorithm, string $value): string

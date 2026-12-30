@@ -26,6 +26,10 @@ final class TlsHandshake
             return;
         }
 
+        if (!\extension_loaded('openssl')) {
+            throw new TlsException('MongoDB TLS requires the openssl extension');
+        }
+
         self::clearOpenSslErrors();
 
         while (true) {
@@ -65,6 +69,10 @@ final class TlsHandshake
 
     private static function clearOpenSslErrors(): void
     {
+        if (!\function_exists('openssl_error_string')) {
+            return;
+        }
+
         while (\openssl_error_string() !== false) {
         }
     }
@@ -74,6 +82,10 @@ final class TlsHandshake
      */
     private static function drainOpenSslErrors(): array
     {
+        if (!\function_exists('openssl_error_string')) {
+            return [];
+        }
+
         $errors = [];
 
         while (($error = \openssl_error_string()) !== false) {

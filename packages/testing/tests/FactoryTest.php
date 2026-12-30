@@ -22,8 +22,11 @@ use Renesans\Testing\Factory\FactoryException;
 use Renesans\Testing\Factory\FactoryRegistry;
 use Renesans\Testing\Tests\Fixtures\FactoryCode;
 use Renesans\Testing\Tests\Fixtures\FactoryCodeFactory;
+use Renesans\Testing\Tests\Fixtures\FactoryInvariant;
+use Renesans\Testing\Tests\Fixtures\FactoryInvariantFactory;
 use Renesans\Testing\Tests\Fixtures\FactoryPost;
 use Renesans\Testing\Tests\Fixtures\FactoryPostFactory;
+use Renesans\Testing\Tests\Fixtures\FactoryRequiredUnmappedFactory;
 use Renesans\Testing\Tests\Fixtures\FactoryTag;
 use Renesans\Testing\Tests\Fixtures\FactoryTagFactory;
 use Renesans\Testing\Tests\Fixtures\FactoryUser;
@@ -433,6 +436,26 @@ final class FactoryTest extends TestCase
             self::assertNull($madeAuthor->getId());
             self::assertSame(3, (int) $connection->query('SELECT COUNT(*) FROM factory_posts')->scalar());
         });
+    }
+
+    #[Test]
+    public function factoryUsesConstructorForRequiredParametersAndInitializesUnmappedProperties(): void
+    {
+        $factory = new FactoryInvariantFactory(null, new Fake(5));
+        $entity = $factory->make(['label' => 'Hello']);
+        self::assertInstanceOf(FactoryInvariant::class, $entity);
+        self::assertSame('Hello', $entity->getLabel());
+        self::assertSame('ctor:Hello', $entity->getInvariant());
+        self::assertSame('', $entity->getAuto());
+
+        $requiredUnmapped = new FactoryRequiredUnmappedFactory(null, new Fake(6));
+
+        try {
+            $requiredUnmapped->make();
+            self::fail('Expected FactoryException for unmapped required constructor parameter');
+        } catch (FactoryException $error) {
+            self::assertStringContainsString('secret', $error->getMessage());
+        }
     }
 
     #[Test]

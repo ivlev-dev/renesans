@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Coroutine;
 
 use Renesans\Coroutine\Exception\ChannelClosedException;
+use Renesans\Coroutine\Internal\WaiterQueue;
 
 /**
  * @template T
@@ -22,11 +23,11 @@ final class Channel
 
     private int $size = 0;
 
-    /** @var array<int, array{0: Coroutine, 1: mixed, 2: ?CancellationToken, 3: ?int}> */
-    private array $sendWaiters = [];
+    /** @var WaiterQueue */
+    private readonly WaiterQueue $sendWaiters;
 
-    /** @var array<int, array{0: Coroutine, 1: ?CancellationToken, 2: ?int}> */
-    private array $receiveWaiters = [];
+    /** @var WaiterQueue */
+    private readonly WaiterQueue $receiveWaiters;
 
     private int $nextWaiterId = 0;
 
@@ -37,6 +38,8 @@ final class Channel
         }
 
         $this->capacity = $capacity;
+        $this->sendWaiters = new WaiterQueue();
+        $this->receiveWaiters = new WaiterQueue();
     }
 
     public function capacity(): int
@@ -61,7 +64,7 @@ final class Channel
         }
 
         if ($this->capacity === 0) {
-            if ($this->receiveWaiters === []) {
+            if ($this->receiveWaiters->isEmpty()) {
                 return false;
             }
 
@@ -75,7 +78,7 @@ final class Channel
             return false;
         }
 
-        if ($this->receiveWaiters !== []) {
+        if (!$this->receiveWaiters->isEmpty()) {
             $waiter = $this->popReceiver();
             $waiter[0]->resume($value);
 
@@ -97,7 +100,7 @@ final class Channel
             return true;
         }
 
-        if ($this->sendWaiters !== []) {
+        if (!$this->sendWaiters->isEmpty()) {
             $waiter = $this->popSender();
             $value = $waiter[1];
             $waiter[0]->resume(null);
@@ -123,14 +126,14 @@ final class Channel
         }
 
         if ($this->capacity === 0) {
-            if ($this->receiveWaiters !== []) {
+            if (!$this->receiveWaiters->isEmpty()) {
                 $waiter = $this->popReceiver();
                 $waiter[0]->resume($value);
 
                 return;
             }
         } elseif ($this->size < $this->capacity) {
-            if ($this->receiveWaiters !== []) {
+            if (!$this->receiveWaiters->isEmpty()) {
                 $waiter = $this->popReceiver();
                 $waiter[0]->resume($value);
 
@@ -149,28 +152,26 @@ final class Channel
 
         if ($token !== null) {
             $tokenId = $token->addListener(function () use ($id, $token): void {
-                $waiter = $this->sendWaiters[$id] ?? null;
+                $waiter = $this->sendWaiters->get($id);
 
                 if ($waiter === null) {
                     return;
                 }
 
-                unset($this->sendWaiters[$id]);
+                $this->sendWaiters->remove($id);
                 $token->removeListener($waiter[3]);
                 $waiter[0]->resumeWithError($token->getCancellationError());
             });
         }
 
-        $this->sendWaiters[$id] = [$coroutine, $value, $token, $tokenId];
+        $this->sendWaiters->push($id, [$coroutine, $value, $token, $tokenId]);
 
         $onCancel = function () use ($id): void {
-            $waiter = $this->sendWaiters[$id] ?? null;
+            $waiter = $this->sendWaiters->remove($id);
 
             if ($waiter === null) {
                 return;
             }
-
-            unset($this->sendWaiters[$id]);
 
             if ($waiter[2] !== null) {
                 $waiter[2]->removeListener($waiter[3]);
@@ -180,14 +181,10 @@ final class Channel
         try {
             Coroutine::suspend($onCancel);
         } finally {
-            $waiter = $this->sendWaiters[$id] ?? null;
+            $waiter = $this->sendWaiters->remove($id);
 
-            if ($waiter !== null) {
-                unset($this->sendWaiters[$id]);
-
-                if ($waiter[2] !== null) {
-                    $waiter[2]->removeListener($waiter[3]);
-                }
+            if ($waiter !== null && $waiter[2] !== null) {
+                $waiter[2]->removeListener($waiter[3]);
             }
         }
     }
@@ -205,7 +202,7 @@ final class Channel
             return $value;
         }
 
-        if ($this->sendWaiters !== []) {
+        if (!$this->sendWaiters->isEmpty()) {
             $waiter = $this->popSender();
             $value = $waiter[1];
             $waiter[0]->resume(null);
@@ -223,28 +220,26 @@ final class Channel
 
         if ($token !== null) {
             $tokenId = $token->addListener(function () use ($id, $token): void {
-                $waiter = $this->receiveWaiters[$id] ?? null;
+                $waiter = $this->receiveWaiters->get($id);
 
                 if ($waiter === null) {
                     return;
                 }
 
-                unset($this->receiveWaiters[$id]);
+                $this->receiveWaiters->remove($id);
                 $token->removeListener($waiter[2]);
                 $waiter[0]->resumeWithError($token->getCancellationError());
             });
         }
 
-        $this->receiveWaiters[$id] = [$coroutine, $token, $tokenId];
+        $this->receiveWaiters->push($id, [$coroutine, $token, $tokenId]);
 
         $onCancel = function () use ($id): void {
-            $waiter = $this->receiveWaiters[$id] ?? null;
+            $waiter = $this->receiveWaiters->remove($id);
 
             if ($waiter === null) {
                 return;
             }
-
-            unset($this->receiveWaiters[$id]);
 
             if ($waiter[1] !== null) {
                 $waiter[1]->removeListener($waiter[2]);
@@ -254,14 +249,10 @@ final class Channel
         try {
             return Coroutine::suspend($onCancel);
         } finally {
-            $waiter = $this->receiveWaiters[$id] ?? null;
+            $waiter = $this->receiveWaiters->remove($id);
 
-            if ($waiter !== null) {
-                unset($this->receiveWaiters[$id]);
-
-                if ($waiter[1] !== null) {
-                    $waiter[1]->removeListener($waiter[2]);
-                }
+            if ($waiter !== null && $waiter[1] !== null) {
+                $waiter[1]->removeListener($waiter[2]);
             }
         }
     }
@@ -274,8 +265,7 @@ final class Channel
 
         $this->closed = true;
 
-        $senders = $this->sendWaiters;
-        $this->sendWaiters = [];
+        $senders = $this->sendWaiters->drain();
 
         foreach ($senders as $waiter) {
             if ($waiter[2] !== null) {
@@ -285,8 +275,7 @@ final class Channel
             $waiter[0]->resumeWithError(new ChannelClosedException('Channel is closed'));
         }
 
-        $receivers = $this->receiveWaiters;
-        $this->receiveWaiters = [];
+        $receivers = $this->receiveWaiters->drain();
 
         foreach ($receivers as $waiter) {
             if ($waiter[1] !== null) {
@@ -307,6 +296,9 @@ final class Channel
         if ($this->size === 0) {
             $this->buffer = [];
             $this->head = 0;
+        } elseif ($this->head >= 1024 && $this->head * 2 >= \count($this->buffer)) {
+            $this->buffer = \array_values($this->buffer);
+            $this->head = 0;
         }
 
         return $value;
@@ -317,13 +309,13 @@ final class Channel
      */
     private function popSender(): array
     {
-        $key = \array_key_first($this->sendWaiters);
-        if ($key === null) {
+        $entry = $this->sendWaiters->pop();
+
+        if ($entry === null) {
             throw new \LogicException('No sender waiters');
         }
 
-        $waiter = $this->sendWaiters[$key];
-        unset($this->sendWaiters[$key]);
+        $waiter = $entry[1];
 
         if ($waiter[2] !== null) {
             $waiter[2]->removeListener($waiter[3]);
@@ -337,13 +329,13 @@ final class Channel
      */
     private function popReceiver(): array
     {
-        $key = \array_key_first($this->receiveWaiters);
-        if ($key === null) {
+        $entry = $this->receiveWaiters->pop();
+
+        if ($entry === null) {
             throw new \LogicException('No receiver waiters');
         }
 
-        $waiter = $this->receiveWaiters[$key];
-        unset($this->receiveWaiters[$key]);
+        $waiter = $entry[1];
 
         if ($waiter[1] !== null) {
             $waiter[1]->removeListener($waiter[2]);
@@ -354,7 +346,7 @@ final class Channel
 
     private function refillFromSender(): void
     {
-        if ($this->capacity === 0 || $this->sendWaiters === [] || $this->size >= $this->capacity) {
+        if ($this->capacity === 0 || $this->sendWaiters->isEmpty() || $this->size >= $this->capacity) {
             return;
         }
 

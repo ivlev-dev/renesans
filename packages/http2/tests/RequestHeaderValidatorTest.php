@@ -166,6 +166,122 @@ final class RequestHeaderValidatorTest extends TestCase
             [':path', '/'],
             ['host', 'b.test'],
         ]];
+        yield 'conflicting host headers without authority' => [[
+            [':method', 'GET'],
+            [':scheme', 'http'],
+            [':path', '/'],
+            ['host', 'a.test'],
+            ['host', 'b.test'],
+        ]];
+        yield 'duplicate host headers without authority' => [[
+            [':method', 'GET'],
+            [':scheme', 'http'],
+            [':path', '/'],
+            ['host', 'a.test'],
+            ['host', 'a.test'],
+        ]];
+        yield 'content length overflow' => [[
+            [':method', 'POST'],
+            [':scheme', 'http'],
+            [':authority', 'example.test'],
+            [':path', '/'],
+            ['content-length', '999999999999999999999'],
+        ]];
+        yield 'connect with scheme and path without protocol' => [[
+            [':method', 'CONNECT'],
+            [':scheme', 'https'],
+            [':authority', 'example.test:443'],
+            [':path', '/'],
+        ]];
+        yield 'connect missing authority' => [[
+            [':method', 'CONNECT'],
+            [':scheme', 'https'],
+            [':path', '/'],
+        ]];
+        yield 'extended connect invalid protocol token' => [[
+            [':method', 'CONNECT'],
+            [':protocol', 'a b'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/wt'],
+        ]];
+        yield 'extended connect missing path' => [[
+            [':method', 'CONNECT'],
+            [':protocol', 'webtransport'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+        ]];
+        yield 'protocol on regular request' => [[
+            [':method', 'GET'],
+            [':protocol', 'webtransport'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/'],
+        ]];
+        yield 'invalid method token' => [[
+            [':method', 'GE T'],
+            [':scheme', 'http'],
+            [':authority', 'example.test'],
+            [':path', '/'],
+        ]];
+    }
+
+    #[Test]
+    public function acceptsConnectAndExtendedConnectRequests(): void
+    {
+        $connect = RequestHeaderValidator::validate([
+            [':method', 'CONNECT'],
+            [':authority', 'example.test:443'],
+        ]);
+        self::assertSame('CONNECT', $connect->method);
+        self::assertSame('', $connect->scheme);
+        self::assertSame('', $connect->path);
+        self::assertSame('example.test:443', $connect->authority);
+
+        $connectHost = RequestHeaderValidator::validate([
+            [':method', 'CONNECT'],
+            ['host', 'example.test:443'],
+        ]);
+        self::assertSame('example.test:443', $connectHost->authority);
+
+        $extended = RequestHeaderValidator::validate([
+            [':method', 'CONNECT'],
+            [':protocol', 'webtransport'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/wt'],
+        ]);
+        self::assertSame('CONNECT', $extended->method);
+        self::assertSame('https', $extended->scheme);
+        self::assertSame('/wt', $extended->path);
+    }
+
+    #[Test]
+    public function acceptsAuthorityAndHostWithEquivalentDefaultPorts(): void
+    {
+        $head = RequestHeaderValidator::validate([
+            [':method', 'GET'],
+            [':scheme', 'http'],
+            [':authority', 'Example.Test:80'],
+            [':path', '/'],
+            ['host', 'example.test'],
+        ]);
+
+        self::assertSame('Example.Test:80', $head->authority);
+    }
+
+    #[Test]
+    public function acceptsMaximumContentLengthWithinIntRange(): void
+    {
+        $head = RequestHeaderValidator::validate([
+            [':method', 'POST'],
+            [':scheme', 'http'],
+            [':authority', 'example.test'],
+            [':path', '/'],
+            ['content-length', (string) \PHP_INT_MAX],
+        ]);
+
+        self::assertSame(\PHP_INT_MAX, $head->getContentLength());
     }
 
     /**

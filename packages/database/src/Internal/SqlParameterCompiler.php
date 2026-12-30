@@ -12,8 +12,10 @@ final class SqlParameterCompiler
      * @param array<int|string, mixed> $params
      * @return array{sql: string, params: list<mixed>}
      */
-    public static function compile(string $sql, array $params, bool $numbered = false): array
+    public static function compile(string $sql, array $params, bool $numbered = false, ?string $dialect = null): array
     {
+        $dialect = self::normalizeDialect($dialect);
+
         if ($params === [] && \strpbrk($sql, '?:') === false) {
             return [
                 'sql' => $sql,
@@ -23,19 +25,19 @@ final class SqlParameterCompiler
 
         $isList = \array_is_list($params);
 
-        if (\strpbrk($sql, "'\"`/:") === false && !\str_contains($sql, '--')) {
+        if (\strpbrk($sql, "'\"`/:$#-") === false) {
             return self::compileSimplePositional($sql, $params, $numbered);
         }
 
         if (
-            \strpbrk($sql, "'\"`/?") === false
+            \strpbrk($sql, "'\"`/?$#") === false
             && !\str_contains($sql, '--')
             && \str_contains($sql, ':')
         ) {
             return self::compileNamedSimple($sql, $params, $numbered);
         }
 
-        return self::compileComplex($sql, $params, $numbered, $isList);
+        return self::compileComplex($sql, $params, $numbered, $isList, $dialect);
     }
 
     /**
@@ -45,6 +47,10 @@ final class SqlParameterCompiler
     private static function compileSimplePositional(string $sql, array $params, bool $numbered): array
     {
         if (!\str_contains($sql, '?')) {
+            if ($params !== []) {
+                throw new DatabaseException('Extra parameters provided');
+            }
+
             return [
                 'sql' => $sql,
                 'params' => [],
@@ -92,8 +98,13 @@ final class SqlParameterCompiler
      * @param array<int|string, mixed> $params
      * @return array{sql: string, params: list<mixed>}
      */
-    private static function compileComplex(string $sql, array $params, bool $numbered, bool $isList): array
-    {
+    private static function compileComplex(
+        string $sql,
+        array $params,
+        bool $numbered,
+        bool $isList,
+        ?string $dialect,
+    ): array {
         $length = \strlen($sql);
         $output = '';
         $compiledParams = [];
@@ -104,7 +115,7 @@ final class SqlParameterCompiler
         $index = 0;
 
         while ($index < $length) {
-            $span = \strcspn($sql, "'\"`:?/-", $index);
+            $span = \strcspn($sql, "'\"`$#:?/-\\", $index);
 
             if ($span > 0) {
                 $output .= \substr($sql, $index, $span);
@@ -117,8 +128,15 @@ final class SqlParameterCompiler
 
             $char = $sql[$index];
 
+            if ($char === '\\') {
+                $output .= $char;
+                $index++;
+                continue;
+            }
+
             if ($char === "'" || $char === '"' || $char === '`') {
-                [$chunk, $index] = self::copyQuoted($sql, $index, $char);
+                $allowBackslash = $char === "'" && self::allowsBackslashEscapes($sql, $index, $dialect);
+                [$chunk, $index] = self::copyQuoted($sql, $index, $char, $allowBackslash);
                 $output .= $chunk;
                 continue;
             }
@@ -129,10 +147,26 @@ final class SqlParameterCompiler
                 continue;
             }
 
+            if ($char === '#' && $dialect === 'mysql') {
+                [$chunk, $index] = self::copyLineComment($sql, $index, $length);
+                $output .= $chunk;
+                continue;
+            }
+
             if ($char === '/' && $index + 1 < $length && $sql[$index + 1] === '*') {
                 [$chunk, $index] = self::copyBlockComment($sql, $index, $length);
                 $output .= $chunk;
                 continue;
+            }
+
+            if ($char === '$' && ($dialect === null || $dialect === 'pgsql')) {
+                $dollar = self::copyDollarQuoted($sql, $index, $length);
+
+                if ($dollar !== null) {
+                    [$chunk, $index] = $dollar;
+                    $output .= $chunk;
+                    continue;
+                }
             }
 
             if ($char === ':' && $index + 1 < $length && $sql[$index + 1] === ':') {
@@ -229,6 +263,27 @@ final class SqlParameterCompiler
     }
 
     /**
+     * @return array{0: string, 1: int}|null
+     */
+    private static function copyDollarQuoted(string $sql, int $index, int $length): ?array
+    {
+        if (\preg_match('/\G\$([A-Za-z_][A-Za-z0-9_]*)?\$/', $sql, $matches, 0, $index) !== 1) {
+            return null;
+        }
+
+        $tag = $matches[0];
+        $end = strpos($sql, $tag, $index + strlen($tag));
+
+        if ($end === false) {
+            return [substr($sql, $index), $length];
+        }
+
+        $end += strlen($tag);
+
+        return [substr($sql, $index, $end - $index), $end];
+    }
+
+    /**
      * @param array<int|string, mixed> $params
      * @param list<mixed> $compiledParams
      * @return array{0: string, 1: int, 2: ?string, 3: int, 4: int}
@@ -296,6 +351,14 @@ final class SqlParameterCompiler
      */
     private static function assertNoExtraParameters(?string $style, int $position, array $params, array $usedNamed): void
     {
+        if ($style === null) {
+            if ($params !== []) {
+                throw new DatabaseException('Extra parameters provided');
+            }
+
+            return;
+        }
+
         if ($style === 'positional' && $position !== count($params)) {
             throw new DatabaseException('Extra positional parameters provided');
         }
@@ -371,6 +434,10 @@ final class SqlParameterCompiler
         }
 
         if (!$hasNamed) {
+            if ($params !== []) {
+                throw new DatabaseException('Extra parameters provided');
+            }
+
             return [
                 'sql' => $sql,
                 'params' => [],
@@ -396,7 +463,7 @@ final class SqlParameterCompiler
     /**
      * @return array{0: string, 1: int}
      */
-    private static function copyQuoted(string $sql, int $index, string $quote): array
+    private static function copyQuoted(string $sql, int $index, string $quote, bool $allowBackslash): array
     {
         $length = strlen($sql);
         $result = $sql[$index];
@@ -405,6 +472,11 @@ final class SqlParameterCompiler
 
         while ($index < $length) {
             $char = $sql[$index];
+
+            if ($char === '\\' && $allowBackslash && $index + 1 < $length) {
+                $index += 2;
+                continue;
+            }
 
             if ($char === $quote) {
                 if ($index + 1 < $length && $sql[$index + 1] === $quote) {
@@ -426,6 +498,43 @@ final class SqlParameterCompiler
         $result .= substr($sql, $start);
 
         return [$result, $index];
+    }
+
+    private static function normalizeDialect(?string $dialect): ?string
+    {
+        if ($dialect === null) {
+            return null;
+        }
+
+        return match (strtolower(trim($dialect))) {
+            'postgres', 'postgresql' => 'pgsql',
+            'mariadb' => 'mysql',
+            'sqlite3' => 'sqlite',
+            default => strtolower(trim($dialect)),
+        };
+    }
+
+    private static function allowsBackslashEscapes(string $sql, int $index, ?string $dialect): bool
+    {
+        if ($dialect === 'mysql') {
+            return true;
+        }
+
+        if ($dialect !== 'pgsql') {
+            return false;
+        }
+
+        if ($index === 0) {
+            return false;
+        }
+
+        $previous = $sql[$index - 1];
+
+        if ($previous !== 'E' && $previous !== 'e') {
+            return false;
+        }
+
+        return $index === 1 || !self::isIdentifierPart($sql[$index - 2]);
     }
 
     private static function isIdentifierStart(string $char): bool

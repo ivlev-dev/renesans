@@ -302,10 +302,8 @@ final class WebTransportAdvancedTest extends TestCase
         $existing->write('after-drain', true);
         $clientSession->sendDatagram('during-drain');
 
-        // Direct capsule handling parses optional drain payload as error code + reason.
-        $clientSession->handleCapsule(new Capsule(WebTransportCapsule::DRAIN_SESSION, \pack('N', 9) . 'grace'));
-        self::assertSame(9, $clientSession->drainErrorCode());
-        self::assertSame('grace', $clientSession->drainReason());
+        self::assertNull($clientSession->drainErrorCode());
+        self::assertSame('', $clientSession->drainReason());
 
         // Ensure the stream data written after drain is delivered before closing.
         $this->pump($clientQuic, $serverQuic);
@@ -360,7 +358,7 @@ final class WebTransportAdvancedTest extends TestCase
         self::assertSame(10, $serverQuic->resetReliableSize($stream->streamId));
 
         $resetEvents = [];
-        $serverStream->onReset(static function (int $errorCode, int $reliableSize) use (&$resetEvents): void {
+        $serverStream->onReset(static function (?int $errorCode, int $reliableSize) use (&$resetEvents): void {
             $resetEvents[] = [$errorCode, $reliableSize];
         });
 
@@ -374,10 +372,10 @@ final class WebTransportAdvancedTest extends TestCase
         $serverStream2 = $serverStreams[$stream2->streamId] ?? null;
         self::assertInstanceOf(WebTransportStream::class, $serverStream2);
         $delivered = [];
-        $serverStream2->onReset(static function (int $errorCode, int $reliableSize) use (&$delivered): void {
+        $serverStream2->onReset(static function (?int $errorCode, int $reliableSize) use (&$delivered): void {
             $delivered[] = [$errorCode, $reliableSize];
         });
-        $server->handleStreamReset($stream2->streamId, 33, 7);
+        $server->handleStreamReset($stream2->streamId, WebTransportCapsule::applicationToHttpCode(33), 7);
         self::assertSame(33, $serverStream2->resetErrorCode());
         self::assertSame(7, $serverStream2->resetReliableSize());
         self::assertSame([[33, 7]], $delivered);

@@ -9,6 +9,10 @@
         "renesans/database": "^0.1.0",
         "renesans/oauth2-client": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/encryption": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\AuthStorage\\OAuth2\\Client\\": "src/"
@@ -16,5 +20,10 @@
         "files": [
             "src/aliases.php"
         ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\AuthStorage\\OAuth2\\Client\\Tests\\": "tests/"
+        }
     }
 }

@@ -73,6 +73,7 @@ final class SettingsState
             $this->localSettings = self::withStandardSettingOverrides($this->localSettings, $standardOverrides);
         }
 
+        $this->ackedLocalSettings = $this->localSettings;
         $this->pendingLocalSnapshots[] = new LocalSettingsSnapshot($this->localSettings, $this->localExtraSettings);
     }
 
@@ -150,7 +151,7 @@ final class SettingsState
     public function ackedLocalSetting(int $id): int
     {
         if (self::isStandardSetting($id)) {
-            return $this->localSetting($id);
+            return self::standardSettingValue($this->ackedLocalSettings(), $id);
         }
 
         return $this->ackedLocalExtraSettings[$id] ?? 0;

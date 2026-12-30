@@ -8,6 +8,16 @@ use InvalidArgumentException;
 
 final readonly class AuditEvent
 {
+    private const int MAX_ACTOR_TYPE_LENGTH = 255;
+    private const int MAX_ACTION_LENGTH = 255;
+    private const int MAX_OUTCOME_LENGTH = 64;
+    private const int MAX_ACTOR_ID_LENGTH = 255;
+    private const int MAX_RESOURCE_LENGTH = 1024;
+    private const int MAX_IP_LENGTH = 64;
+    private const int MAX_REQUEST_ID_LENGTH = 128;
+
+    private const string CONTROL_CHARS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F";
+
     /**
      * @var array<string, mixed>
      */
@@ -27,22 +37,34 @@ final readonly class AuditEvent
         public string $outcome = AuditOutcome::SUCCESS,
         array $metadata = [],
     ) {
-        if ($actorType === '' || str_contains($actorType, "\0")) {
-            throw new InvalidArgumentException('Audit actor type must be a non-empty string without null bytes.');
+        if ($actorType === '' || trim($actorType) === '' || self::hasControlChars($actorType)) {
+            throw new InvalidArgumentException('Audit actor type must be a non-empty string without control characters.');
         }
 
-        if (trim($action) === '' || str_contains($action, "\0")) {
-            throw new InvalidArgumentException('Audit action must be a non-empty string without null bytes.');
+        if (strlen($actorType) > self::MAX_ACTOR_TYPE_LENGTH) {
+            throw new InvalidArgumentException('Audit actor type is too long.');
         }
 
-        if ($outcome === '' || str_contains($outcome, "\0")) {
-            throw new InvalidArgumentException('Audit outcome must be a non-empty string without null bytes.');
+        if (trim($action) === '' || self::hasControlChars($action)) {
+            throw new InvalidArgumentException('Audit action must be a non-empty string without control characters.');
         }
 
-        self::assertOptionalString($actorId, 'actor id');
-        self::assertOptionalString($resource, 'resource');
-        self::assertOptionalString($ip, 'ip');
-        self::assertOptionalString($requestId, 'request id');
+        if (strlen($action) > self::MAX_ACTION_LENGTH) {
+            throw new InvalidArgumentException('Audit action is too long.');
+        }
+
+        if ($outcome === '' || trim($outcome) === '' || self::hasControlChars($outcome)) {
+            throw new InvalidArgumentException('Audit outcome must be a non-empty string without control characters.');
+        }
+
+        if (strlen($outcome) > self::MAX_OUTCOME_LENGTH) {
+            throw new InvalidArgumentException('Audit outcome is too long.');
+        }
+
+        self::assertOptionalString($actorId, 'actor id', self::MAX_ACTOR_ID_LENGTH);
+        self::assertOptionalString($resource, 'resource', self::MAX_RESOURCE_LENGTH);
+        self::assertOptionalString($ip, 'ip', self::MAX_IP_LENGTH);
+        self::assertOptionalString($requestId, 'request id', self::MAX_REQUEST_ID_LENGTH);
 
         if ($timestamp < 0) {
             throw new InvalidArgumentException('Audit timestamp must not be negative.');
@@ -53,6 +75,14 @@ final readonly class AuditEvent
         foreach ($metadata as $key => $value) {
             if (!is_string($key) || $key === '') {
                 throw new InvalidArgumentException('Audit metadata keys must be non-empty strings.');
+            }
+
+            if (self::hasControlChars($key)) {
+                throw new InvalidArgumentException('Audit metadata keys must not contain control characters.');
+            }
+
+            if (strlen($key) > self::MAX_RESOURCE_LENGTH) {
+                throw new InvalidArgumentException('Audit metadata keys are too long.');
             }
 
             $validatedMetadata[$key] = $value;
@@ -79,7 +109,6 @@ final readonly class AuditEvent
         );
     }
 
-
     /**
      * @return array<string, mixed>
      */
@@ -98,10 +127,23 @@ final readonly class AuditEvent
         ];
     }
 
-    private static function assertOptionalString(?string $value, string $field): void
+    private static function assertOptionalString(?string $value, string $field, int $maxLength): void
     {
-        if ($value !== null && str_contains($value, "\0")) {
-            throw new InvalidArgumentException(sprintf('Audit %s must not contain null bytes.', $field));
+        if ($value === null) {
+            return;
         }
+
+        if (self::hasControlChars($value)) {
+            throw new InvalidArgumentException(sprintf('Audit %s must not contain control characters.', $field));
+        }
+
+        if (strlen($value) > $maxLength) {
+            throw new InvalidArgumentException(sprintf('Audit %s is too long.', $field));
+        }
+    }
+
+    private static function hasControlChars(string $value): bool
+    {
+        return strcspn($value, self::CONTROL_CHARS) !== strlen($value);
     }
 }

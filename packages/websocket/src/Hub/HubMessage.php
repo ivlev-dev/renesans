@@ -32,11 +32,12 @@ final class HubMessage
     {
         try {
             $decoded = \json_decode($json, true, 512, \JSON_THROW_ON_ERROR);
+            $typed = \json_decode($json, false, 512, \JSON_THROW_ON_ERROR);
         } catch (JsonException $error) {
             throw new \InvalidArgumentException('Invalid hub message JSON: ' . $error->getMessage(), 0, $error);
         }
 
-        if (!\is_array($decoded)) {
+        if (!\is_array($decoded) || !$typed instanceof \stdClass) {
             throw new \InvalidArgumentException('Hub message must be a JSON object');
         }
 
@@ -46,7 +47,44 @@ final class HubMessage
             throw new \InvalidArgumentException('Hub message must contain a non-empty string "event" field');
         }
 
-        return new self($event, \array_key_exists('data', $decoded) ? $decoded['data'] : null);
+        if (!\array_key_exists('data', $decoded)) {
+            return new self($event, null);
+        }
+
+        $typedData = \property_exists($typed, 'data') ? $typed->data : null;
+
+        return new self($event, self::restoreEmptyObjects($decoded['data'], $typedData));
+    }
+
+    private static function restoreEmptyObjects(mixed $value, mixed $typed): mixed
+    {
+        if ($typed instanceof \stdClass && $value === []) {
+            return new \stdClass();
+        }
+
+        if (!\is_array($value)) {
+            return $value;
+        }
+
+        $result = [];
+
+        if ($typed instanceof \stdClass) {
+            foreach (\get_object_vars($typed) as $key => $item) {
+                $result[$key] = self::restoreEmptyObjects($value[$key] ?? null, $item);
+            }
+
+            return $result;
+        }
+
+        if (\is_array($typed)) {
+            foreach ($typed as $key => $item) {
+                $result[$key] = self::restoreEmptyObjects($value[$key] ?? null, $item);
+            }
+
+            return $result;
+        }
+
+        return $value;
     }
 
     public static function fromMessage(Message $message): self

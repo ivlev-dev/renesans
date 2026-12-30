@@ -6,6 +6,9 @@ namespace Renesans\Auth\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditTrail;
+use Renesans\Auth\Audit\InMemoryAuditLog;
 use Renesans\Auth\EmailVerificationException;
 use Renesans\Auth\EmailVerificationManager;
 use Renesans\Auth\EmailVerificationOptions;
@@ -244,6 +247,70 @@ final class EmailVerificationManagerTest extends TestCase
         self::assertNotNull($knownStore->findByTokenHash($knownResult->token->tokenHash));
         self::assertSame($knownResult->expiresAt(), $unknownResult->expiresAt());
         self::assertNotSame('', $unknownResult->plainToken);
+    }
+
+    #[Test]
+    public function tokenIsBoundToEmailAndVerificationIsAudited(): void
+    {
+        $log = new InMemoryAuditLog();
+        $manager = new EmailVerificationManager(
+            $this->store,
+            $this->provider,
+            new EmailVerificationOptions(ttl: 600, tokenBytes: 32),
+            function (): int {
+                return $this->now;
+            },
+            null,
+            new AuditTrail($log, function (): int {
+                return $this->now;
+            }),
+        );
+
+        $result = $manager->request('u-1');
+        self::assertSame('alice@example.com', $result->token->email);
+        self::assertSame('alice@example.com', $this->store->findByTokenHash($result->token->tokenHash)?->email);
+
+        self::assertNull($manager->verify($result->plainToken, 'other@example.com'));
+        $failed = $log->all()[count($log->all()) - 1];
+        self::assertSame(AuditAction::EMAIL_VERIFICATION_FAILED, $failed->action);
+        self::assertSame('email_mismatch', $failed->metadata['reason'] ?? null);
+
+        $second = $manager->request('u-1');
+        $user = $manager->verify($second->plainToken, 'ALICE@Example.com');
+        self::assertNotNull($user);
+        self::assertSame('u-1', $user->getAuthIdentifier());
+        $completed = $log->all()[count($log->all()) - 1];
+        self::assertSame(AuditAction::EMAIL_VERIFICATION_COMPLETED, $completed->action);
+        self::assertSame('u-1', $completed->actorId);
+
+        $manager->verify('invalid-token');
+        $invalid = $log->all()[count($log->all()) - 1];
+        self::assertSame(AuditAction::EMAIL_VERIFICATION_FAILED, $invalid->action);
+        self::assertSame('invalid_token', $invalid->metadata['reason'] ?? null);
+    }
+
+    #[Test]
+    public function emailChangeInvalidatesPreviouslyIssuedToken(): void
+    {
+        $result = $this->manager->request('u-1', 'Old@Example.com');
+        self::assertSame('old@example.com', $result->token->email);
+
+        $updatedProvider = new InMemoryUserProvider();
+        $updatedProvider->add(
+            new GenericUser('u-1', null, ['user'], [], ['email' => 'new@example.com']),
+            ['email' => 'new@example.com'],
+        );
+        $manager = new EmailVerificationManager(
+            $this->store,
+            $updatedProvider,
+            new EmailVerificationOptions(ttl: 600, tokenBytes: 32),
+            function (): int {
+                return $this->now;
+            },
+        );
+
+        self::assertNull($manager->verify($result->plainToken));
+        self::assertSame([], $this->verifiedIds);
     }
 
 }

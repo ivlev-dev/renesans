@@ -1,5 +1,7 @@
 # renesans/password
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Безопасная работа с паролями на базе встроенного PHP Password API: хеширование с Argon2id по умолчанию, проверка, перехеширование, определение параметров хеша, защита от timing-атак и настраиваемая политика паролей.
 
 Пространство имён: `Renesans\Password`.
@@ -126,7 +128,7 @@ $hasher = new PasswordHasher(new PasswordHasherOptions(
 Методы:
 
 - `options(): PasswordHasherOptions` — текущие опции.
-- `hash(string $password): string` — хеширует пароль, в том числе пустой.
+- `hash(string $password): string` — хеширует пароль, в том числе пустой. Для bcrypt пароль длиннее 72 байт бросает `PasswordException` (PHP 8.6 `password_hash()` больше не усекает его молча; проверяйте длину политикой `PasswordPolicy::forHasher()`/`bcryptCompatible()`); для Argon2id ограничения нет.
 - `verify(string $password, string $hash): bool` — проверяет пароль; для невалидных/битых/неподдерживаемых хешей возвращает `false`, не бросая исключений.
 - `needsRehash(string $hash): bool` — `true`, если алгоритм или параметры не совпадают с текущими опциями; для невалидного хеша также `true`.
 - `verifyAndRehash(string $password, string $hash): ?string` — возвращает новый хеш, если пароль верный и требуется перехеширование; иначе `null` (неверный пароль, отсутствие необходимости, невалидный хеш). Удобно для постепенной миграции bcrypt/Argon2i на Argon2id.
@@ -158,7 +160,7 @@ Readonly-класс правил валидации пароля:
 | `requireSymbol` | `false` | Требовать символ (не буква, не цифра, не пробел) |
 | `forbidWhitespace` | `false` | Запретить любой пробельный символ |
 
-Длина считается в Unicode-символах через `mb_strlen`, поэтому многобайтовые пароли обрабатываются корректно. По умолчанию `maxBytes` не ограничен, чтобы не ломать длинные пароли для Argon2id. Для совместимости с bcrypt (лимит 72 байта) используйте `PasswordPolicy::bcryptCompatible()` (то же, что `new PasswordPolicy(maxBytes: 72)`). `PasswordPolicy::defaults()` возвращает политику с дефолтами. Некорректная конфигурация (`minLength < 0`, `maxLength < minLength`, `maxBytes < 1`) бросает `InvalidArgumentException`.
+Длина считается в Unicode-символах через `mb_strlen`, поэтому многобайтовые пароли обрабатываются корректно. По умолчанию `maxBytes` не ограничен, чтобы не ломать длинные пароли для Argon2id. Для соответствия hasher используйте `PasswordPolicy::forHasher(PasswordHasher $hasher)` или `PasswordPolicy::fromHasherOptions(PasswordHasherOptions $options)`: для `PasswordAlgorithm::Bcrypt` политика автоматически получает `maxBytes: 72`, для Argon2 — без байтового лимита. Для совместимости с bcrypt (лимит 72 байта) также доступна `PasswordPolicy::bcryptCompatible()` (то же, что `new PasswordPolicy(maxBytes: 72)`). `PasswordPolicy::defaults()` возвращает политику с дефолтами (без `maxBytes`). `PasswordResetManager` по умолчанию использует `PasswordPolicy::forHasher($hasher)`. Некорректная конфигурация (`minLength < 0`, `maxLength < minLength`, `maxBytes < 1`) бросает `InvalidArgumentException`.
 
 Методы:
 
@@ -173,7 +175,7 @@ Readonly-объект: `isValid(): bool`, `getErrors(): list<string>`, `firstErr
 
 Все исключения наследуют `Renesans\Password\PasswordException extends RuntimeException`:
 
-- `PasswordException` — базовое исключение (недоступный алгоритм, ошибка хеширования).
+- `PasswordException` — базовое исключение (недоступный алгоритм, ошибка хеширования, в т.ч. bcrypt-пароль >72 байт в `PasswordHasher::hash()`).
 - `InvalidPasswordHashException` — бросается `infoOrFail()` для невалидного/неподдерживаемого хеша.
 - `PasswordPolicyException` — бросается `assertValid()`; содержит `getResult(): PasswordPolicyResult` и `getErrors(): list<string>`.
 

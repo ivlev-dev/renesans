@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Http3;
 
+use Renesans\Http2\Hpack\HpackHuffman;
+use Renesans\Quic\VarInt;
+
 /**
  * QPACK codec (RFC 9204) with static table, Huffman strings and optional
  * stateful dynamic table support through QPackEncoder/QPackDecoder.
@@ -119,11 +122,13 @@ final class QPack
     /** @var array<string, int>|null */
     private static ?array $staticNames = null;
 
+    private static ?QPackDecoder $statelessDecoder = null;
+
     /**
      * @param list<array{0: string, 1: string}> $headers
      * @param QPackEncoder|bool|null $encoder Encoder instance, or a boolean enabling Huffman literals.
      */
-    public static function encode(array $headers, QPackEncoder|bool|null $encoder = null, bool $huffman = true): string
+    public static function encode(array $headers, QPackEncoder|bool|null $encoder = null, bool $huffman = true, ?int $streamId = null): string
     {
         if (\is_bool($encoder)) {
             $huffman = $encoder;
@@ -131,7 +136,7 @@ final class QPack
         }
 
         if ($encoder !== null) {
-            return $encoder->encode($headers);
+            return $encoder->encode($headers, $streamId);
         }
 
         $bytes = "\x00\x00";
@@ -167,7 +172,7 @@ final class QPack
      */
     public static function decode(string $block, ?QPackDecoder $decoder = null): array
     {
-        $decoder ??= new QPackDecoder(0);
+        $decoder ??= self::$statelessDecoder ??= new QPackDecoder(0);
 
         return $decoder->decode($block);
     }
@@ -224,21 +229,27 @@ final class QPack
 
         while (true) {
             if ($offset >= $length) {
-                throw new Http3Exception('Truncated QPACK integer');
+                throw new Http3Exception('Truncated QPACK integer', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
             }
 
             $byte = \ord($data[$offset++]);
-            $value += ($byte & 0x7F) << $shift;
+            $bits = $byte & 0x7F;
+
+            if ($shift > 56 || ($shift === 56 && $bits > 0x3F)) {
+                throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
+            }
+
+            $value += $bits << $shift;
+
+            if ($value > VarInt::MAX) {
+                throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
+            }
 
             if (($byte & 0x80) === 0) {
                 return $value;
             }
 
             $shift += 7;
-
-            if ($shift > 56) {
-                throw new Http3Exception('QPACK integer is too large');
-            }
         }
     }
 
@@ -252,7 +263,7 @@ final class QPack
         $length = \strlen($value);
 
         if ($huffman) {
-            if ($length > 0) {
+            if ($length > 2) {
                 $encoded = QPackHuffman::encode($value);
 
                 if (\strlen($encoded) < $length) {
@@ -271,7 +282,7 @@ final class QPack
         $dataLength = \strlen($data);
 
         if ($offset >= $dataLength) {
-            throw new Http3Exception('Truncated QPACK string');
+            throw new Http3Exception('Truncated QPACK string', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
         }
 
         $first = \ord($data[$offset++]);
@@ -283,40 +294,50 @@ final class QPack
 
             while (true) {
                 if ($offset >= $dataLength) {
-                    throw new Http3Exception('Truncated QPACK integer');
+                    throw new Http3Exception('Truncated QPACK integer', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
                 }
 
                 $byte = \ord($data[$offset++]);
-                $length += ($byte & 0x7F) << $shift;
+                $bits = $byte & 0x7F;
+
+                if ($shift > 56 || ($shift === 56 && $bits > 0x3F)) {
+                    throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
+                }
+
+                $length += $bits << $shift;
+
+                if ($length > VarInt::MAX) {
+                    throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
+                }
 
                 if (($byte & 0x80) === 0) {
                     break;
                 }
 
                 $shift += 7;
-
-                if ($shift > 56) {
-                    throw new Http3Exception('QPACK integer is too large');
-                }
             }
         }
 
-        if ($offset + $length > $dataLength) {
-            throw new Http3Exception('Truncated QPACK string');
+        if ($length > $dataLength - $offset) {
+            throw new Http3Exception('Truncated QPACK string', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED);
         }
 
         if ($length === 0) {
             return '';
         }
 
-        $string = \substr($data, $offset, $length);
+        $rawOffset = $offset;
         $offset += $length;
 
         if (($first & $huffmanBit) === 0) {
-            return $string;
+            return \substr($data, $rawOffset, $length);
         }
 
-        return QPackHuffman::decode($string);
+        if ($length <= HpackHuffman::DECODE_CACHE_MAX_INPUT) {
+            return QPackHuffman::decode(\substr($data, $rawOffset, $length));
+        }
+
+        return QPackHuffman::decodeSlice($data, $rawOffset, $length);
     }
 
     /**

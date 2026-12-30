@@ -78,67 +78,94 @@ final class Connection
         array $alpnProtocols = [],
         ?HostResolver $resolver = null,
     ): self {
-        $contextOptions = [
-            'socket' => [
-                'tcp_nodelay' => true,
-            ],
-        ];
-
-        if ($origin->scheme === 'https') {
-            $contextOptions['ssl'] = TlsConfig::sslContextOptions($options, $origin, $alpnProtocols);
-        }
-
-        $context = stream_context_create($contextOptions);
-        $errno = 0;
-        $errstr = '';
-        $connectHost = $origin->getConnectHost();
+        $connectHosts = [$origin->getConnectHost()];
 
         if ($resolver !== null) {
-            $resolved = $resolver->resolve($origin->getPeerName(), $deadline);
+            $resolved = $resolver->resolveAll($origin->getPeerName(), $deadline);
 
-            if ($resolved !== null && $resolved !== '') {
-                $connectHost = str_contains($resolved, ':') ? '[' . trim($resolved, '[]') . ']' : $resolved;
+            if ($resolved !== null && $resolved !== []) {
+                $connectHosts = [];
+
+                foreach ($resolved as $address) {
+                    $connectHosts[] = str_contains($address, ':')
+                        ? '[' . trim($address, '[]') . ']'
+                        : $address;
+                }
             }
         }
 
-        $address = 'tcp://' . $connectHost . ':' . $origin->port;
-        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
-        $stream = @stream_socket_client(
-            $address,
-            $errno,
-            $errstr,
-            0.0,
-            STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
-            $context,
-        );
+        $lastError = null;
+        $attempt = 0;
 
-        if ($stream === false) {
-            throw new TransportException(
-                sprintf('Failed to connect to %s: [%d] %s', $origin->getKey(), $errno, $errstr),
-            );
-        }
+        foreach ($connectHosts as $connectHost) {
+            $attempt++;
 
-        try {
-            stream_set_blocking($stream, false);
-            Io::await(false, $stream, $deadline, 'Connection timed out');
-
-            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
-            if (@stream_socket_get_name($stream, true) === false) {
-                throw new TransportException('Failed to connect to ' . $origin->getKey());
+            if ($attempt > 1 && $deadline !== null && $deadline <= hrtime(true)) {
+                throw new TransportException('Connection timed out', true, $lastError);
             }
+
+            $contextOptions = [
+                'socket' => [
+                    'tcp_nodelay' => true,
+                ],
+            ];
 
             if ($origin->scheme === 'https') {
-                self::enableTls($stream, $deadline);
-            }
-        } catch (\Throwable $error) {
-            if (is_resource($stream)) {
-                fclose($stream);
+                $contextOptions['ssl'] = TlsConfig::sslContextOptions($options, $origin, $alpnProtocols);
             }
 
-            throw $error;
+            $context = stream_context_create($contextOptions);
+            $errno = 0;
+            $errstr = '';
+            $address = 'tcp://' . $connectHost . ':' . $origin->port;
+            $stream = self::quietMixed(static function () use ($address, &$errno, &$errstr, $context): mixed {
+                return \stream_socket_client(
+                    $address,
+                    $errno,
+                    $errstr,
+                    0.0,
+                    STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
+                    $context,
+                );
+            });
+
+            if (!\is_resource($stream)) {
+                $lastError = new TransportException(
+                    sprintf('Failed to connect to %s: [%d] %s', $origin->getKey(), $errno, $errstr),
+                );
+
+                continue;
+            }
+
+            try {
+                stream_set_blocking($stream, false);
+                Io::await(false, $stream, $deadline, 'Connection timed out');
+
+                $peer = self::quietMixed(static fn (): mixed => \stream_socket_get_name($stream, true));
+
+                if (!\is_string($peer)) {
+                    throw new TransportException('Failed to connect to ' . $origin->getKey());
+                }
+
+                if ($origin->scheme === 'https') {
+                    self::enableTls($stream, $deadline);
+                }
+
+                return new self($stream, $loop, $timeouts);
+            } catch (\Throwable $error) {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+
+                $lastError = $error;
+
+                if ($error instanceof TransportException && $error->isTimeout()) {
+                    throw $error;
+                }
+            }
         }
 
-        return new self($stream, $loop, $timeouts);
+        throw $lastError;
     }
 
     public function getBytesRead(): int
@@ -678,6 +705,19 @@ final class Connection
             }
 
             Io::await(true, $stream, $deadline, 'TLS handshake timed out');
+        }
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            \restore_error_handler();
         }
     }
 }

@@ -12,16 +12,18 @@ final class ResultDecoder
 
     /**
      * @param list<ColumnDefinition> $columns
+     * @param list<string>|null $columnKeys
      * @return array<string, mixed>
      */
-    public static function decodeTextRow(string $payload, array $columns): array
+    public static function decodeTextRow(string $payload, array $columns, ?array $columnKeys = null): array
     {
         $offset = 0;
         $row = [];
+        $columnKeys ??= self::uniqueColumnKeys($columns);
 
-        foreach ($columns as $column) {
+        foreach ($columns as $index => $column) {
             $raw = PacketCodec::readLenencString($payload, $offset);
-            $row[$column->name] = self::decodeTextValue($raw, $column);
+            $row[$columnKeys[$index]] = self::decodeTextValue($raw, $column);
         }
 
         return $row;
@@ -29,9 +31,10 @@ final class ResultDecoder
 
     /**
      * @param list<ColumnDefinition> $columns
+     * @param list<string>|null $columnKeys
      * @return array<string, mixed>
      */
-    public static function decodeBinaryRow(string $payload, array $columns): array
+    public static function decodeBinaryRow(string $payload, array $columns, ?array $columnKeys = null): array
     {
         if ($payload === '' || ord($payload[0]) !== 0x00) {
             throw new ProtocolException('Invalid binary resultset row packet');
@@ -48,20 +51,50 @@ final class ResultDecoder
         $bitmap = substr($payload, $offset, $bitmapLength);
         $offset += $bitmapLength;
         $row = [];
+        $columnKeys ??= self::uniqueColumnKeys($columns);
 
         foreach ($columns as $index => $column) {
             $bit = $index + 2;
             $isNull = (ord($bitmap[intdiv($bit, 8)]) & (1 << ($bit % 8))) !== 0;
 
             if ($isNull) {
-                $row[$column->name] = null;
+                $row[$columnKeys[$index]] = null;
                 continue;
             }
 
-            $row[$column->name] = self::decodeBinaryValue($payload, $offset, $column);
+            $row[$columnKeys[$index]] = self::decodeBinaryValue($payload, $offset, $column);
         }
 
         return $row;
+    }
+
+    /**
+     * @param list<ColumnDefinition> $columns
+     * @return list<string>
+     */
+    private static function uniqueColumnKeys(array $columns): array
+    {
+        $keys = [];
+        $seen = [];
+
+        foreach ($columns as $column) {
+            $name = $column->name;
+            $key = $name;
+
+            if (isset($seen[$key])) {
+                $suffix = 2;
+
+                do {
+                    $key = $name . '__' . $suffix;
+                    $suffix++;
+                } while (isset($seen[$key]));
+            }
+
+            $seen[$key] = true;
+            $keys[] = $key;
+        }
+
+        return $keys;
     }
 
     private static function decodeTextValue(?string $raw, ColumnDefinition $column): mixed

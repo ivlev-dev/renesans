@@ -139,6 +139,12 @@ final class SchemaWiper
             . 'WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_TYPE, TABLE_NAME',
         )->rows();
         $statements = [];
+        $foreignKeyChecks = $this->connection->query(
+            'SELECT @@FOREIGN_KEY_CHECKS AS foreign_key_checks',
+        )->scalar();
+        $restoreValue = $foreignKeyChecks === null || $foreignKeyChecks === ''
+            ? 1
+            : ((int) $foreignKeyChecks !== 0 ? 1 : 0);
 
         $this->connection->execute('SET FOREIGN_KEY_CHECKS = 0');
 
@@ -158,7 +164,7 @@ final class SchemaWiper
                 $statements[] = $statement;
             }
         } finally {
-            $this->connection->execute('SET FOREIGN_KEY_CHECKS = 1');
+            $this->connection->execute('SET FOREIGN_KEY_CHECKS = ' . $restoreValue);
         }
 
         return $statements;

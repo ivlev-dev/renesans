@@ -12,6 +12,8 @@ final class SqlBuilder
 
     private const COLUMN_TYPE_PATTERN = '/^[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)*$/';
 
+    private const OPTION_PATTERN = "/^[A-Za-z_][A-Za-z0-9_]*(?:=(?:'(?:[^'\\\\\r\n\x00-\x1F\x7F]|\\\\.)*'|[A-Za-z0-9_.+-]+))?$/D";
+
     public static function assertIdentifier(string $identifier, string $kind = 'identifier'): void
     {
         if ($identifier === '') {
@@ -84,7 +86,14 @@ final class SqlBuilder
 
     public static function escapeString(string $value): string
     {
-        return str_replace(['\\', "'"], ['\\\\', "\\'"], $value);
+        return strtr($value, [
+            '\\' => '\\\\',
+            "'" => "\\'",
+            "\0" => '\\0',
+            "\n" => '\\n',
+            "\r" => '\\r',
+            "\t" => '\\t',
+        ]);
     }
 
     /**
@@ -103,7 +112,13 @@ final class SqlBuilder
 
                 $option = trim($value);
 
-                if ($option === '' || str_contains($option, ';')) {
+                if (
+                    $option === ''
+                    || str_contains($option, ';')
+                    || str_contains($option, '--')
+                    || str_contains($option, '/*')
+                    || preg_match(self::OPTION_PATTERN, $option) !== 1
+                ) {
                     throw new ManticoreException('Invalid option: ' . $value);
                 }
 

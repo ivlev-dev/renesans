@@ -172,7 +172,7 @@ final class StreamRegistry implements Countable
             ? ($this->role->isServer() ? 2 : 1)
             : $this->lastLocalStreamId + 2;
 
-        if ($next > Frame::MAX_STREAM_ID - 1) {
+        if ($next > Frame::MAX_STREAM_ID) {
             return null;
         }
 

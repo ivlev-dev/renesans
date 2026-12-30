@@ -63,7 +63,9 @@ return 0
 LUA;
 
     private const string REVOKE_FAMILY_SCRIPT = <<<'LUA'
-redis.call('SET', KEYS[2], '1')
+local now = tonumber(ARGV[3])
+local defaultTtl = tonumber(ARGV[4])
+local expiry = now + defaultTtl
 local members = redis.call('SMEMBERS', KEYS[1])
 local count = 0
 for _, hash in ipairs(members) do
@@ -71,11 +73,20 @@ for _, hash in ipairs(members) do
     if redis.call('EXISTS', tokenKey) == 1 then
         local familyId = redis.call('HGET', tokenKey, 'familyId')
         if familyId == ARGV[2] then
+            local tokenExpiry = tonumber(redis.call('HGET', tokenKey, 'expiresAt') or '0')
+            if tokenExpiry and tokenExpiry > expiry then
+                expiry = tokenExpiry
+            end
             redis.call('HSET', tokenKey, 'revoked', '1')
             count = count + 1
         end
     end
 end
+local ttl = expiry - now
+if ttl < 1 then
+    ttl = 1
+end
+redis.call('SET', KEYS[2], tostring(expiry), 'EX', ttl)
 redis.call('DEL', KEYS[1])
 return count
 LUA;
@@ -108,7 +119,12 @@ LUA;
         RedisClient $redis,
         string $prefix = 'renesans:oauth2:',
         ?Closure $clock = null,
+        private readonly int $tombstoneTtl = 2592000,
     ) {
+        if ($this->tombstoneTtl < 1) {
+            throw new InvalidArgumentException('Tombstone TTL must be positive');
+        }
+
         parent::__construct($redis, $prefix, $clock);
     }
 
@@ -232,7 +248,7 @@ LUA;
             fn (): mixed => $this->redis->eval(
                 self::REVOKE_FAMILY_SCRIPT,
                 [$familyKey, $revokedFamilyKey],
-                [$this->key('access:'), $familyId],
+                [$this->key('access:'), $familyId, $this->now(), $this->tombstoneTtl],
             ),
             'Failed to revoke OAuth2 access token family in Redis',
         );
@@ -315,6 +331,47 @@ LUA;
             foreach (array_chunk($this->scanKeys('access_family:'), self::PURGE_BATCH) as $familyKeys) {
                 $this->redis->eval(self::PURGE_FAMILY_SCRIPT, $familyKeys, [$tokenPrefix]);
             }
+            foreach (array_chunk($this->scanKeys('access_family_revoked:'), self::PURGE_BATCH) as $revokedKeys) {
+                $commands = [];
+
+                foreach ($revokedKeys as $revokedKey) {
+                    $commands[] = ['GET', $revokedKey];
+                }
+
+                $values = $this->redis->pipeline($commands);
+                $deleteKeys = [];
+
+                foreach ($revokedKeys as $index => $revokedKey) {
+                    $value = $values[$index] ?? null;
+
+                    if ($value instanceof Throwable) {
+                        throw $value;
+                    }
+
+                    $expiresAt = $this->redisInt($this->pipelineString($value));
+
+                    if ($expiresAt === null || $expiresAt <= $now) {
+                        $deleteKeys[] = $revokedKey;
+                    }
+                }
+
+                if ($deleteKeys !== []) {
+                    $deleteCommands = [];
+
+                    foreach ($deleteKeys as $deleteKey) {
+                        $deleteCommands[] = ['DEL', $deleteKey];
+                    }
+
+                    $deleteResults = $this->redis->pipeline($deleteCommands);
+
+                    foreach ($deleteResults as $result) {
+                        if ($result instanceof Throwable) {
+                            throw $result;
+                        }
+                    }
+                }
+            }
+
         }, 'Failed to purge OAuth2 access tokens in Redis');
     }
 

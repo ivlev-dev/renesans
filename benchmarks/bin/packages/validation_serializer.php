@@ -450,28 +450,15 @@ XML;
         bool $latency = false,
     ): void {
         try {
-            $operation();
-            $operation();
-
-            $target = $this->quick ? 0.2 : 1.0;
-            $latencies = [];
-            $ops = 0;
-            $started = hrtime(true);
-
-            do {
-                if ($latency) {
-                    $opStarted = hrtime(true);
-                    $operation();
-                    $latencies[] = (hrtime(true) - $opStarted) / 1_000_000;
-                } else {
-                    $operation();
-                }
-
-                $ops++;
-                $seconds = (hrtime(true) - $started) / 1_000_000_000;
-            } while ($seconds < $target);
-
-            $this->emit($benchmark, $package, $ops, $seconds, $latencies, $notes);
+            $measured = \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+                'mode' => $this->quick ? 'quick' : 'full',
+                'budget' => $this->quick ? 0.2 : 1.0,
+                'warmup' => 2,
+                'capture_latency' => $latency,
+                'chunk' => 1,
+                'max_chunk' => 256,
+            ]);
+            $this->emit($benchmark, $package, $notes, $measured);
         } catch (Throwable $error) {
             fwrite(STDERR, $benchmark . ': ' . $error->getMessage() . PHP_EOL);
             $this->skip($benchmark, $package, $error->getMessage());
@@ -481,36 +468,15 @@ XML;
     private function emit(
         string $benchmark,
         string $package,
-        int $ops,
-        float $seconds,
-        array $latencies,
         string $notes,
+        array $measured,
     ): void {
-        $seconds = max($seconds, self::EPSILON);
-        $avg = null;
-        $p99 = null;
-
-        if ($latencies !== []) {
-            $count = count($latencies);
-            $sum = array_sum($latencies);
-            sort($latencies);
-            $index = (int) ceil(0.99 * $count) - 1;
-            $index = max(0, min($count - 1, $index));
-            $avg = round($sum / $count, 4);
-            $p99 = round($latencies[$index], 4);
-        }
-
         $payload = [
             'benchmark' => $benchmark,
             'package' => $package,
-            'ops' => $ops,
-            'seconds' => round($seconds, 6),
-            'ops_per_sec' => round($ops / $seconds, 2),
-            'rtt_avg_ms' => $avg,
-            'rtt_p99_ms' => $p99,
-            'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
-        ];
+        ] + $measured;
+        $payload['seconds'] = max((float) $payload['seconds'], self::EPSILON);
 
         echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), PHP_EOL;
     }

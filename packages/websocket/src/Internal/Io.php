@@ -24,7 +24,7 @@ final class Io
      */
     public static function await(bool $readable, mixed $stream, ?float $timeout, string $message = 'I/O timed out'): void
     {
-        if ($timeout === null || $timeout <= 0.0) {
+        if ($timeout === null) {
             if ($readable) {
                 awaitReadable($stream);
             } else {
@@ -36,6 +36,10 @@ final class Io
 
         if (!\is_finite($timeout)) {
             throw new \InvalidArgumentException('Timeout must be finite');
+        }
+
+        if ($timeout <= 0.0) {
+            throw new TimeoutException($message);
         }
 
         $source = new CancellationSource();

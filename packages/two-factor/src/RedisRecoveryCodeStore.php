@@ -10,6 +10,8 @@ use Renesans\Redis\RedisClient;
 
 final class RedisRecoveryCodeStore implements RecoveryCodeStoreInterface
 {
+    private const int MAX_CONSUME_ATTEMPTS = 1000;
+
     private const string CONSUME_SCRIPT = <<<'LUA'
 local current = redis.call('GET', KEYS[1])
 if not current then
@@ -64,7 +66,7 @@ LUA;
         self::assertUserId($userId);
         $key = $this->key($userId);
 
-        while (true) {
+        for ($attempt = 0; $attempt < self::MAX_CONSUME_ATTEMPTS; $attempt++) {
             $raw = $this->redis->get($key);
 
             if ($raw === null) {
@@ -94,6 +96,8 @@ LUA;
                 return true;
             }
         }
+
+        throw new RecoveryCodeException('Unable to consume recovery code due to concurrent updates.');
     }
 
     public function count(string $userId): int

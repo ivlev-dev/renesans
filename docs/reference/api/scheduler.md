@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Scheduler`, `Renesans\Scheduler\Exception`. Публичных типов: 14.
+Namespace: `Renesans\Scheduler`, `Renesans\Scheduler\Exception`. Публичных типов: 15.
 
 ## `Renesans\Scheduler\CronExpression`
 
@@ -64,7 +64,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Scheduler`
 
-- Реализует: `Renesans\Scheduler\SchedulerStoreInterface`
+- Реализует: `Renesans\Scheduler\SchedulerLockRenewalInterface`, `Renesans\Scheduler\SchedulerStoreInterface`
 
 **Methods**
 
@@ -76,6 +76,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function lastRun(string $taskName): ?int`
 - `public function lockExpiresAt(string $taskName): ?int`
 - `public function releaseLock(string $taskName, string $owner): bool`
+- `public function renewLock(string $taskName, string $owner, int $ttlSeconds): bool`
 
 ## `Renesans\Scheduler\JobInterface`
 
@@ -89,7 +90,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Scheduler`
 
-- Реализует: `Renesans\Scheduler\SchedulerStoreInterface`
+- Реализует: `Renesans\Scheduler\SchedulerLockRenewalInterface`, `Renesans\Scheduler\SchedulerStoreInterface`
 
 **Methods**
 
@@ -101,6 +102,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function keyPrefix(): string`
 - `public function lastRun(string $taskName): ?int`
 - `public function releaseLock(string $taskName, string $owner): bool`
+- `public function renewLock(string $taskName, string $owner, int $ttlSeconds): bool`
 
 ## `Renesans\Scheduler\ScheduledTask`
 
@@ -149,6 +151,14 @@ _Публичных членов, объявленных в этом типе, �
 - `public function store(): Renesans\Scheduler\SchedulerStoreInterface`
 - `public function tasks(): array`
 - `public function work(?Renesans\Scheduler\SchedulerOptions $options = null): void` — Daemon mode that sleeps until the next due minute instead of polling at a fixed interval. Handles SIGINT/SIGTERM and finishes the current tick before stopping gracefully.
+
+## `Renesans\Scheduler\SchedulerLockRenewalInterface`
+
+**interface** · namespace `Renesans\Scheduler`
+
+**Methods**
+
+- `public function renewLock(string $taskName, string $owner, int $ttlSeconds): bool`
 
 ## `Renesans\Scheduler\SchedulerOptions`
 

@@ -105,19 +105,68 @@ final class ScopeManager
 
         $source->getDeferred()->onSettleImmediate(
             function (bool $fulfilled, mixed $payload) use ($scope, $id, $source): void {
-                if (($scope->pending[$id] ?? null) !== $source) {
+                $pending = $scope->pending[$id] ?? null;
+
+                if ($pending !== null && $pending !== $source) {
                     return;
                 }
 
-                unset($scope->pending[$id]);
-
-                if ($fulfilled && !$scope->disposed) {
-                    $this->storeScoped($scope, $id, $payload);
+                if ($pending === $source) {
+                    unset($scope->pending[$id]);
                 }
+
+                if (!$fulfilled) {
+                    return;
+                }
+
+                if ($scope->disposed || $pending === null) {
+                    $this->disposeLateValue($payload);
+
+                    return;
+                }
+
+                $this->storeScoped($scope, $id, $payload);
             },
         );
 
         return $source;
+    }
+
+    private function disposeLateValue(mixed $value): void
+    {
+        if (!is_object($value)) {
+            return;
+        }
+
+        if ($value instanceof DisposableInterface) {
+            try {
+                $value->dispose();
+            } catch (\Throwable $error) {
+                $this->reportError($error);
+            }
+        }
+
+        if (!$value instanceof AsyncDisposableInterface) {
+            return;
+        }
+
+        if (Coroutine::getCurrent() !== null) {
+            try {
+                $value->disposeAsync()->await();
+            } catch (\Throwable $error) {
+                $this->reportError($error);
+            }
+
+            return;
+        }
+
+        Coroutine::createOn($this->loop, function () use ($value): void {
+            try {
+                $value->disposeAsync()->await();
+            } catch (\Throwable $error) {
+                $this->reportError($error);
+            }
+        });
     }
 
     public function storeScoped(Scope $scope, string $id, mixed $value): void

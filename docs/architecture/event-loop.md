@@ -1,7 +1,7 @@
 # Event loop и корутины
 
-Пакеты: [`renesans/event-loop`](../../packages/event-loop/README.md),
-[`renesans/coroutine`](../../packages/coroutine/README.md).
+Пакеты: [`renesans/event-loop`](https://github.com/ivlev-dev/renesans/blob/main/packages/event-loop/README.md),
+[`renesans/coroutine`](https://github.com/ivlev-dev/renesans/blob/main/packages/coroutine/README.md).
 
 ## Event loop на Polling API
 

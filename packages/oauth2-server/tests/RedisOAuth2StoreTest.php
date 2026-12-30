@@ -98,7 +98,9 @@ final class RedisOAuth2StoreTest extends RedisTestCase
         $found = $result['confidential'];
         self::assertSame('web-app', $found->clientId);
         self::assertSame('Web App', $found->name);
-        self::assertSame(Client::hashSecret('app-secret'), $found->secretHash);
+        $secretHash = $found->secretHash;
+        self::assertNotNull($secretHash);
+        self::assertStringStartsWith('$argon2', $secretHash);
         self::assertSame(['https://client.example/callback', 'https://client.example/callback2'], $found->redirectUris);
         self::assertSame(['authorization_code', 'refresh_token'], $found->allowedGrantTypes);
         self::assertSame(['openid', 'profile', 'email'], $found->scopeSet()->toArray());

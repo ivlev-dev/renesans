@@ -36,8 +36,6 @@ end
 local newUsed = used
 if allowed == 1 and not peek then
     newUsed = used + cost
-end
-if not peek then
     redis.call('HSET', KEYS[1], 'used', tostring(newUsed), 'window', tostring(windowStart))
     local ttl = resetAt - now
     if ttl < 1 then
@@ -66,8 +64,7 @@ local window = tonumber(ARGV[3])
 local cost = tonumber(ARGV[4])
 local peek = ARGV[5] == '1'
 local cutoff = now - window
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
-local used = redis.call('ZCARD', KEYS[1])
+local used = redis.call('ZCOUNT', KEYS[1], '(' .. tostring(cutoff), '+inf')
 local allowed = 0
 if used + cost <= limit then
     allowed = 1
@@ -75,11 +72,12 @@ end
 local newUsed = used
 if allowed == 1 and not peek then
     newUsed = used + cost
+    redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
     for i = 0, cost - 1 do
         redis.call('ZADD', KEYS[1], now, tostring(now) .. ':' .. tostring(used + i))
     end
 end
-local entries = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+local entries = redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. tostring(cutoff), '+inf', 'LIMIT', 0, 1, 'WITHSCORES')
 local oldest = nil
 if #entries >= 2 then
     oldest = tonumber(entries[2])
@@ -95,7 +93,7 @@ if allowed == 0 then
         retryAfter = 1
     end
 end
-if not peek then
+if allowed == 1 and not peek then
     local ttl = resetAt - now
     if ttl < 1 then
         ttl = 1
@@ -156,7 +154,7 @@ if allowed == 0 then
         retryAfter = 1
     end
 end
-if not peek then
+if allowed == 1 and not peek then
     redis.call('HSET', KEYS[1], 'tokens', string.format('%.17g', tokens), 'ts', tostring(now))
     local ttl = resetAt - now
     if ttl < 1 then

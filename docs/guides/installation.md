@@ -67,8 +67,10 @@ make docs-api                             # перегенерация docs/refe
 make down                                 # остановить контейнеры (volumes сохраняются)
 ```
 
-Корневой `composer.json` подключает каждый каталог `packages/*` как path-репозиторий, поэтому
-пакеты доступны по именам `renesans/*` без публикации:
+Пакеты Renesans не публикуются отдельно в Packagist: монорепозиторий подключается через
+path-репозиторий `packages/*` (или git-тег `v0.1.0`); у каждого пакета есть `LICENSE` (MIT) и
+`CHANGELOG.md` со ссылкой на корневой журнал. Корневой `composer.json` подключает каждый каталог
+`packages/*` как path-репозиторий, поэтому пакеты доступны по именам `renesans/*` без публикации:
 
 ```bash
 make composer ARGS="require renesans/coroutine"
@@ -91,7 +93,7 @@ php bin/console list
 
 ## Готовый каркас приложения
 
-В репозитории есть [`skeleton/`](../../skeleton/README.md) — приложение с консолью, SQLite,
+В репозитории есть [`skeleton/`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) — приложение с консолью, SQLite,
 миграцией, ORM-сущностью, HTTP-сервером с маршрутом `/health`, middleware и тестами.
 
 ```bash
@@ -102,8 +104,11 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
 
 Перед использованием 2FA задайте `APP_KEY` (≥32 символа) в `skeleton/.env` — TOTP-секреты
-шифруются at rest (`DatabaseTwoFactorStore`), без ключа 2FA fail-closed; для существующих БД
-перезапустите миграцию/`AuthSchema` (таблица `auth_remember_token_consumed`).
+шифруются at rest (`DatabaseTwoFactorStore`) и `APP_KEY` используется как `recoveryPepper`
+(HMAC `r1$` recovery-коды, legacy Argon2 читается), без ключа 2FA fail-closed; для существующих БД
+выполните `AuthSchema::upgrade($connection)` (создаст `auth_remember_token_consumed`, новые колонки
+и индексы; дубли по умолчанию сохраняются с предупреждением) и `QueueSchema::upgrade()` для
+таблиц очередей.
 
 Проверка HTTP-сервера из другого терминала:
 
@@ -114,7 +119,7 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 ## Подключение пакетов вручную
 
 Текущая линия пакетов — `0.1.0` (невыпущенные изменения — в разделе `[Unreleased]`
-[`CHANGELOG.md`](../../CHANGELOG.md)); в манифестах пакетов поле `version` не дублируется.
+[`CHANGELOG.md`](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)); в манифестах пакетов поле `version` не дублируется.
 Namespace доменных пакетов — `Renesans\<Package>`, Integration-слой —
 `Renesans\Bindings\<Domain>` (`renesans/application-bindings`, 76 пакетов всего). Минимальный
 пример на `Application` + `HttpKernel`:

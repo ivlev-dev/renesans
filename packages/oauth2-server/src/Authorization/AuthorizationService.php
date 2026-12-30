@@ -73,6 +73,7 @@ final class AuthorizationService
             $mode,
             $params,
             $request->client->clientId,
+            $request->responseType,
         );
     }
 
@@ -108,6 +109,7 @@ final class AuthorizationService
             $mode,
             $params,
             $request->client->clientId,
+            $request->responseType,
         );
     }
 }

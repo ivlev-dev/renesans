@@ -87,8 +87,25 @@ final class TypeMetadata
     /**
      * @param array<string, mixed> $data
      */
+    private const MAX_DEPTH = 256;
+
+    /**
+     * @param array<string, mixed> $data
+     */
     public static function fromArray(array $data): self
     {
+        return self::fromArrayAtDepth($data, 0);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function fromArrayAtDepth(array $data, int $depth): self
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new MetadataException('TypeMetadata is nested too deeply');
+        }
+
         $kind = $data['kind'] ?? null;
         if ($kind !== 'named' && $kind !== 'union' && $kind !== 'intersection') {
             throw new MetadataException('Invalid TypeMetadata kind');
@@ -99,8 +116,34 @@ final class TypeMetadata
             throw new MetadataException('Invalid TypeMetadata name');
         }
 
+        if ($kind === 'named' && ($name === null || $name === '')) {
+            throw new MetadataException('Invalid TypeMetadata name');
+        }
+
+        if ($kind !== 'named' && $name !== null) {
+            throw new MetadataException('Invalid TypeMetadata name');
+        }
+
+        $isBuiltin = $data['isBuiltin'] ?? false;
+        if (!is_bool($isBuiltin)) {
+            throw new MetadataException('Invalid TypeMetadata isBuiltin');
+        }
+
+        $allowsNull = $data['allowsNull'] ?? false;
+        if (!is_bool($allowsNull)) {
+            throw new MetadataException('Invalid TypeMetadata allowsNull');
+        }
+
         $membersData = $data['members'] ?? [];
         if (!is_array($membersData)) {
+            throw new MetadataException('Invalid TypeMetadata members');
+        }
+
+        if ($kind === 'named' && $membersData !== []) {
+            throw new MetadataException('Invalid TypeMetadata members');
+        }
+
+        if ($kind !== 'named' && $membersData === []) {
             throw new MetadataException('Invalid TypeMetadata members');
         }
 
@@ -109,14 +152,14 @@ final class TypeMetadata
             if (!is_array($memberData)) {
                 throw new MetadataException('Invalid TypeMetadata member');
             }
-            $members[] = self::fromArray($memberData);
+            $members[] = self::fromArrayAtDepth($memberData, $depth + 1);
         }
 
         return new self(
             $kind,
             $name,
-            (bool) ($data['isBuiltin'] ?? false),
-            (bool) ($data['allowsNull'] ?? false),
+            $isBuiltin,
+            $allowsNull,
             $members,
         );
     }

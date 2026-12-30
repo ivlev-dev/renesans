@@ -25,7 +25,7 @@ Namespace: `Renesans\RateLimit`. Публичных типов: 18.
 
 **Methods**
 
-- `public function __construct(array $trustedProxies = [])`
+- `public function __construct(array $trustedProxies = [], string $headerMode = Renesans\Security\ClientIpResolver::HEADER_STRICT)`
 - `public function resolve(Psr\Http\Message\ServerRequestInterface $request): string`
 
 ## `Renesans\RateLimit\ClientIpRateLimitKeyResolver`

@@ -25,6 +25,8 @@ final readonly class ValidationError implements JsonSerializable
 
     public const string LOCATION_RESPONSE = 'response';
 
+    public const string LOCATION_ROUTE = 'route';
+
     public function __construct(
         public string $location,
         public string $pointer,

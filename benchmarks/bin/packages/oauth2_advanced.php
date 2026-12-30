@@ -72,7 +72,7 @@ error_reporting(E_ALL);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
-final class BenchFakeHttpClient implements ClientInterface
+final class BenchFakeHttpClient implements ClientInterface, \Renesans\OAuth2\Client\NonRedirectingHttpClientInterface, \Renesans\OAuth2\Client\AddressFilteringHttpClientInterface
 {
     /**
      * @var Closure(RequestInterface): ResponseInterface
@@ -85,6 +85,11 @@ final class BenchFakeHttpClient implements ClientInterface
     public function __construct(Closure $handler)
     {
         $this->handler = $handler;
+    }
+
+    public function withAddressFilter(\Closure $addressFilter): ClientInterface
+    {
+        return $this;
     }
 
     public function sendRequest(RequestInterface $request): ResponseInterface
@@ -152,43 +157,20 @@ $redis = new RedisClient(new RedisOptions(
     tls: false,
 ), null, $loop);
 
-$future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit): void {
-    $runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit): void {
+$future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit, $quick): void {
+    $runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit, $quick): void {
         try {
-            for ($i = 0; $i < $warmup; $i++) {
-                $operation($i);
-            }
-
-            $ops = 0;
-            $elapsedNs = 0;
-            $chunk = 16;
-            $index = 0;
-            $targetNs = (int) ($budget * 1_000_000_000);
-
-            while ($elapsedNs < $targetNs) {
-                $start = hrtime(true);
-
-                for ($i = 0; $i < $chunk; $i++) {
-                    $operation($index++);
-                }
-
-                $elapsedNs += hrtime(true) - $start;
-                $ops += $chunk;
-                $chunk = min($chunk * 2, 1024);
-            }
-
-            $seconds = $elapsedNs / 1_000_000_000;
             $emit([
                 'benchmark' => $name,
                 'package' => $package,
-                'ops' => $ops,
-                'seconds' => $seconds,
-                'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-                'rtt_avg_ms' => $seconds > 0.0 ? ($seconds * 1000) / $ops : null,
-                'rtt_p99_ms' => null,
-                'memory_peak_bytes' => memory_get_peak_usage(true),
                 'notes' => $notes,
-            ]);
+            ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+                'mode' => $quick ? 'quick' : 'full',
+                'budget' => $budget,
+                'warmup' => $warmup,
+                'chunk' => 16,
+                'max_chunk' => 1024,
+            ]));
         } catch (Throwable $error) {
             $emit([
                 'benchmark' => $name,
@@ -616,7 +598,7 @@ $future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit
         $jarmResponder->respond($clientCallback, JarmResponder::JWT_FORM_POST, $jarmParams, 'web-app');
     });
 
-    $jarmManager = new JwtManager(new KeySet([$serverRsaKey]), new JwtOptions(algorithm: Algorithm::RS256, clock: $clock));
+    $jarmManager = new JwtManager(new KeySet([$serverRsaKey]), new JwtOptions(algorithm: Algorithm::RS256, typ: 'oauth-authz-resp+jwt', clock: $clock));
     $jarmJwt = $jarmManager->issue([
         'iss' => 'https://idp.example.com',
         'aud' => 'client-id',

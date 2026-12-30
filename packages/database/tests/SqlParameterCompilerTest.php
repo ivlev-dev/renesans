@@ -219,4 +219,109 @@ final class SqlParameterCompilerTest extends DatabaseTestCase
         self::assertSame($sql, $compiled['sql']);
         self::assertSame([], $compiled['params']);
     }
+
+    #[Test]
+    public function itHandlesPostgresDollarQuotedStrings(): void
+    {
+        $sql = 'select $tag$ ? :name $tag$ as literal, :id';
+        $compiled = SqlParameterCompiler::compile($sql, ['id' => 5], true, 'pgsql');
+
+        self::assertSame('select $tag$ ? :name $tag$ as literal, $1', $compiled['sql']);
+        self::assertSame([5], $compiled['params']);
+    }
+
+    #[Test]
+    public function itHandlesMysqlBackslashEscapesAndHashComments(): void
+    {
+        $sql = "select 'it\\'s ?' as literal, :id # ? :ignored\nfrom t";
+        $compiled = SqlParameterCompiler::compile($sql, ['id' => 3], false, 'mysql');
+
+        self::assertSame("select 'it\\'s ?' as literal, ? # ? :ignored\nfrom t", $compiled['sql']);
+        self::assertSame([3], $compiled['params']);
+    }
+
+    #[Test]
+    public function itRejectsExtraParametersOnFastPaths(): void
+    {
+        foreach ([
+            ['select 1', [1]],
+            ['select :id', ['id' => 1, 'extra' => 2]],
+            ['select $tag$ ? $tag$', [1]],
+        ] as [$sql, $params]) {
+            try {
+                SqlParameterCompiler::compile($sql, $params);
+                self::fail('Expected extra parameter rejection for ' . $sql);
+            } catch (DatabaseException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+
+    #[Test]
+    public function itUsesSqliteQuotingWithoutMysqlBackslashEscapesOrHashComments(): void
+    {
+        $sql = <<<'SQL'
+SELECT 'foo\' || ? AS v, 'it''s ?' AS q, '100%' AS pct, '{"k":"?"}' AS j, 'line\n?end' AS n
+SQL;
+        $compiled = SqlParameterCompiler::compile($sql, [42], false, 'sqlite');
+
+        self::assertSame($sql, $compiled['sql']);
+        self::assertSame([42], $compiled['params']);
+
+        $hashSql = 'SELECT 1 # ?';
+        $hash = SqlParameterCompiler::compile($hashSql, [5], false, 'sqlite');
+        self::assertSame($hashSql, $hash['sql']);
+        self::assertSame([5], $hash['params']);
+    }
+
+    #[Test]
+    public function itHandlesPostgresStandardAndEStringsAndDollarQuotes(): void
+    {
+        $sql = <<<'SQL'
+SELECT 'foo\' || ? AS a, 'it''s ?' AS b, '100%' AS pct, '{"k":"?"}'::jsonb AS j, E'it\'s ?' || ? AS c, $tag$ ? :x $tag$ AS d, 'line\n?end' AS n
+SQL;
+        $compiled = SqlParameterCompiler::compile($sql, [1, 2], true, 'pgsql');
+
+        self::assertSame(
+            <<<'SQL'
+SELECT 'foo\' || $1 AS a, 'it''s ?' AS b, '100%' AS pct, '{"k":"?"}'::jsonb AS j, E'it\'s ?' || $2 AS c, $tag$ ? :x $tag$ AS d, 'line\n?end' AS n
+SQL,
+            $compiled['sql'],
+        );
+        self::assertSame([1, 2], $compiled['params']);
+    }
+
+    #[Test]
+    public function itHandlesMysqlStringsPercentNewlinesAndJsonParameters(): void
+    {
+        $sql = <<<'SQL'
+SELECT 'it\'s ?' AS q, 'it''s ?' AS dq, 'line\n?end' AS line, '100%' AS pct, JSON_EXTRACT('{"a":"?"}', '$.a') AS j, ? AS value # ? :ignored
+SQL;
+        $compiled = SqlParameterCompiler::compile($sql, [7], false, 'mysql');
+
+        self::assertSame($sql, $compiled['sql']);
+        self::assertSame([7], $compiled['params']);
+
+        $mariadb = SqlParameterCompiler::compile("SELECT 'it\\'s ?' || ?", [8], false, 'mariadb');
+        self::assertSame("SELECT 'it\\'s ?' || ?", $mariadb['sql']);
+        self::assertSame([8], $mariadb['params']);
+    }
+
+    #[Test]
+    public function itKeepsParametersForLikeJsonAndRepeatedNamesAcrossDialects(): void
+    {
+        $sql = <<<'SQL'
+SELECT * FROM items WHERE name LIKE :pattern AND json_extract(data, :path) = :value AND tag LIKE '%' || :pattern
+SQL;
+
+        foreach (['sqlite', 'mysql', 'pgsql'] as $dialect) {
+            $params = ['pattern' => '%a\\%%', 'path' => '$.a', 'value' => "it's"];
+            $compiled = SqlParameterCompiler::compile($sql, $params, false, $dialect);
+
+            self::assertSame(4, substr_count($compiled['sql'], '?'), $dialect);
+            self::assertSame(['%a\\%%', '$.a', "it's", '%a\\%%'], $compiled['params'], $dialect);
+        }
+    }
+
 }

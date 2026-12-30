@@ -25,9 +25,29 @@ final class ResponseCompressor
             return $response;
         }
 
-        $algorithm = self::negotiate($response, $request, $method, $options);
+        $acceptEncoding = self::acceptEncoding($request);
+
+        if ($acceptEncoding === []) {
+            return $response;
+        }
+
+        $headerMap = $response instanceof Response ? $response->getHeaderMap() : null;
+
+        if (!self::isEligible($response, $headerMap, $method, $options)) {
+            return $response;
+        }
+
+        $algorithm = AcceptEncoding::negotiate($acceptEncoding, $options);
 
         if ($algorithm === null) {
+            if (!AcceptEncoding::isIdentityAcceptable($acceptEncoding)) {
+                return Response::fromTrustedParts(
+                    406,
+                    ['content-type' => ['name' => 'Content-Type', 'values' => ['text/plain']]],
+                    'Not Acceptable',
+                );
+            }
+
             return $response;
         }
 
@@ -51,10 +71,39 @@ final class ResponseCompressor
                 $raw = $body->getContents();
 
                 if (\strlen($raw) < $options->minSize) {
+                    if ($headerMap !== null) {
+                        return Response::fromTrustedParts(
+                            $response->getStatusCode(),
+                            $headerMap,
+                            new Stream($raw),
+                            $response->getProtocolVersion(),
+                            $response->getReasonPhrase(),
+                        );
+                    }
+
                     return $response->withBody(new Stream($raw));
                 }
 
                 $compressed = CompressionEncoder::encodeAll($algorithm, $options, $raw);
+
+                if ($headerMap !== null) {
+                    $headers = self::updatedHeaderMap(
+                        $headerMap,
+                        $algorithm,
+                        $options,
+                        (string) \strlen($compressed),
+                        true,
+                    );
+
+                    return Response::fromTrustedParts(
+                        $response->getStatusCode(),
+                        $headers,
+                        new Stream($compressed),
+                        $response->getProtocolVersion(),
+                        $response->getReasonPhrase(),
+                    );
+                }
+
                 $updated = self::withHeaders($response, $algorithm, $options);
                 $updated = $updated->withoutHeader('Transfer-Encoding');
                 $updated = $updated->withHeader('Content-Length', (string) \strlen($compressed));
@@ -62,93 +111,97 @@ final class ResponseCompressor
                 return $updated->withBody(new Stream($compressed));
             }
 
-            $updated = self::withStreamingHeaders($response, $algorithm, $options);
             $stream = new CompressedStream($body, $algorithm, $options);
+
+            if ($headerMap !== null) {
+                $headers = self::updatedHeaderMap($headerMap, $algorithm, $options, null, false);
+
+                return Response::fromTrustedParts(
+                    $response->getStatusCode(),
+                    $headers,
+                    $stream,
+                    $response->getProtocolVersion(),
+                    $response->getReasonPhrase(),
+                );
+            }
+
+            $updated = self::withStreamingHeaders($response, $algorithm, $options);
 
             return $updated->withBody($stream);
         }
 
-        $prefix = '';
-        $prefixLength = 0;
-        $eof = false;
+        $stream = new CompressedStream($body, $algorithm, $options);
 
-        while ($prefixLength < $options->minSize) {
-            $needed = $options->minSize - $prefixLength;
-            $chunk = $body->read($needed);
+        if ($headerMap !== null) {
+            $headers = self::updatedHeaderMap($headerMap, $algorithm, $options, null, false);
 
-            if ($chunk === '') {
-                $eof = true;
-                break;
-            }
-
-            $prefix .= $chunk;
-            $prefixLength += \strlen($chunk);
-        }
-
-        if ($eof) {
-            if ($prefix === '') {
-                return $response;
-            }
-
-            return $response->withBody(new Stream($prefix));
+            return Response::fromTrustedParts(
+                $response->getStatusCode(),
+                $headers,
+                $stream,
+                $response->getProtocolVersion(),
+                $response->getReasonPhrase(),
+            );
         }
 
         $updated = self::withStreamingHeaders($response, $algorithm, $options);
-        $stream = new CompressedStream($body, $algorithm, $options, $prefix);
 
         return $updated->withBody($stream);
     }
 
-    private static function negotiate(
-        ResponseInterface $response,
-        ServerRequestInterface $request,
-        string $method,
-        CompressionOptions $options,
-    ): ?CompressionAlgorithm {
+    /**
+     * @return list<string>
+     */
+    private static function acceptEncoding(ServerRequestInterface $request): array
+    {
         if ($request instanceof ServerRequest) {
             $requestHeaders = $request->getHeaderMap();
             /** @var list<string> $acceptEncoding */
             $acceptEncoding = $requestHeaders['accept-encoding']['values'] ?? [];
-        } else {
-            /** @var list<string> $acceptEncoding */
-            $acceptEncoding = $request->getHeader('Accept-Encoding');
+
+            return $acceptEncoding;
         }
 
-        if ($acceptEncoding === []) {
-            return null;
-        }
+        /** @var list<string> $acceptEncoding */
+        $acceptEncoding = $request->getHeader('Accept-Encoding');
 
+        return $acceptEncoding;
+    }
+
+    /**
+     * @param array<string, array{name: string, values: list<string>}>|null $headerMap
+     */
+    private static function isEligible(
+        ResponseInterface $response,
+        ?array $headerMap,
+        string $method,
+        CompressionOptions $options,
+    ): bool {
         if (\strcasecmp($method, 'HEAD') === 0) {
-            return null;
+            return false;
         }
 
         $status = $response->getStatusCode();
 
         if (($status >= 100 && $status < 200) || $status === 204 || $status === 205 || $status === 206 || $status === 304) {
-            return null;
+            return false;
         }
 
-        $headerMap = $response instanceof Response ? $response->getHeaderMap() : null;
-
         if (self::hasNonEmptyHeader($response, $headerMap, 'content-encoding')) {
-            return null;
+            return false;
         }
 
         if ($headerMap !== null ? isset($headerMap['content-range']) : $response->hasHeader('Content-Range')) {
-            return null;
+            return false;
         }
 
         if (self::hasNoTransform($response, $headerMap)) {
-            return null;
+            return false;
         }
 
         $contentType = self::headerLine($response, $headerMap, 'content-type');
 
-        if ($contentType === '' || !$options->isCompressibleType($contentType)) {
-            return null;
-        }
-
-        return AcceptEncoding::negotiate($acceptEncoding, $options);
+        return $contentType !== '' && $options->isCompressibleType($contentType);
     }
 
     /**
@@ -218,6 +271,89 @@ final class ResponseCompressor
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, array{name: string, values: list<string>}> $headers
+     * @return array<string, array{name: string, values: list<string>}>
+     */
+    private static function updatedHeaderMap(
+        array $headers,
+        CompressionAlgorithm $algorithm,
+        CompressionOptions $options,
+        ?string $contentLength,
+        bool $buffered,
+    ): array {
+        $headers['content-encoding'] = ['name' => 'Content-Encoding', 'values' => [$algorithm->token()]];
+
+        if ($options->addVary) {
+            $lines = $headers['vary']['values'] ?? [];
+
+            if ($lines === []) {
+                $headers['vary'] = ['name' => 'Vary', 'values' => ['Accept-Encoding']];
+            } else {
+                $tokens = [];
+                $seen = [];
+
+                foreach ($lines as $line) {
+                    foreach (\explode(',', $line) as $part) {
+                        $token = \trim($part);
+
+                        if ($token === '') {
+                            continue;
+                        }
+
+                        $lower = \strtolower($token);
+
+                        if (isset($seen[$lower])) {
+                            continue;
+                        }
+
+                        $seen[$lower] = true;
+                        $tokens[] = $token;
+                    }
+                }
+
+                if (isset($seen['*'])) {
+                    $headers['vary'] = ['name' => 'Vary', 'values' => ['*']];
+                } else {
+                    if (!isset($seen['accept-encoding'])) {
+                        $tokens[] = 'Accept-Encoding';
+                    }
+
+                    $headers['vary'] = ['name' => 'Vary', 'values' => [\implode(', ', $tokens)]];
+                }
+            }
+        }
+
+        if ($options->weakEtag && isset($headers['etag'])) {
+            $values = [];
+            $changed = false;
+
+            foreach ($headers['etag']['values'] as $value) {
+                $trimmed = \trim($value);
+
+                if ($trimmed !== '' && !\str_starts_with($trimmed, 'W/') && \str_starts_with($trimmed, '"')) {
+                    $values[] = 'W/' . $trimmed;
+                    $changed = true;
+                } else {
+                    $values[] = $value;
+                }
+            }
+
+            if ($changed) {
+                $headers['etag'] = ['name' => 'ETag', 'values' => $values];
+            }
+        }
+
+        if ($buffered) {
+            unset($headers['transfer-encoding']);
+            $headers['content-length'] = ['name' => 'Content-Length', 'values' => [(string) $contentLength]];
+        } else {
+            unset($headers['content-length']);
+        }
+
+        return $headers;
     }
 
     private static function withHeaders(

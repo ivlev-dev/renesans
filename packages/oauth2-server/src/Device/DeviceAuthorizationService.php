@@ -52,7 +52,7 @@ final class DeviceAuthorizationService
 
         $resolvedVerificationUri = $verificationUri
             ?? $this->options->deviceVerificationUri
-            ?? ($this->options->issuer !== null ? rtrim($this->options->issuer, '/') . '/device' : null);
+            ?? ($this->options->issuer !== null ? rtrim($this->options->issuer, '/') . '/device/verify' : null);
 
         if ($resolvedVerificationUri === null || $resolvedVerificationUri === '') {
             throw new ServerErrorException('Device verification URI is not configured');

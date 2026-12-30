@@ -1,6 +1,6 @@
 # Feature flags
 
-Пакет: [`renesans/features`](../../packages/features/README.md). Пространство имён
+Пакет: [`renesans/features`](https://github.com/ivlev-dev/renesans/blob/main/packages/features/README.md). Пространство имён
 `Renesans\Features`. Флаги с подключаемыми хранилищами, allow/deny-списками, детерминированным
 процентным rollout и взвешенными вариантами.
 

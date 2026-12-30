@@ -165,6 +165,10 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
         $registrations = $this->resolveRegistrations($this->resolveEventInfo($event));
         $stoppable = $event instanceof PsrStoppableEventInterface;
 
+        if ($stoppable && $event->isPropagationStopped()) {
+            return $event;
+        }
+
         foreach ($registrations as $registration) {
             if (!$registration->active) {
                 continue;
@@ -229,6 +233,14 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
             if ($registrations === null) {
                 $registrations = $this->resolveRegistrations($this->resolveEventInfo($event));
                 $stoppable = $event instanceof PsrStoppableEventInterface;
+            }
+
+            if ($stoppable === true && $event instanceof PsrStoppableEventInterface && $event->isPropagationStopped()) {
+                if (!$deferred->isSettled()) {
+                    $deferred->resolve($event);
+                }
+
+                return;
             }
 
             $count = \count($registrations);

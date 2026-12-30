@@ -13,6 +13,13 @@ final class Env
      */
     private array $values = [];
 
+    private bool $tracking = false;
+
+    private bool $allAccessed = false;
+
+    /** @var array<string, true> */
+    private array $accessed = [];
+
     /**
      * @param array<array-key, mixed> $values
      */
@@ -21,6 +28,40 @@ final class Env
         if ($values !== []) {
             $this->values = self::normalize($values);
         }
+    }
+
+    public function beginAccessTracking(): void
+    {
+        $this->tracking = true;
+    }
+
+    public function endAccessTracking(): void
+    {
+        $this->tracking = false;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function accessedKeys(): array
+    {
+        $keys = array_keys($this->accessed);
+        sort($keys, SORT_STRING);
+
+        return $keys;
+    }
+
+    public function accessedAll(): bool
+    {
+        return $this->allAccessed;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function snapshot(): array
+    {
+        return $this->values;
     }
 
     public static function fromGlobals(): self
@@ -57,16 +98,22 @@ final class Env
 
     public function get(string $name, ?string $default = null): ?string
     {
+        $this->remember($name);
+
         return $this->values[$name] ?? $default;
     }
 
     public function has(string $name): bool
     {
+        $this->remember($name);
+
         return array_key_exists($name, $this->values);
     }
 
     public function require(string $name): string
     {
+        $this->remember($name);
+
         if (!array_key_exists($name, $this->values)) {
             throw new EnvNotFoundException(sprintf('Environment variable "%s" is not defined', $name));
         }
@@ -76,6 +123,8 @@ final class Env
 
     public function bool(string $name, bool $default = false): bool
     {
+        $this->remember($name);
+
         if (!array_key_exists($name, $this->values)) {
             return $default;
         }
@@ -91,6 +140,8 @@ final class Env
 
     public function int(string $name, int $default = 0): int
     {
+        $this->remember($name);
+
         if (!array_key_exists($name, $this->values)) {
             return $default;
         }
@@ -108,6 +159,8 @@ final class Env
 
     public function float(string $name, float $default = 0.0): float
     {
+        $this->remember($name);
+
         if (!array_key_exists($name, $this->values)) {
             return $default;
         }
@@ -126,6 +179,10 @@ final class Env
      */
     public function all(): array
     {
+        if ($this->tracking) {
+            $this->allAccessed = true;
+        }
+
         return $this->values;
     }
 
@@ -135,6 +192,13 @@ final class Env
             $_ENV[$name] = $value;
             $_SERVER[$name] = $value;
             putenv($name . '=' . $value);
+        }
+    }
+
+    private function remember(string $name): void
+    {
+        if ($this->tracking) {
+            $this->accessed[$name] = true;
         }
     }
 

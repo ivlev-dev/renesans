@@ -13,29 +13,71 @@ use Renesans\Quic\Http3\Http3Priority;
  */
 final class Http3WriteScheduler
 {
+    private const int MAX_TRACKED_PRIORITIES = 1024;
+
     /** @var array<int, Http3Priority> Stream ID => local/active priority. */
     private array $streamPriorities = [];
 
     /** @var list<array{streamId: int, data: string, fin: bool, priority: Http3Priority, sequence: int}> */
     private array $pendingWrites = [];
 
+    /** @var list<array{streamId: int, data: string, fin: bool, priority: Http3Priority, sequence: int}>|null */
+    private ?array $orderedWrites = null;
+
+    private bool $dirty = false;
+
     private int $pendingWriteSequence = 0;
 
     public function setPriority(int $streamId, Http3Priority $priority): void
     {
-        $this->streamPriorities[$streamId] = $priority;
+        $existing = $this->streamPriorities[$streamId] ?? null;
 
-        foreach ($this->pendingWrites as $index => $entry) {
-            if ($entry['streamId'] === $streamId) {
-                $this->pendingWrites[$index]['priority'] = $priority;
-            }
+        if ($existing !== null
+            && $existing->urgency === $priority->urgency
+            && $existing->incremental === $priority->incremental) {
+            return;
         }
 
-        $this->sortPendingWrites();
+        $this->storePriority($streamId, $priority);
+        $changed = false;
+
+        foreach ($this->pendingWrites as $index => $entry) {
+            if ($entry['streamId'] !== $streamId) {
+                continue;
+            }
+
+            if ($entry['priority']->urgency === $priority->urgency
+                && $entry['priority']->incremental === $priority->incremental) {
+                continue;
+            }
+
+            $this->pendingWrites[$index]['priority'] = $priority;
+            $changed = true;
+        }
+
+        if ($changed) {
+            $this->orderedWrites = null;
+            $this->dirty = true;
+        }
     }
 
     public function recordPriority(int $streamId, Http3Priority $priority): void
     {
+        $this->storePriority($streamId, $priority);
+    }
+
+    public function removePriority(int $streamId): void
+    {
+        unset($this->streamPriorities[$streamId]);
+    }
+
+    private function storePriority(int $streamId, Http3Priority $priority): void
+    {
+        if (!isset($this->streamPriorities[$streamId]) && \count($this->streamPriorities) >= self::MAX_TRACKED_PRIORITIES) {
+            $oldest = \array_key_first($this->streamPriorities);
+            unset($this->streamPriorities[$oldest]);
+        }
+
         $this->streamPriorities[$streamId] = $priority;
     }
 
@@ -54,7 +96,8 @@ final class Http3WriteScheduler
             'priority' => $priority,
             'sequence' => $this->pendingWriteSequence++,
         ];
-        $this->sortPendingWrites();
+        $this->orderedWrites = null;
+        $this->dirty = true;
 
         return $priority;
     }
@@ -64,9 +107,12 @@ final class Http3WriteScheduler
      */
     public function pendingStreamIds(): array
     {
+        $this->ensureOrdered();
+        $ordered = $this->orderedWrites ?? [];
+
         return \array_map(
             static fn (array $entry): int => $entry['streamId'],
-            $this->pendingWrites,
+            $ordered,
         );
     }
 
@@ -75,28 +121,44 @@ final class Http3WriteScheduler
      */
     public function drain(): array
     {
-        $writes = $this->pendingWrites;
+        $this->ensureOrdered();
+        $writes = $this->orderedWrites ?? $this->pendingWrites;
         $this->pendingWrites = [];
+        $this->orderedWrites = null;
+        $this->dirty = false;
 
         return $writes;
     }
 
-    private function sortPendingWrites(): void
+    private function ensureOrdered(): void
     {
-        \usort($this->pendingWrites, static function (array $left, array $right): int {
-            $urgency = $left['priority']->urgency <=> $right['priority']->urgency;
+        if (!$this->dirty && $this->orderedWrites !== null) {
+            return;
+        }
 
-            if ($urgency !== 0) {
-                return $urgency;
+        $this->dirty = false;
+
+        if ($this->pendingWrites === []) {
+            $this->orderedWrites = [];
+
+            return;
+        }
+
+        $buckets = [];
+
+        foreach ($this->pendingWrites as $entry) {
+            $key = $entry['priority']->urgency * 2 + ($entry['priority']->incremental ? 1 : 0);
+            $buckets[$key][] = $entry;
+        }
+
+        $ordered = [];
+
+        for ($key = 0; $key < 16; $key++) {
+            foreach ($buckets[$key] ?? [] as $entry) {
+                $ordered[] = $entry;
             }
+        }
 
-            $incremental = ($left['priority']->incremental ? 1 : 0) <=> ($right['priority']->incremental ? 1 : 0);
-
-            if ($incremental !== 0) {
-                return $incremental;
-            }
-
-            return $left['sequence'] <=> $right['sequence'];
-        });
+        $this->orderedWrites = $ordered;
     }
 }

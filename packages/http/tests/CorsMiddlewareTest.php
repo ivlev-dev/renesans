@@ -321,7 +321,7 @@ final class CorsMiddlewareTest extends HttpTestCase
 
         $invalidOrigin = $middleware->process(
             new ServerRequest('OPTIONS', 'http://localhost/api', [
-                'Origin' => "https://app.example.com\0POST",
+                'Origin' => 'https://app.example.com.evil',
                 'Access-Control-Request-Method' => 'POST',
                 'Access-Control-Request-Headers' => 'Content-Type',
             ]),

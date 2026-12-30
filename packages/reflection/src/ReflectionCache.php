@@ -16,7 +16,8 @@ use Throwable;
 
 final class ReflectionCache
 {
-    private const CACHE_VERSION = 2;
+    private const CACHE_VERSION = 3;
+    private const MAX_CACHE_BYTES = 16 * 1024 * 1024;
     private const FILE_PREFIX = 'renesans_reflection_';
     private const FILE_SUFFIX = '.cache';
     private const LEGACY_FILE_SUFFIX = '.php';
@@ -84,18 +85,17 @@ final class ReflectionCache
         }
 
         $this->ensureClassExists($normalized);
-
+        $reflection = new ReflectionClass($normalized);
         $path = $this->cacheDir !== null ? $this->cachePath($key) : null;
+
         if ($path !== null) {
-            $cached = $this->loadFromFile($path, $key);
+            $cached = $this->loadFromFile($path, $key, $reflection->getFileName());
             if ($cached !== null) {
                 $this->rememberClass($key, $cached);
 
                 return $cached;
             }
         }
-
-        $reflection = new ReflectionClass($normalized);
 
         $metadata = MetadataBuilder::buildClass($reflection);
         $this->rememberClass($key, $metadata);
@@ -278,7 +278,26 @@ final class ReflectionCache
 
         $path = $this->cachePath($key);
 
-        return is_file($path) && $this->loadFromFile($path, $key) !== null;
+        if (!is_file($path)) {
+            return false;
+        }
+
+        try {
+            $this->ensureClassExists($normalized);
+        } catch (ClassNotFoundException) {
+            return false;
+        }
+
+        $reflection = new ReflectionClass($normalized);
+        $metadata = $this->loadFromFile($path, $key, $reflection->getFileName());
+
+        if ($metadata === null) {
+            return false;
+        }
+
+        $this->rememberClass($key, $metadata);
+
+        return true;
     }
 
     public function getMemoryCount(): int
@@ -334,16 +353,11 @@ final class ReflectionCache
         return $this->cacheDir . DIRECTORY_SEPARATOR . self::FILE_PREFIX . hash('sha256', $key) . self::FILE_SUFFIX;
     }
 
-    private function loadFromFile(string $path, string $key): ?ClassMetadata
+    private function loadFromFile(string $path, string $key, string|false|null $expectedFileName = null): ?ClassMetadata
     {
-        if (!$this->isTrustedCacheFile($path)) {
-            return null;
-        }
+        $raw = $this->readTrustedCacheFile($path);
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $raw = @file_get_contents($path);
-
-        if ($raw === false) {
+        if ($raw === null) {
             return null;
         }
 
@@ -367,6 +381,10 @@ final class ReflectionCache
             return null;
         }
 
+        if ($expectedFileName !== null && $sourceFile !== $expectedFileName) {
+            return null;
+        }
+
         if (is_string($sourceFile)) {
             if (!is_file($sourceFile)) {
                 return null;
@@ -382,6 +400,16 @@ final class ReflectionCache
             }
 
             if ($mtime !== ($payload['fileMtime'] ?? null) || $size !== ($payload['fileSize'] ?? null)) {
+                return null;
+            }
+
+            $storedHash = $payload['fileHash'] ?? null;
+            if (!is_string($storedHash) || \strlen($storedHash) !== 64) {
+                return null;
+            }
+
+            $actualHash = self::quietStringOrFalse(fn (): string|false => hash_file('sha256', $sourceFile));
+            if (!is_string($actualHash) || !hash_equals($storedHash, $actualHash)) {
                 return null;
             }
         }
@@ -415,19 +443,29 @@ final class ReflectionCache
 
         @chmod($dir, 0700);
 
+        if (!$this->isTrustedDirectory($dir)) {
+            return;
+        }
+
         $fileMtime = null;
         $fileSize = null;
+        $fileHash = null;
         if ($metadata->fileName !== false && is_file($metadata->fileName)) {
             clearstatcache(true, $metadata->fileName);
             // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $mtime = @filemtime($metadata->fileName);
             // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $size = @filesize($metadata->fileName);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
+            $hash = @hash_file('sha256', $metadata->fileName);
             if ($mtime !== false) {
                 $fileMtime = $mtime;
             }
             if ($size !== false) {
                 $fileSize = $size;
+            }
+            if (\is_string($hash)) {
+                $fileHash = $hash;
             }
         }
 
@@ -437,6 +475,7 @@ final class ReflectionCache
             'fileName' => $metadata->fileName,
             'fileMtime' => $fileMtime,
             'fileSize' => $fileSize,
+            'fileHash' => $fileHash,
             'metadata' => $metadata->toArray(),
         ];
 
@@ -467,25 +506,74 @@ final class ReflectionCache
         }
     }
 
-    private function isTrustedCacheFile(string $path): bool
+    private function readTrustedCacheFile(string $path): ?string
     {
-        if (!is_file($path)) {
+        $handle = self::quietMixed(fn (): mixed => fopen($path, 'rb'));
+
+        if ($handle === false) {
+            return null;
+        }
+
+        try {
+            $stat = self::quietMixed(fn (): mixed => fstat($handle));
+
+            if ($stat === false || !$this->isTrustedStat($path, $stat)) {
+                return null;
+            }
+
+            if ($stat['size'] > self::MAX_CACHE_BYTES) {
+                return null;
+            }
+
+            $raw = \stream_get_contents($handle, self::MAX_CACHE_BYTES + 1);
+
+            if (!\is_string($raw) || \strlen($raw) > self::MAX_CACHE_BYTES) {
+                return null;
+            }
+
+            return $raw;
+        } finally {
+            \fclose($handle);
+        }
+    }
+
+    /**
+     * @param array{uid: int, mode: int, size: int}|array<int|string, mixed> $stat
+     */
+    private function isTrustedStat(string $path, array $stat): bool
+    {
+        if (!\function_exists('posix_geteuid')) {
             return false;
         }
 
-        if (function_exists('posix_geteuid')) {
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            $owner = @fileowner($path);
-
-            if ($owner === false || $owner !== posix_geteuid()) {
-                return false;
-            }
+        if (($stat['uid'] ?? null) !== \posix_geteuid()) {
+            return false;
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $perms = @fileperms($path);
+        if ((((int) ($stat['mode'] ?? 0)) & 0077) !== 0) {
+            return false;
+        }
 
-        if ($perms !== false && ($perms & 0022) !== 0) {
+        return $this->isTrustedDirectory(\dirname($path));
+    }
+
+    private function isTrustedDirectory(string $dir): bool
+    {
+        if (!\function_exists('posix_geteuid')) {
+            return false;
+        }
+
+        $stat = self::quietMixed(fn (): mixed => stat($dir));
+
+        if (!\is_array($stat)) {
+            return false;
+        }
+
+        if (($stat['uid'] ?? null) !== \posix_geteuid()) {
+            return false;
+        }
+
+        if ((((int) ($stat['mode'] ?? 0)) & 0077) !== 0) {
             return false;
         }
 
@@ -512,5 +600,33 @@ final class ReflectionCache
         }
 
         return false;
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietStringOrFalse(callable $operation): string|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_string($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

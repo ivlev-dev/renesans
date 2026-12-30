@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\OAuth2\Client;
 
 use Renesans\Jwt\Key\KeyInterface;
+use Renesans\NetworkPolicy\IpAddressPolicy;
 use Renesans\OAuth2\Client\Exception\InvalidConfigurationException;
 
 final readonly class OAuth2ClientOptions
@@ -49,6 +50,10 @@ final readonly class OAuth2ClientOptions
 
     public ?string $deviceAuthorizationEndpoint;
 
+    public bool $allowInsecureHttp;
+
+    public bool $allowUnsafeRedirectingClient;
+
     /**
      * @var (\Closure(): int)|null
      */
@@ -75,34 +80,36 @@ final readonly class OAuth2ClientOptions
         ?KeyInterface $dpopKey = null,
         ?string $pushedAuthorizationEndpoint = null,
         ?string $deviceAuthorizationEndpoint = null,
+        bool $allowInsecureHttp = false,
+        bool $allowUnsafeRedirectingClient = false,
     ) {
         if (trim($clientId) === '') {
             throw new InvalidConfigurationException('Client ID must not be empty');
         }
 
-        $this->validateUrl('authorizationEndpoint', $authorizationEndpoint);
-        $this->validateUrl('tokenEndpoint', $tokenEndpoint);
+        $this->validateUrl('authorizationEndpoint', $authorizationEndpoint, $allowInsecureHttp);
+        $this->validateUrl('tokenEndpoint', $tokenEndpoint, $allowInsecureHttp);
 
         if ($redirectUri !== null && $redirectUri !== '') {
-            $this->validateUrl('redirectUri', $redirectUri);
+            $this->validateUrl('redirectUri', $redirectUri, $allowInsecureHttp);
         } else {
             $redirectUri = null;
         }
 
         if ($revocationEndpoint !== null) {
-            $this->validateUrl('revocationEndpoint', $revocationEndpoint);
+            $this->validateUrl('revocationEndpoint', $revocationEndpoint, $allowInsecureHttp);
         }
 
         if ($introspectionEndpoint !== null) {
-            $this->validateUrl('introspectionEndpoint', $introspectionEndpoint);
+            $this->validateUrl('introspectionEndpoint', $introspectionEndpoint, $allowInsecureHttp);
         }
 
         if ($pushedAuthorizationEndpoint !== null) {
-            $this->validateUrl('pushedAuthorizationEndpoint', $pushedAuthorizationEndpoint);
+            $this->validateUrl('pushedAuthorizationEndpoint', $pushedAuthorizationEndpoint, $allowInsecureHttp);
         }
 
         if ($deviceAuthorizationEndpoint !== null) {
-            $this->validateUrl('deviceAuthorizationEndpoint', $deviceAuthorizationEndpoint);
+            $this->validateUrl('deviceAuthorizationEndpoint', $deviceAuthorizationEndpoint, $allowInsecureHttp);
         }
 
         $this->validateScopes($scopes);
@@ -137,6 +144,8 @@ final readonly class OAuth2ClientOptions
         $this->dpopKey = $dpopKey;
         $this->pushedAuthorizationEndpoint = $pushedAuthorizationEndpoint;
         $this->deviceAuthorizationEndpoint = $deviceAuthorizationEndpoint;
+        $this->allowInsecureHttp = $allowInsecureHttp;
+        $this->allowUnsafeRedirectingClient = $allowUnsafeRedirectingClient;
         $this->clock = $clock;
     }
 
@@ -170,6 +179,8 @@ final readonly class OAuth2ClientOptions
             $this->dpopKey,
             $this->pushedAuthorizationEndpoint,
             $this->deviceAuthorizationEndpoint,
+            $this->allowInsecureHttp,
+            $this->allowUnsafeRedirectingClient,
         );
     }
 
@@ -191,6 +202,8 @@ final readonly class OAuth2ClientOptions
             $this->dpopKey,
             $this->pushedAuthorizationEndpoint,
             $this->deviceAuthorizationEndpoint,
+            $this->allowInsecureHttp,
+            $this->allowUnsafeRedirectingClient,
         );
     }
 
@@ -212,6 +225,8 @@ final readonly class OAuth2ClientOptions
             $this->dpopKey,
             $this->pushedAuthorizationEndpoint,
             $this->deviceAuthorizationEndpoint,
+            $this->allowInsecureHttp,
+            $this->allowUnsafeRedirectingClient,
         );
     }
 
@@ -233,10 +248,12 @@ final readonly class OAuth2ClientOptions
             $this->dpopKey,
             $this->pushedAuthorizationEndpoint,
             $this->deviceAuthorizationEndpoint,
+            $this->allowInsecureHttp,
+            $this->allowUnsafeRedirectingClient,
         );
     }
 
-    private function validateUrl(string $name, string $value): void
+    private function validateUrl(string $name, string $value, bool $allowInsecureHttp): void
     {
         if ($value === '' || filter_var($value, FILTER_VALIDATE_URL) === false) {
             throw new InvalidConfigurationException($name . ' must be a valid URL');
@@ -248,10 +265,26 @@ final readonly class OAuth2ClientOptions
         }
 
         $scheme = isset($parts['scheme']) ? strtolower((string) $parts['scheme']) : '';
-        $host = isset($parts['host']) ? (string) $parts['host'] : '';
+        $host = isset($parts['host']) ? strtolower((string) $parts['host']) : '';
 
-        if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
-            throw new InvalidConfigurationException($name . ' must be an absolute HTTP(S) URL');
+        if ($host === '' || $scheme === '' || isset($parts['user']) || isset($parts['pass'])) {
+            throw new InvalidConfigurationException($name . ' must be an absolute HTTP(S) URL without userinfo');
+        }
+
+        if ($scheme === 'https') {
+            return;
+        }
+
+        if ($scheme !== 'http') {
+            throw new InvalidConfigurationException($name . ' must be an absolute HTTPS URL');
+        }
+
+        $isLoopback = $host === 'localhost'
+            || str_ends_with($host, '.localhost')
+            || (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false && IpAddressPolicy::isLoopback(trim($host, '[]')));
+
+        if (!$allowInsecureHttp || !$isLoopback) {
+            throw new InvalidConfigurationException($name . ' must use HTTPS');
         }
     }
 

@@ -16,7 +16,9 @@ use Renesans\OAuth2\Server\Model\Client;
 use Renesans\OAuth2\Server\Model\PushedAuthorizationRequest;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\Security\ClientAuthenticator;
+use Renesans\OAuth2\Server\Security\InMemoryRateLimiter;
 use Renesans\OAuth2\Server\Security\Pkce;
+use Renesans\OAuth2\Server\Security\RateLimiterInterface;
 use Renesans\OAuth2\Server\Security\TokenGenerator;
 use Renesans\OAuth2\Server\ServerOptions;
 use Renesans\OAuth2\Server\Store\ClientStoreInterface;
@@ -47,12 +49,16 @@ final class PushedAuthorizationEndpoint implements RequestHandlerInterface
      */
     private readonly \WeakMap $effectiveScopes;
 
+    private readonly RateLimiterInterface $rateLimiter;
+
     public function __construct(
         ClientStoreInterface $clients,
         private readonly PushedAuthorizationRequestStoreInterface $requests,
         private readonly ServerOptions $options = new ServerOptions(),
+        ?RateLimiterInterface $rateLimiter = null,
     ) {
-        $this->authenticator = new ClientAuthenticator($clients);
+        $this->authenticator = new ClientAuthenticator($clients, $this->options->clientSecretPepper);
+        $this->rateLimiter = $rateLimiter ?? new InMemoryRateLimiter(60, 60, fn (): int => $this->options->now());
         $this->allowedScopes = $this->options->allowedScopes !== null
             ? ScopeSet::fromArray($this->options->allowedScopes)
             : null;
@@ -64,6 +70,14 @@ final class PushedAuthorizationEndpoint implements RequestHandlerInterface
         try {
             $params = FormParser::parseBody($request);
             $client = $this->authenticator->authenticate($request, $params);
+
+            if (!$this->rateLimiter->allow($client->clientId)) {
+                return ResponseFactory::json([
+                    'error' => 'invalid_request',
+                    'error_description' => 'Too many pushed authorization requests',
+                ], 429);
+            }
+
             unset($params['client_secret']);
 
             if (array_key_exists('request_uri', $params)) {

@@ -377,13 +377,12 @@ final class OpenApiValidationMiddlewareTest extends TestCase
         $streaming = $this->dispatch($middleware, $request, static function (): ResponseInterface {
             return new Response(200, ['Content-Type' => 'text/event-stream'], "data: hi\n\n");
         });
-        self::assertSame(200, $streaming->getStatusCode());
-        self::assertSame("data: hi\n\n", (string) $streaming->getBody());
+        self::assertSame(500, $streaming->getStatusCode());
 
         $binary = $this->dispatch($middleware, $request, static function (): ResponseInterface {
             return new Response(200, ['Content-Type' => 'application/octet-stream'], "\x00\x01");
         });
-        self::assertSame(200, $binary->getStatusCode());
+        self::assertSame(500, $binary->getStatusCode());
 
         $logger = new class () extends AbstractLogger {
             /** @var list<string> */
@@ -405,6 +404,113 @@ final class OpenApiValidationMiddlewareTest extends TestCase
         self::assertSame(200, $logged->getStatusCode());
         self::assertSame('{"id":"bad"}', (string) $logged->getBody());
         self::assertContains('OpenAPI response validation failed', $logger->messages);
+    }
+
+    #[Test]
+    public function undocumentedRoutesAreRejectedByDefaultAndCanBeAllowedOrLogged(): void
+    {
+        $called = 0;
+        $handler = static function () use (&$called): ResponseInterface {
+            $called++;
+
+            return new Response(200, ['Content-Type' => 'application/json'], '{"id":1,"name":"x"}');
+        };
+
+        $enforce = new OpenApiValidationMiddleware($this->document());
+        $rejected = $this->dispatch($enforce, new ServerRequest('GET', 'http://localhost/undocumented'), $handler);
+        self::assertSame(400, $rejected->getStatusCode());
+        self::assertSame(0, $called);
+        $payload = $this->decode($rejected);
+        self::assertArrayHasKey('route', $payload['errors'] ?? []);
+
+        $logger = new class () extends AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+            }
+        };
+        $log = new OpenApiValidationMiddleware(
+            $this->document(),
+            new OpenApiValidationOptions(mode: OpenApiValidationOptions::MODE_LOG),
+            $logger,
+        );
+        $logged = $this->dispatch($log, new ServerRequest('GET', 'http://localhost/undocumented'), $handler);
+        self::assertSame(200, $logged->getStatusCode());
+        self::assertSame(1, $called);
+        self::assertContains('OpenAPI request route is not documented', $logger->messages);
+
+        $allowed = new OpenApiValidationMiddleware(
+            $this->document(),
+            new OpenApiValidationOptions(allowUndocumentedRoutes: true),
+        );
+        $passed = $this->dispatch($allowed, new ServerRequest('GET', 'http://localhost/undocumented'), $handler);
+        self::assertSame(200, $passed->getStatusCode());
+        self::assertSame(2, $called);
+    }
+
+    #[Test]
+    public function responseValidationLogsSkippedNonJsonSchemaAndRejectsNonSeekableJson(): void
+    {
+        $document = [
+            'openapi' => '3.1.0',
+            'info' => ['title' => 'Response API', 'version' => '1.0.0'],
+            'paths' => [
+                '/text' => [
+                    'get' => [
+                        'operationId' => 'text',
+                        'responses' => [
+                            '200' => [
+                                'description' => 'OK',
+                                'content' => ['text/plain' => ['schema' => ['type' => 'string']]],
+                            ],
+                        ],
+                    ],
+                ],
+                '/stream' => [
+                    'get' => [
+                        'operationId' => 'stream',
+                        'responses' => [
+                            '200' => [
+                                'description' => 'OK',
+                                'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+        $logger = new class () extends AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+            }
+        };
+        $middleware = new OpenApiValidationMiddleware(
+            $document,
+            new OpenApiValidationOptions(validateResponse: true),
+            $logger,
+        );
+        $handler = static function (ServerRequestInterface $request): ResponseInterface {
+            if ($request->getUri()->getPath() === '/text') {
+                return new Response(200, ['Content-Type' => 'text/plain'], 'plain');
+            }
+
+            return new Response(200, ['Content-Type' => 'application/json'], new NonSeekableResponseStream('{"a":1}'));
+        };
+
+        $text = $this->dispatch($middleware, new ServerRequest('GET', 'http://localhost/text'), $handler);
+        self::assertSame(200, $text->getStatusCode());
+        self::assertSame('plain', (string) $text->getBody());
+        self::assertContains('OpenAPI response validation skipped', $logger->messages);
+
+        $stream = $this->dispatch($middleware, new ServerRequest('GET', 'http://localhost/stream'), $handler);
+        self::assertSame(500, $stream->getStatusCode());
     }
 
     #[Test]
@@ -478,5 +584,97 @@ final class OpenApiValidationMiddlewareTest extends TestCase
             static fn (): ResponseInterface => new Response(200, ['Content-Type' => 'text/plain'], 'pong'),
         );
         self::assertSame(200, $response->getStatusCode());
+    }
+}
+
+final class NonSeekableResponseStream implements \Psr\Http\Message\StreamInterface
+{
+    private string $content;
+
+    private int $position = 0;
+
+    public function __construct(string $content)
+    {
+        $this->content = $content;
+    }
+
+    public function __toString(): string
+    {
+        return substr($this->content, $this->position);
+    }
+
+    public function close(): void
+    {
+    }
+
+    public function detach()
+    {
+        return null;
+    }
+
+    public function getSize(): ?int
+    {
+        return null;
+    }
+
+    public function tell(): int
+    {
+        return $this->position;
+    }
+
+    public function eof(): bool
+    {
+        return $this->position >= strlen($this->content);
+    }
+
+    public function isSeekable(): bool
+    {
+        return false;
+    }
+
+    public function seek(int $offset, int $whence = SEEK_SET): void
+    {
+        throw new \RuntimeException('Stream is not seekable');
+    }
+
+    public function rewind(): void
+    {
+        throw new \RuntimeException('Stream is not seekable');
+    }
+
+    public function isWritable(): bool
+    {
+        return false;
+    }
+
+    public function write(string $string): int
+    {
+        throw new \RuntimeException('Stream is not writable');
+    }
+
+    public function isReadable(): bool
+    {
+        return true;
+    }
+
+    public function read(int $length): string
+    {
+        $chunk = substr($this->content, $this->position, $length);
+        $this->position += strlen($chunk);
+
+        return $chunk;
+    }
+
+    public function getContents(): string
+    {
+        $contents = substr($this->content, $this->position);
+        $this->position = strlen($this->content);
+
+        return $contents;
+    }
+
+    public function getMetadata(?string $key = null)
+    {
+        return $key === null ? [] : null;
     }
 }

@@ -1,11 +1,11 @@
 # Двухфакторная аутентификация и WebAuthn/passkeys
 
-Пакеты: [`renesans/two-factor`](../../packages/two-factor/README.md),
-[`renesans/webauthn`](../../packages/webauthn/README.md),
-[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
-[`renesans/auth-storage-two-factor`](../../packages/auth-storage-two-factor/README.md),
-[`renesans/auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md). Интеграция с
-`renesans/auth` описана в [`packages/auth/README.md`](../../packages/auth/README.md).
+Пакеты: [`renesans/two-factor`](https://github.com/ivlev-dev/renesans/blob/main/packages/two-factor/README.md),
+[`renesans/webauthn`](https://github.com/ivlev-dev/renesans/blob/main/packages/webauthn/README.md),
+[`renesans/auth-passkeys`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-passkeys/README.md),
+[`renesans/auth-storage-two-factor`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-two-factor/README.md),
+[`renesans/auth-storage-webauthn`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-webauthn/README.md). Интеграция с
+`renesans/auth` описана в [`packages/auth/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth/README.md).
 
 ## 2FA: TOTP/HOTP, recovery-коды и challenge-flow
 
@@ -35,7 +35,7 @@ $hasher = new PasswordHasher();
 $options = new TwoFactorOptions(issuer: 'Renesans', digits: 6, period: 30);
 
 $twoFactorStore = new InMemoryTwoFactorStore();
-$recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
+$recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions(), $options->recoveryPepper);
 $recoveryStore = new InMemoryRecoveryCodeStore($recoveryCodeManager);
 $timeStepStore = new InMemoryTimeStepStore($options->clock);
 $twoFactor = TwoFactorManager::create($options, $twoFactorStore, $recoveryStore, $hasher, $timeStepStore);
@@ -144,8 +144,19 @@ challenge. Для распределённого развёртывания ис
 TOTP-секреты шифруются at rest через callbacks `encrypt($plaintext, $aad)`/`decrypt($ciphertext,
 $aad)` с AAD = `userId` + поле (`SecretCipher`); без callbacks операции с секретами fail-closed
 (`TwoFactorException`), plaintext/base64 не пишутся. Старые base64-секреты не читаются — нужен
-повторный enrollment/миграция. В `skeleton` callbacks построены на `Encrypter` из `APP_KEY` (≥32
-символа; без `APP_KEY` 2FA fail-closed).
+повторный enrollment (`beginEnrollment`/`confirmEnrollment`) либо одноразовая миграция с известным
+старым ключом (расшифровать старую base64-строку и сохранить raw-секрет через store с callbacks;
+подробнее — `packages/two-factor/README.md`). `APP_KEY`/callbacks должны быть стабильными между
+релизами. Recovery-коды теперь хранятся как HMAC-SHA256 `r1$<salt>$<hmac>` с pepper
+(`TwoFactorOptions::$recoveryPepper`/`RecoveryCodeOptions::$pepper`), legacy Argon2-хеши читаются
+через `PasswordHasher`; новые `r1$`-хеши не понимает старый код (rolling/откат).
+
+`verify()`, `verifyTotp()`, `verifyRecoveryCode()` и `confirmEnrollment()` ограничены throttle
+(`maxVerificationAttempts=10`/`maxEnrollmentAttempts=10` за 60 секунд по умолчанию) и бросают
+`TooManyAttemptsException` при превышении лимита; успешная проверка сбрасывает счётчик. Для
+нескольких воркеров передайте общий `ThrottleStoreInterface` (`RedisThrottleStore`). В `skeleton`
+callbacks построены на `Encrypter` из `APP_KEY` (≥32 символа; без `APP_KEY` 2FA fail-closed),
+`APP_KEY` также используется как `recoveryPepper`.
 
 ## WebAuthn / passkeys
 
@@ -226,13 +237,21 @@ BC-алиас `Renesans\Auth\PasskeyLoginService` сохранён) провер
   `renesans/auth-storage-two-factor` (без него `TwoFactorManager::create()` fail-closed;
   `allowInMemoryReplayProtection: true` — только тесты/один процесс).
 - Хранилища 2FA из `renesans/auth-storage-two-factor` требуют callbacks шифрования для операций с
-  секретами; recovery-коды хранятся только как хеши `PasswordHasher` (Argon2id в production).
+  секретами; recovery-коды хранятся как HMAC-SHA256 `r1$<salt>$<hmac>` с pepper (задайте
+  `TwoFactorOptions::$recoveryPepper`/`RecoveryCodeOptions::$pepper` из стабильного секрета);
+  legacy Argon2-хеши проверяются через `PasswordHasher`. `verify*()`/`confirmEnrollment()` бросают
+  `TooManyAttemptsException` после throttle-лимитов; для нескольких воркеров нужен общий
+  `ThrottleStoreInterface`.
 - Для `packed` attestation с `x5c` передайте в `WebAuthnManager` callback проверки цепочки
-  сертификатов: без него принимается любой валидный X.509 leaf с корректной подписью.
+  сертификатов (`x5cValidator`): по умолчанию `x5c` без validator отклоняется
+  `UnsupportedAttestationException` (fail-closed); явный небезопасный opt-in
+  `WebAuthnOptions::allowUnverifiedX5c = true` разрешает принимать непроверенную цепочку (только
+  dev/тесты). Старые basic-attestation регистрации без callback с `x5c` сломаются до настройки
+  validator или opt-in.
 - `rpId` передаётся в ASCII/punycode, без схемы, порта и пути; `allowedOrigins` нормализуются и
   сравниваются строго.
 - Секреты 2FA и recovery-коды нельзя логировать; используйте общий источник времени (`clock`) для
   `WebAuthnOptions`, `TwoFactorOptions` и хранилищ.
 
-См. также [`packages/two-factor/README.md`](../../packages/two-factor/README.md) и
-[`packages/webauthn/README.md`](../../packages/webauthn/README.md).
+См. также [`packages/two-factor/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/two-factor/README.md) и
+[`packages/webauthn/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/webauthn/README.md).

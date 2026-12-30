@@ -10,7 +10,10 @@ use Renesans\OAuth2\Server\Model\DeviceAuthorization;
 use Renesans\OAuth2\Server\Model\PushedAuthorizationRequest;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\Security\TokenGenerator;
+use Renesans\OAuth2\Server\Model\RefreshToken;
+use Renesans\OAuth2\Server\Store\Redis\RedisAccessTokenStore;
 use Renesans\OAuth2\Server\Store\Redis\RedisDeviceCodeStore;
+use Renesans\OAuth2\Server\Store\Redis\RedisRefreshTokenStore;
 use Renesans\OAuth2\Server\Store\Redis\RedisPushedAuthorizationRequestStore;
 use Renesans\Redis\Tests\RedisTestCase;
 
@@ -185,6 +188,99 @@ final class RedisAdvancedStoreTest extends RedisTestCase
     }
 
     #[Test]
+    public function deviceCodePollDoesNotOverwriteApprovalAndConsumeRequiresApproved(): void
+    {
+        $redis = $this->createClient();
+        $now = 1000;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
+        $store = new RedisDeviceCodeStore($redis, $this->prefix(), $clock);
+        $hash = TokenGenerator::hash('cas-device');
+        $authorization = new DeviceAuthorization(
+            deviceCodeHash: $hash,
+            userCode: 'ABCD-EFGH',
+            clientId: 'web-app',
+            scopes: ScopeSet::fromString('openid'),
+            expiresAt: 1600,
+            createdAt: 1000,
+        );
+
+        $result = $this->runInCoroutine(function () use ($store, $authorization, $hash): array {
+            $store->save($authorization);
+            $stale = $store->findByDeviceCodeHash($hash);
+            self::assertNotNull($stale);
+            $pendingConsume = $store->consumeByDeviceCodeHash($hash);
+
+            $approved = clone $authorization;
+            $approved->approve('user-1');
+            $store->save($approved);
+            $stale->recordPoll(1001);
+            $stale->increaseInterval();
+            $store->save($stale);
+            $found = $store->findByDeviceCodeHash($hash);
+            $consumed = $store->consumeByDeviceCodeHash($hash);
+            $after = $store->findByDeviceCodeHash($hash);
+
+            return [$pendingConsume, $found, $consumed, $after];
+        });
+
+        self::assertNull($result[0]);
+        self::assertNotNull($result[1]);
+        self::assertSame(DeviceAuthorization::STATUS_APPROVED, $result[1]->status());
+        self::assertSame('user-1', $result[1]->userId());
+        self::assertNotNull($result[2]);
+        self::assertSame(DeviceAuthorization::STATUS_APPROVED, $result[2]->status());
+        self::assertNull($result[3]);
+    }
+
+    #[Test]
+    public function familyTombstonesHaveTtlAndPurgeRemovesStaleEntries(): void
+    {
+        $redis = $this->createClient();
+        $now = 1000;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
+        $prefix = $this->prefix('tomb:');
+        $refreshStore = new RedisRefreshTokenStore($redis, $prefix, $clock, 600);
+        $accessStore = new RedisAccessTokenStore($redis, $prefix, $clock, 600);
+        $token = new RefreshToken(
+            tokenHash: TokenGenerator::hash('tomb-refresh'),
+            clientId: 'web-app',
+            userId: 'user-1',
+            scopes: ScopeSet::fromString('openid'),
+            expiresAt: 1300,
+            createdAt: 1000,
+            familyId: 'family-tomb',
+        );
+
+        $result = $this->runInCoroutine(function () use ($refreshStore, $accessStore, $redis, $prefix, $token, &$now): array {
+            $refreshStore->save($token);
+            $refreshStore->revokeFamily('family-tomb');
+            $accessStore->revokeFamily('family-tomb');
+            $refreshTtl = $redis->ttl($prefix . 'refresh_family_revoked:family-tomb');
+            $accessTtl = $redis->ttl($prefix . 'access_family_revoked:family-tomb');
+
+            $redis->del($prefix . 'refresh_family_revoked:family-tomb');
+            $redis->set($prefix . 'refresh_family_revoked:family-tomb', '1');
+            $now = 2000;
+            $refreshStore->purge();
+            $staleExists = $redis->exists($prefix . 'refresh_family_revoked:family-tomb');
+
+            return [$refreshTtl, $accessTtl, $staleExists];
+        });
+
+        self::assertIsInt($result[0]);
+        self::assertGreaterThan(0, $result[0]);
+        self::assertLessThanOrEqual(600, $result[0]);
+        self::assertIsInt($result[1]);
+        self::assertGreaterThan(0, $result[1]);
+        self::assertLessThanOrEqual(600, $result[1]);
+        self::assertSame(0, $result[2]);
+    }
+
+    #[Test]
     public function deviceCodeStoreReindexesUserCodeAndDropsCorruptPayloads(): void
     {
         $redis = $this->createClient();
@@ -218,6 +314,9 @@ final class RedisAdvancedStoreTest extends RedisTestCase
             $store->save($renamed);
             $old = $store->findByUserCode('ABCD-EFGH');
             $new = $store->findByUserCode('WXYZ-2345');
+            $approved = clone $renamed;
+            $approved->approve('user-1');
+            $store->save($approved);
             $consumed = $store->consumeByDeviceCodeHash($hash);
             $after = $store->findByDeviceCodeHash($hash);
             $afterUser = $store->findByUserCode('WXYZ-2345');
@@ -235,6 +334,7 @@ final class RedisAdvancedStoreTest extends RedisTestCase
         self::assertSame('WXYZ-2345', $result[1]->userCode);
         self::assertInstanceOf(DeviceAuthorization::class, $result[2]);
         self::assertSame('WXYZ-2345', $result[2]->userCode);
+        self::assertSame(DeviceAuthorization::STATUS_APPROVED, $result[2]->status());
         self::assertNull($result[3]);
         self::assertNull($result[4]);
         self::assertNull($result[5]);

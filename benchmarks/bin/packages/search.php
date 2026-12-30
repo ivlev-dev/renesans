@@ -23,16 +23,40 @@ function emitSearchResult(
     ?float $rttP99Ms,
     string $notes,
 ): void {
+    $last = is_array($GLOBALS['searchLastResult'] ?? null) ? $GLOBALS['searchLastResult'] : [];
+    $roundSeconds = is_array($last['round_seconds'] ?? null) ? $last['round_seconds'] : [$seconds];
+    $rounds = max(1, count($roundSeconds));
+    $roundOpsPerSec = [];
+    foreach ($roundSeconds as $roundSecond) {
+        $roundOpsPerSec[] = $roundSecond > 0.0 ? $ops / $roundSecond : 0.0;
+    }
+    $totalSeconds = array_sum(array_map(static fn (mixed $value): float => (float) $value, $roundSeconds));
+    $summary = \Renesans\Benchmarks\Stats::summary($roundOpsPerSec);
+    $totalOps = $ops * $rounds;
+    $latencies = is_array($last['latencies_ms'] ?? null) ? $last['latencies_ms'] : [];
+    $latency = \Renesans\Benchmarks\BenchmarkRunner::latencySummary(array_map(static fn (mixed $value): float => (float) $value, $latencies));
+    $mode = !empty($GLOBALS['benchQuick']) ? 'quick' : 'full';
+
     emitSearchBenchmark([
         'benchmark' => $benchmark,
         'package' => $package,
-        'ops' => $ops,
-        'seconds' => $seconds,
-        'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-        'rtt_avg_ms' => $rttAvgMs,
-        'rtt_p99_ms' => $rttP99Ms,
+        'ops' => $totalOps,
+        'seconds' => round($totalSeconds, 6),
+        'ops_per_sec' => round($summary['median'], 2),
+        'rtt_avg_ms' => $rttAvgMs ?? $latency['rtt_avg_ms'],
+        'rtt_p99_ms' => $rttP99Ms ?? $latency['rtt_p99_ms'],
         'memory_peak_bytes' => memory_get_peak_usage(true),
         'notes' => $notes,
+        'rounds' => $rounds,
+        'repeats' => $rounds,
+        'stdev_percent' => round($summary['stdev_percent'], 3),
+        'min_ops_per_sec' => round($summary['min'], 2),
+        'max_ops_per_sec' => round($summary['max'], 2),
+        'round_ops_per_sec' => array_map(static fn (float $value): float => round($value, 2), $roundOpsPerSec),
+        'warmup_iterations' => (int) ($last['warmup_iterations'] ?? 0),
+        'warmup_seconds' => (float) ($last['warmup_seconds'] ?? 0.0),
+        'mode' => $mode,
+        'quick' => $mode === 'quick',
     ]);
 }
 
@@ -53,19 +77,39 @@ function emitSearchSkipped(string $benchmark, string $package, string $reason): 
     ]);
 }
 
-function measureSearchLoop(int $iterations, callable $operation): array
+function measureSearchLoop(int $iterations, callable $operation, bool $warmup = true): array
 {
-    $latencies = [];
-    $started = hrtime(true);
+    $quick = !empty($GLOBALS['benchQuick']);
+    $mode = $quick ? 'quick' : 'full';
+    $rounds = \Renesans\Benchmarks\BenchmarkRunner::roundsForMode($mode);
+    $warmupIterations = 0;
+    $warmupSeconds = 0.0;
 
-    for ($i = 0; $i < $iterations; $i++) {
-        $opStarted = hrtime(true);
-        $operation($i);
-        $latencies[] = hrtime(true) - $opStarted;
+    if ($warmup && $iterations > 0) {
+        $warmupStarted = hrtime(true);
+        $operation(0);
+        $warmupIterations = 1;
+        $warmupSeconds = (hrtime(true) - $warmupStarted) / 1_000_000_000;
     }
 
-    $elapsed = hrtime(true) - $started;
-    sort($latencies);
+    $latencies = [];
+    $roundSeconds = [];
+    $started = hrtime(true);
+
+    for ($round = 0; $round < $rounds; $round++) {
+        $roundStarted = hrtime(true);
+
+        for ($i = 0; $i < $iterations; $i++) {
+            $opStarted = hrtime(true);
+            $operation($i);
+            $latencies[] = (hrtime(true) - $opStarted) / 1_000_000;
+        }
+
+        $roundSeconds[] = max(PHP_FLOAT_EPSILON, (hrtime(true) - $roundStarted) / 1_000_000_000);
+    }
+
+    $elapsed = (hrtime(true) - $started) / 1_000_000_000;
+    sort($latencies, SORT_NUMERIC);
     $count = count($latencies);
     $sum = 0.0;
 
@@ -76,10 +120,18 @@ function measureSearchLoop(int $iterations, callable $operation): array
     $p99Index = (int) ceil($count * 0.99) - 1;
     $p99Index = max(0, min($count - 1, $p99Index));
 
+    $GLOBALS['searchLastResult'] = [
+        'round_seconds' => $roundSeconds,
+        'latencies_ms' => $latencies,
+        'warmup_iterations' => $warmupIterations,
+        'warmup_seconds' => $warmupSeconds,
+    ];
+
     return [
-        'seconds' => $elapsed / 1_000_000_000,
-        'avg_ms' => $count > 0 ? ($sum / $count) / 1_000_000 : 0.0,
-        'p99_ms' => $count > 0 ? $latencies[$p99Index] / 1_000_000 : 0.0,
+        'seconds' => $elapsed,
+        'round_seconds' => $roundSeconds,
+        'avg_ms' => $count > 0 ? $sum / $count : 0.0,
+        'p99_ms' => $count > 0 ? $latencies[$p99Index] : 0.0,
     ];
 }
 
@@ -207,7 +259,7 @@ function runQdrantBenchmark(bool $quick): void
 
         $result = measureSearchLoop($upsertRounds, static function (int $index) use ($client, $collection, $upsertBatches): void {
             $client->upsert($collection, $upsertBatches[$index], true);
-        });
+        }, false);
         $upsertOps = $upsertRounds * $upsertBatchSize;
         emitSearchResult(
             'qdrant_upsert',
@@ -274,7 +326,7 @@ function runQdrantBenchmark(bool $quick): void
 
         $result = measureSearchLoop($iterations, static function () use ($client, $collection): void {
             $client->setPayload($collection, ['tag' => 'updated', 'counter' => 1], [1], true);
-        });
+        }, false);
         emitSearchResult(
             'qdrant_set_payload',
             $package,
@@ -288,7 +340,7 @@ function runQdrantBenchmark(bool $quick): void
 
         $result = measureSearchLoop($iterations, static function (int $index) use ($client, $collection, $deleteTargets): void {
             $client->deletePoints($collection, [$deleteTargets[$index]], true);
-        });
+        }, false);
         emitSearchResult(
             'qdrant_delete_points',
             $package,
@@ -446,9 +498,10 @@ function runManticoreBenchmark(bool $quick): void
         );
         $emitCompleted('manticore_search');
 
+        $rounds = \Renesans\Benchmarks\BenchmarkRunner::roundsForMode($quick ? 'quick' : 'full');
         $insertDocuments = [];
 
-        for ($i = 0; $i < $iterations; $i++) {
+        for ($i = 0; $i < $iterations * $rounds; $i++) {
             $insertDocuments[] = [
                 'id' => 200000 + $i,
                 'title' => 'inserted document ' . $i,
@@ -457,9 +510,10 @@ function runManticoreBenchmark(bool $quick): void
             ];
         }
 
-        $result = measureSearchLoop($iterations, static function (int $index) use ($client, $table, $insertDocuments): void {
-            $client->insert($table, $insertDocuments[$index]);
-        });
+        $insertIndex = 0;
+        $result = measureSearchLoop($iterations, static function (int $index) use ($client, $table, $insertDocuments, &$insertIndex): void {
+            $client->insert($table, $insertDocuments[$insertIndex++]);
+        }, false);
         emitSearchResult(
             'manticore_insert',
             $package,
@@ -474,7 +528,7 @@ function runManticoreBenchmark(bool $quick): void
         $insertBatches = [];
         $nextBulkId = 300000;
 
-        for ($round = 0; $round < $insertManyRounds; $round++) {
+        for ($round = 0; $round < $insertManyRounds * $rounds; $round++) {
             $batch = [];
 
             for ($j = 0; $j < $insertManyBatchSize; $j++) {
@@ -490,9 +544,10 @@ function runManticoreBenchmark(bool $quick): void
             $insertBatches[] = $batch;
         }
 
-        $result = measureSearchLoop($insertManyRounds, static function (int $index) use ($client, $table, $insertBatches): void {
-            $client->insertMany($table, $insertBatches[$index]);
-        });
+        $batchIndex = 0;
+        $result = measureSearchLoop($insertManyRounds, static function (int $index) use ($client, $table, $insertBatches, &$batchIndex): void {
+            $client->insertMany($table, $insertBatches[$batchIndex++]);
+        }, false);
         $insertManyOps = $insertManyRounds * $insertManyBatchSize;
         emitSearchResult(
             'manticore_insert_many',
@@ -507,7 +562,7 @@ function runManticoreBenchmark(bool $quick): void
 
         $result = measureSearchLoop($iterations, static function (int $index) use ($client, $table): void {
             $client->update($table, $index + 1, ['price' => 100.0 + $index, 'category' => 'updated']);
-        });
+        }, false);
         emitSearchResult(
             'manticore_update',
             $package,
@@ -521,7 +576,7 @@ function runManticoreBenchmark(bool $quick): void
 
         $result = measureSearchLoop($iterations, static function (int $index) use ($client, $table, $deleteTargets): void {
             $client->delete($table, $deleteTargets[$index]);
-        });
+        }, false);
         emitSearchResult(
             'manticore_delete',
             $package,
@@ -555,5 +610,6 @@ function runManticoreBenchmark(bool $quick): void
 }
 
 $quick = in_array('--quick', $argv, true);
+$GLOBALS['benchQuick'] = $quick;
 runQdrantBenchmark($quick);
 runManticoreBenchmark($quick);

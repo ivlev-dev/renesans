@@ -11,7 +11,6 @@ use Renesans\Http2\Connection\FlowControl;
 use Renesans\Http2\Connection\FlowControlConfig;
 use Renesans\Http2\Connection\FrameValidator;
 use Renesans\Http2\Connection\HeaderValidator as SharedHeaderValidator;
-use Renesans\Http2\Connection\HpackBlockScanner;
 use Renesans\Http2\Connection\PriorityStore;
 use Renesans\Http2\Connection\Role;
 use Renesans\Http2\Connection\SettingsState;
@@ -20,6 +19,7 @@ use Renesans\Http2\ConnectionPreface;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Exception\CompressionException;
 use Renesans\Http2\Exception\FrameSizeException;
+use Renesans\Http2\Exception\HeaderListLimitException;
 use Renesans\Http2\Exception\ProtocolException;
 use Renesans\Http2\Flags;
 use Renesans\Http2\Frame;
@@ -32,6 +32,7 @@ use Renesans\Http2\Hpack\HpackEncoder;
 use Renesans\Http2\RstStream;
 use Renesans\Http2\Settings;
 use Renesans\Http2\WindowUpdate;
+use Renesans\Quic\Http3\Http3Priority;
 
 /**
  * Incremental HTTP/2 wire connection built on the shared renesans/http2
@@ -54,11 +55,18 @@ final class Http2Connection
 
     private readonly PriorityStore $priorities;
 
-    private readonly FrameParser $parser;
+    private FrameParser $parser;
 
     private readonly HpackEncoder $encoder;
 
     private readonly HpackDecoder $decoder;
+
+    private int $localParserMaxFrameSize;
+
+    private int $localDecoderTableSize;
+
+    /** @var array<int, Http3Priority> */
+    private array $priorityUpdates = [];
 
     private string $outbound = '';
 
@@ -105,7 +113,8 @@ final class Http2Connection
     private $goAwayListener = null;
 
     /** @var (callable(): void)|null */
-    private $closeListener = null;
+    /** @var list<callable(): void> */
+    private array $closeListeners = [];
 
     /** @var (callable(int): void)|null */
     private $streamClosedListener = null;
@@ -162,8 +171,10 @@ final class Http2Connection
         $this->streams = $this->core->streams;
         $this->priorities = $this->core->priorities;
         $this->parser = new FrameParser($effectiveLocal->maxFrameSize);
+        $this->localParserMaxFrameSize = $effectiveLocal->maxFrameSize;
         $this->encoder = new HpackEncoder();
         $this->decoder = new HpackDecoder($effectiveLocal->headerTableSize);
+        $this->localDecoderTableSize = $effectiveLocal->headerTableSize;
 
         $this->stats = [
             'frames_sent' => 0,
@@ -243,7 +254,7 @@ final class Http2Connection
      */
     public function onClose(callable $listener): self
     {
-        $this->closeListener = $listener;
+        $this->closeListeners[] = $listener;
 
         return $this;
     }
@@ -366,7 +377,34 @@ final class Http2Connection
         $frame = $this->settingsState->updateLocal($entries);
         $this->queueFrame($frame);
         $this->stats['settings_sent']++;
+        $this->applyLocalRuntimeSettings($this->settingsState->local());
         $this->flush();
+    }
+
+    public function ackedLocalSettings(): Settings
+    {
+        return $this->settingsState->ackedLocalSettings();
+    }
+
+    /**
+     * @return array<int, Http3Priority>
+     */
+    public function priorityUpdates(): array
+    {
+        return $this->priorityUpdates;
+    }
+
+    private function applyLocalRuntimeSettings(Settings $local, bool $acked = false): void
+    {
+        if ($local->maxFrameSize > $this->localParserMaxFrameSize || ($acked && $local->maxFrameSize !== $this->localParserMaxFrameSize)) {
+            $this->localParserMaxFrameSize = $local->maxFrameSize;
+            $this->parser = new FrameParser($local->maxFrameSize);
+        }
+
+        if ($local->headerTableSize > $this->localDecoderTableSize || ($acked && $local->headerTableSize !== $this->localDecoderTableSize)) {
+            $this->localDecoderTableSize = $local->headerTableSize;
+            $this->decoder->setMaxTableSize($local->headerTableSize);
+        }
     }
 
     public function endStream(int $streamId): void
@@ -798,6 +836,12 @@ final class Http2Connection
         $this->firstPeerFrameChecked = true;
         $this->stats['frames_received']++;
 
+        if ($frame->type === 0x10) {
+            $this->handlePriorityUpdateFrame($frame);
+
+            return;
+        }
+
         match ($frame->type) {
             FrameType::DATA->value => $this->handleData($frame->flags, $frame->streamId, $frame->payload),
             FrameType::HEADERS->value => $this->handleHeadersStart($frame->flags, $frame->streamId, $frame->payload),
@@ -831,6 +875,10 @@ final class Http2Connection
             $this->stats['settings_ack_received']++;
             $this->settingsAcked = true;
 
+            if ($update->ackedLocal !== null) {
+                $this->applyLocalRuntimeSettings($update->ackedLocal->settings, true);
+            }
+
             return;
         }
 
@@ -863,6 +911,45 @@ final class Http2Connection
             $this->queueFrame(Frame::ping($ping['opaqueData'], true));
             $this->flush();
         }
+    }
+
+    private function handlePriorityUpdateFrame(Frame $frame): void
+    {
+        if ($frame->streamId !== 0) {
+            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'PRIORITY_UPDATE frame must use stream 0');
+        }
+
+        if (!$this->isServer) {
+            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Servers must not send PRIORITY_UPDATE frames');
+        }
+
+        $payload = $frame->payload;
+
+        if (\strlen($payload) < 4) {
+            throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'PRIORITY_UPDATE frame is too short');
+        }
+
+        $first = \ord($payload[0]);
+
+        if (($first & 0x80) !== 0) {
+            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'PRIORITY_UPDATE reserved bit must be zero');
+        }
+
+        $streamId = (($first << 24) | (\ord($payload[1]) << 16) | (\ord($payload[2]) << 8) | \ord($payload[3])) & 0x7FFF_FFFF;
+
+        if ($streamId === 0) {
+            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'PRIORITY_UPDATE stream ID must not be zero');
+        }
+
+        $priority = Http3Priority::parse(\substr($payload, 4));
+
+        if (!isset($this->priorityUpdates[$streamId]) && \count($this->priorityUpdates) >= 1024) {
+            $oldest = \array_key_first($this->priorityUpdates);
+            unset($this->priorityUpdates[$oldest]);
+        }
+
+        $this->priorityUpdates[$streamId] = $priority;
+        $this->stats['priority_frames_received']++;
     }
 
     private function handlePriority(int $streamId, string $payload): void
@@ -939,8 +1026,16 @@ final class Http2Connection
 
     private function finishHeaders(int $streamId, string $block, bool $endStream): void
     {
-        HpackBlockScanner::validate($block, $this->maxHeaderCount);
-        $decoded = $this->decoder->decode($block);
+        try {
+            $decoded = $this->decoder->decode($block, $this->maxHeaderCount, $this->maxHeaderBytes);
+        } catch (HeaderListLimitException $error) {
+            throw new Http2TransportException(
+                ErrorCode::ENHANCE_YOUR_CALM,
+                $error->countExceeded
+                    ? 'Header list exceeds maximum header count'
+                    : 'Header list exceeds maximum size',
+            );
+        }
 
         if (
             $this->decoder->getLastHeaderCount() > $this->maxHeaderCount
@@ -1472,6 +1567,7 @@ final class Http2Connection
 
         $this->streams->removeId($streamId);
         $this->priorities->remove($streamId);
+        unset($this->priorityUpdates[$streamId]);
 
         if ($stream instanceof Http2StreamState) {
             $this->flow->discardStreamCredit($stream);
@@ -1565,6 +1661,7 @@ final class Http2Connection
         $this->outbound = '';
         $this->streams->clear();
         $this->priorities->clear();
+        $this->priorityUpdates = [];
         $this->flow->clearWithheldStreamCredits();
         $this->core->headers->reset();
         $this->transport->close();
@@ -1573,9 +1670,14 @@ final class Http2Connection
 
     private function notifyClosed(): void
     {
-        if ($this->closeListener !== null) {
-            $listener = $this->closeListener;
-            $this->closeListener = null;
+        if ($this->closeListeners === []) {
+            return;
+        }
+
+        $listeners = $this->closeListeners;
+        $this->closeListeners = [];
+
+        foreach ($listeners as $listener) {
             $listener();
         }
     }

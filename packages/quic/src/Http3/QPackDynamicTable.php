@@ -15,8 +15,14 @@ final class QPackDynamicTable
 {
     public const int ENTRY_OVERHEAD = 32;
 
-    /** @var array<int, array{name: string, value: string, size: int}> */
+    /** @var array<int, array{0: string, 1: string, 2: int}> */
     private array $entries = [];
+
+    /** @var array<string, array<string, int>> */
+    private array $exactIndex = [];
+
+    /** @var array<string, int> */
+    private array $nameIndex = [];
 
     private int $insertCount = 0;
 
@@ -75,9 +81,11 @@ final class QPackDynamicTable
 
     public function clear(): void
     {
-        while ($this->entries !== []) {
-            $this->evictOldest();
-        }
+        $this->entries = [];
+        $this->exactIndex = [];
+        $this->nameIndex = [];
+        $this->droppedCount = $this->insertCount;
+        $this->size = 0;
     }
 
     /**
@@ -91,7 +99,7 @@ final class QPackDynamicTable
 
         $entry = $this->entries[$absoluteIndex];
 
-        return [$entry['name'], $entry['value']];
+        return [$entry[0], $entry[1]];
     }
 
     public function has(int $absoluteIndex): bool
@@ -120,13 +128,15 @@ final class QPackDynamicTable
         $remaining = $this->size + $newEntrySize;
         $candidates = [];
 
-        foreach ($this->entries as $absoluteIndex => $entry) {
-            if ($remaining <= $this->capacity) {
+        for ($absoluteIndex = $this->droppedCount; $remaining > $this->capacity; $absoluteIndex++) {
+            $entry = $this->entries[$absoluteIndex] ?? null;
+
+            if ($entry === null) {
                 break;
             }
 
             $candidates[] = $absoluteIndex;
-            $remaining -= $entry['size'];
+            $remaining -= $entry[2];
         }
 
         return $candidates;
@@ -148,7 +158,9 @@ final class QPackDynamicTable
         }
 
         $absoluteIndex = $this->insertCount++;
-        $this->entries[$absoluteIndex] = ['name' => $name, 'value' => $value, 'size' => $entrySize];
+        $this->entries[$absoluteIndex] = [$name, $value, $entrySize];
+        $this->exactIndex[$name][$value] = $absoluteIndex;
+        $this->nameIndex[$name] = $absoluteIndex;
         $this->size += $entrySize;
 
         return $absoluteIndex;
@@ -159,15 +171,7 @@ final class QPackDynamicTable
      */
     public function findExact(string $name, string $value): ?int
     {
-        for ($absoluteIndex = $this->insertCount - 1; $absoluteIndex >= $this->droppedCount; $absoluteIndex--) {
-            $entry = $this->entries[$absoluteIndex] ?? null;
-
-            if ($entry !== null && $entry['name'] === $name && $entry['value'] === $value) {
-                return $absoluteIndex;
-            }
-        }
-
-        return null;
+        return $this->exactIndex[$name][$value] ?? null;
     }
 
     /**
@@ -175,15 +179,7 @@ final class QPackDynamicTable
      */
     public function findName(string $name): ?int
     {
-        for ($absoluteIndex = $this->insertCount - 1; $absoluteIndex >= $this->droppedCount; $absoluteIndex--) {
-            $entry = $this->entries[$absoluteIndex] ?? null;
-
-            if ($entry !== null && $entry['name'] === $name) {
-                return $absoluteIndex;
-            }
-        }
-
-        return null;
+        return $this->nameIndex[$name] ?? null;
     }
 
     /**
@@ -193,8 +189,12 @@ final class QPackDynamicTable
     {
         $result = [];
 
-        foreach ($this->entries as $entry) {
-            $result[] = [$entry['name'], $entry['value']];
+        for ($absoluteIndex = $this->droppedCount; $absoluteIndex < $this->insertCount; $absoluteIndex++) {
+            $entry = $this->entries[$absoluteIndex] ?? null;
+
+            if ($entry !== null) {
+                $result[] = [$entry[0], $entry[1]];
+            }
         }
 
         return $result;
@@ -202,15 +202,24 @@ final class QPackDynamicTable
 
     private function evictOldest(): void
     {
-        $key = \array_key_first($this->entries);
+        $key = $this->droppedCount;
 
-        if ($key === null) {
+        if (!isset($this->entries[$key])) {
             return;
         }
 
         $entry = $this->entries[$key];
         unset($this->entries[$key]);
-        $this->size -= $entry['size'];
+        if (($this->exactIndex[$entry[0]][$entry[1]] ?? null) === $key) {
+            unset($this->exactIndex[$entry[0]][$entry[1]]);
+            if ($this->exactIndex[$entry[0]] === []) {
+                unset($this->exactIndex[$entry[0]]);
+            }
+        }
+        if (($this->nameIndex[$entry[0]] ?? null) === $key) {
+            unset($this->nameIndex[$entry[0]]);
+        }
+        $this->size -= $entry[2];
         $this->droppedCount++;
     }
 }

@@ -78,7 +78,7 @@ final class MiddlewareTest extends TestCase
         self::assertTrue($capturedContext->isAuthenticated());
         self::assertSame('u-1', $capturedContext->id());
         self::assertInstanceOf(CookieJar::class, $capturedJar);
-        self::assertSame(['direct=0; Path=/', 'handled=1; Path=/; HttpOnly; SameSite=Lax'], $response->getHeader('Set-Cookie'));
+        self::assertSame(['direct=0; Path=/', 'handled=1; Path=/; Secure; HttpOnly; SameSite=Lax'], $response->getHeader('Set-Cookie'));
         self::assertSame('ok', (string) $response->getBody());
     }
 
@@ -107,7 +107,7 @@ final class MiddlewareTest extends TestCase
         }));
 
         self::assertInstanceOf(AuthContext::class, $capturedContext);
-        self::assertSame(['a=b; Path=/; HttpOnly; SameSite=Lax'], $response->getHeader('Set-Cookie'));
+        self::assertSame(['a=b; Path=/; Secure; HttpOnly; SameSite=Lax'], $response->getHeader('Set-Cookie'));
     }
 
     #[Test]
@@ -280,9 +280,18 @@ final class MiddlewareTest extends TestCase
         self::assertSame(200, $allowedResponse->getStatusCode());
         self::assertSame('allowed', (string) $allowedResponse->getBody());
 
-        $permissionContext = new AuthContext(new GenericUser('u-3', null, [], ['posts.update']), 'session', $gate);
+        $permissionGate = new Gate();
+        $permissionContext = new AuthContext(new GenericUser('u-3', null, [], ['posts.update']), 'session', $permissionGate);
         $permissionRequest = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(AuthContext::class, $permissionContext);
         self::assertSame(200, (new RequireAbilityMiddleware('posts.update'))->process($permissionRequest, $handler)->getStatusCode());
+        $permissionDeniedByCallback = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(AuthContext::class, $permissionContext);
+        self::assertSame(403, (new RequireAbilityMiddleware('posts.update'))->process(
+            $permissionDeniedByCallback->withAttribute(
+                AuthContext::class,
+                new AuthContext(new GenericUser('u-3', null, [], ['posts.update']), 'session', $gate),
+            ),
+            $handler,
+        )->getStatusCode());
         self::assertSame(403, (new RequireAbilityMiddleware('posts.update', arguments: ['2']))->process($allowed, $handler)->getStatusCode());
     }
 
@@ -331,6 +340,31 @@ final class MiddlewareTest extends TestCase
         $allowedResponse = $middleware->process($adminRequest, $handler);
         self::assertSame(200, $allowedResponse->getStatusCode());
         self::assertSame('allowed', (string) $allowedResponse->getBody());
+
+        $adminUser = new GenericUser('u-3', null, ['admin'], ['posts.read', '*', 'role:editor']);
+        $restrictedToken = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(
+            AuthContext::class,
+            new AuthContext($adminUser, 'custom-api', new Gate(), false, ['posts.read']),
+        );
+        self::assertSame(403, $middleware->process($restrictedToken, $handler)->getStatusCode());
+
+        $roleScopedToken = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(
+            AuthContext::class,
+            new AuthContext($adminUser, 'custom-api', new Gate(), false, ['role:admin']),
+        );
+        self::assertSame(200, $middleware->process($roleScopedToken, $handler)->getStatusCode());
+
+        $wildcardToken = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(
+            AuthContext::class,
+            new AuthContext($adminUser, 'custom-api', new Gate(), false, ['*']),
+        );
+        self::assertSame(200, $middleware->process($wildcardToken, $handler)->getStatusCode());
+
+        $emptyToken = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(
+            AuthContext::class,
+            new AuthContext($adminUser, 'custom-api', new Gate(), false, []),
+        );
+        self::assertSame(403, $middleware->process($emptyToken, $handler)->getStatusCode());
     }
 
     #[Test]

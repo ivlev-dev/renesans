@@ -87,6 +87,11 @@ final class UnitOfWork
         return $this->state->findByIdentityKey($key);
     }
 
+    public function forgetProxy(object $proxy, string $identityKey): void
+    {
+        $this->state->forgetProxy($proxy, $identityKey);
+    }
+
     private function storeIdentityReference(string $key, object $entity): void
     {
         $this->state->identityMap[$key] = WeakReference::create($entity);
@@ -496,7 +501,15 @@ final class UnitOfWork
         $insertListeners = $events->hasListeners(EventManager::PRE_PERSIST)
             || $events->hasListeners(EventManager::POST_PERSIST);
 
-        $this->entityPersister->insertEntities($this->orderInserts());
+        $inserts = $this->orderInserts();
+        $deletes = $this->orderDeletes();
+        [$earlyDeletes, $lateDeletes] = $this->partitionDeletesForUniqueConflicts($inserts, $deletes);
+
+        foreach ($earlyDeletes as $entity) {
+            $this->entityPersister->deleteEntity($entity, $this->metadataFor($entity));
+        }
+
+        $this->entityPersister->insertEntities($inserts);
 
         if ($needRecompute || $insertListeners) {
             $this->changeSetComputer->computeManagedUpdates();
@@ -510,10 +523,114 @@ final class UnitOfWork
 
         $this->joinSynchronizer->applyJoinChanges();
 
-        foreach ($this->orderDeletes() as $entity) {
-            $metadata = $this->metadataFor($entity);
-            $this->entityPersister->deleteEntity($entity, $metadata);
+        foreach ($lateDeletes as $entity) {
+            $this->entityPersister->deleteEntity($entity, $this->metadataFor($entity));
         }
+    }
+
+    /**
+     * @param list<object> $inserts
+     * @param list<object> $deletes
+     * @return array{0: list<object>, 1: list<object>}
+     */
+    private function partitionDeletesForUniqueConflicts(array $inserts, array $deletes): array
+    {
+        if ($inserts === [] || $deletes === []) {
+            return [[], $deletes];
+        }
+
+        $deleteKeys = [];
+
+        foreach ($deletes as $index => $entity) {
+            $metadata = $this->metadataFor($entity);
+            $values = $this->uniqueConflictValues($metadata, $entity);
+
+            foreach ($values as $key) {
+                $deleteKeys[$key][] = $index;
+            }
+        }
+
+        if ($deleteKeys === []) {
+            return [[], $deletes];
+        }
+
+        $earlyIndexes = [];
+
+        foreach ($inserts as $entity) {
+            $metadata = $this->metadataFor($entity);
+            $values = $this->uniqueConflictValues($metadata, $entity);
+
+            foreach ($values as $key) {
+                foreach ($deleteKeys[$key] ?? [] as $index) {
+                    $earlyIndexes[$index] = true;
+                }
+            }
+        }
+
+        if ($earlyIndexes === []) {
+            return [[], $deletes];
+        }
+
+        $early = [];
+        $late = [];
+
+        foreach ($deletes as $index => $entity) {
+            if (isset($earlyIndexes[$index])) {
+                $early[] = $entity;
+            } else {
+                $late[] = $entity;
+            }
+        }
+
+        return [$early, $late];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function uniqueConflictValues(ClassMetadata $metadata, object $entity): array
+    {
+        $keys = [];
+        $columns = [];
+
+        foreach ($metadata->properties as $property) {
+            if ($property->unique) {
+                $columns[] = $property->columnName;
+            }
+        }
+
+        foreach ($metadata->idProperties as $propertyName) {
+            $property = $metadata->properties[$propertyName] ?? null;
+
+            if ($property !== null && $property->columnName !== '') {
+                $columns[] = $property->columnName;
+            }
+        }
+
+        foreach (array_unique($columns) as $column) {
+            $propertyName = $metadata->getPropertyNameByColumn($column);
+
+            if ($propertyName === null) {
+                continue;
+            }
+
+            $property = $metadata->properties[$propertyName] ?? null;
+
+            if ($property === null) {
+                continue;
+            }
+
+            $value = ReflectionHelper::read($entity, $propertyName);
+
+            if ($value === null) {
+                continue;
+            }
+
+            $databaseValue = TypeConverter::toDatabase($value, $property->type);
+            $keys[] = $metadata->tableName . '|' . $column . '|' . serialize($databaseValue);
+        }
+
+        return $keys;
     }
 
     /**

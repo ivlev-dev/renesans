@@ -37,53 +37,21 @@ final class CapsuleCodec
      */
     public static function tryReadFrame(string $buffer, int $offset = 0): ?array
     {
-        $length = \strlen($buffer);
+        $type = self::readVarInt($buffer, $offset);
 
-        if ($offset >= $length) {
+        if ($type === null) {
             return null;
         }
 
-        $first = \ord($buffer[$offset]);
-        $width = 1 << ($first >> 6);
+        $valueLength = self::readVarInt($buffer, $offset);
 
-        if ($offset + $width > $length) {
-            return null;
-        }
-
-        $type = $first & 0x3F;
-
-        for ($index = 1; $index < $width; $index++) {
-            $type = ($type << 8) | \ord($buffer[$offset + $index]);
-        }
-
-        $offset += $width;
-
-        if ($offset >= $length) {
-            return null;
-        }
-
-        $first = \ord($buffer[$offset]);
-        $width = 1 << ($first >> 6);
-
-        if ($offset + $width > $length) {
-            return null;
-        }
-
-        $valueLength = $first & 0x3F;
-
-        for ($index = 1; $index < $width; $index++) {
-            $valueLength = ($valueLength << 8) | \ord($buffer[$offset + $index]);
-        }
-
-        $offset += $width;
-
-        if ($offset + $valueLength > $length) {
+        if ($valueLength === null || $valueLength > \strlen($buffer) - $offset) {
             return null;
         }
 
         return [
             'value' => $type,
-            'next' => $offset,
+            'next' => $offset + $valueLength,
         ];
     }
 
@@ -155,7 +123,7 @@ final class CapsuleCodec
             throw new Http3Exception('Capsule length exceeds maximum allowed size');
         }
 
-        if ($offset + $valueLength > $length) {
+        if ($valueLength > $length - $offset) {
             $offset = $start;
 
             return null;
@@ -165,5 +133,49 @@ final class CapsuleCodec
         $offset += $valueLength;
 
         return new Capsule($type, $value);
+    }
+
+    private static function readVarInt(string $buffer, int &$offset): ?int
+    {
+        $length = \strlen($buffer);
+
+        if ($offset < 0 || $offset >= $length) {
+            return null;
+        }
+
+        $first = \ord($buffer[$offset]);
+        $width = 1 << ($first >> 6);
+
+        if ($offset + $width > $length) {
+            return null;
+        }
+
+        if ($width === 1) {
+            $offset++;
+
+            return $first;
+        }
+
+        if ($width === 2) {
+            /** @var array{1: int} $unpacked */
+            $unpacked = \unpack('n', $buffer, $offset);
+            $offset += 2;
+
+            return $unpacked[1] & 0x3FFF;
+        }
+
+        if ($width === 4) {
+            /** @var array{1: int} $unpacked */
+            $unpacked = \unpack('N', $buffer, $offset);
+            $offset += 4;
+
+            return $unpacked[1] & 0x3FFF_FFFF;
+        }
+
+        /** @var array{1: int} $unpacked */
+        $unpacked = \unpack('J', $buffer, $offset);
+        $offset += 8;
+
+        return $unpacked[1] & 0x3FFF_FFFF_FFFF_FFFF;
     }
 }

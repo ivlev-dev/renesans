@@ -20,6 +20,7 @@ final readonly class RuntimeOptions
         public float $startupTimeout = 10.0,
         public float $reloadTimeout = 30.0,
         public int $maxReloadAttempts = 3,
+        public ?float $commandReadyFallback = null,
     ) {
         if ($this->workers < 1) {
             throw new InvalidArgumentException('Workers count must be at least 1');
@@ -63,6 +64,10 @@ final readonly class RuntimeOptions
 
         if ($this->maxReloadAttempts < 0) {
             throw new InvalidArgumentException('Max reload attempts must be greater than or equal to 0');
+        }
+
+        if ($this->commandReadyFallback !== null && (!\is_finite($this->commandReadyFallback) || $this->commandReadyFallback <= 0.0)) {
+            throw new InvalidArgumentException('Command ready fallback must be null or a positive finite number');
         }
     }
 

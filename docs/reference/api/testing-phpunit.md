@@ -10,7 +10,7 @@ Namespace: `Renesans\Testing\PhpUnit`. Публичных типов: 4.
 
 **final class** · namespace `Renesans\Testing\PhpUnit`
 
-- Реализует: `Psr\Http\Client\ClientInterface`
+- Реализует: `Psr\Http\Client\ClientInterface`, `Renesans\Webhooks\SafeWebhookHttpClientInterface`
 
 **Methods**
 

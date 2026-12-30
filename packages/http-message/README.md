@@ -1,5 +1,7 @@
 # renesans/http-message
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Реализация PSR-7 (`RequestInterface`, `ResponseInterface`, `ServerRequestInterface`, `StreamInterface`, `UriInterface`, `UploadedFileInterface`) и PSR-17 фабрик для HTTP-сообщений без внешних зависимостей.
 
 ## Установка

@@ -1,5 +1,7 @@
 # renesans/webauthn
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Серверная реализация WebAuthn/FIDO2/passkeys (WebAuthn Level 2/3) на PHP 8.6 без внешних библиотек: CBOR, COSE, модели, хранилища, регистрация и аутентификация.
 
 ## Возможности
@@ -543,7 +545,9 @@ $manager = new WebAuthnManager(
 - Callback вызывается после успешной проверки подписи leaf-сертификатом и до сохранения credential.
 - `true` — цепочка принята, `false` — `UnsupportedAttestationException`.
 - Исключение из callback пробрасывается вызывающему коду.
-- Без callback принимается любой валидный X.509 leaf с корректной подписью; для продакшена с basic attestation обязательно реализуйте проверку цепочки/доверия.
+- Без callback `x5c` (basic attestation) отклоняется с `UnsupportedAttestationException` (fail-closed). Явный opt-in только для локальной отладки: `WebAuthnOptions(..., allowUnverifiedX5c: true)`; в production используйте callback проверки цепочки/доверия.
+- `RedisChallengeStore::consume()` использует Lua `GET` + `DEL`, поэтому не требует Redis ≥ 6.2; `RedisCredentialStore::saveIfAbsent()` резервирует credential атомарно и предотвращает гонку дубликата регистрации.
+- `userVerification: 'preferred'` по спецификации допускает UP-only вход; результат содержит `AuthenticatedCredential::$userVerified`. Для логина/чувствительных операций задавайте `userVerification: 'required'` и проверяйте флаг.
 
 ### Аутентификация
 
@@ -615,7 +619,7 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 ## Ограничения
 
 - Attestation: только `none` и `packed` (self и basic x5c). Форматы `tpm`, `android-key`, `android-safetynet`, `apple`, `fido-u2f`, `windows` не поддерживаются и дают `UnsupportedAttestationException`.
-- Цепочка x5c не проверяется без пользовательского callback; встроенного доверенного хранилища нет.
+- Цепочка x5c без пользовательского callback отклоняется (fail-closed); встроенного доверенного хранилища нет. Явный opt-in — `allowUnverifiedX5c: true` (только dev/тесты).
 - `rpId` не выполняет IDN-преобразование: используйте punycode.
 - Аутентификатор может вернуть `signCount`, не увеличивающийся между входами; при `stored > 0` такой ответ трактуется как возможный клон и отклоняется. Нулевые счётчики (`stored == 0`, `new == 0`) разрешены для passkeys.
 - `tokenBinding` проверяется только структурно; `extensions` в authenticatorData декодируются и проверяются как CBOR map, но не интерпретируются.

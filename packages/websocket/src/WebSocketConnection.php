@@ -42,7 +42,10 @@ final class WebSocketConnection
 
     private ?Opcode $fragmentOpcode = null;
 
-    private string $fragmentPayload = '';
+    /** @var list<string> */
+    private array $fragmentChunks = [];
+
+    private int $fragmentLength = 0;
 
     private ?Utf8Validator $textValidator = null;
 
@@ -133,7 +136,7 @@ final class WebSocketConnection
             throw new \InvalidArgumentException('Text message payload must be valid UTF-8');
         }
 
-        $this->sendFrame($message->opcode, $message->payload);
+        $this->sendMessage($message->opcode, $message->payload);
     }
 
     public function sendText(string $text): void
@@ -142,12 +145,17 @@ final class WebSocketConnection
             throw new \InvalidArgumentException('Text message payload must be valid UTF-8');
         }
 
-        $this->sendFrame(Opcode::Text, $text);
+        $this->sendMessage(Opcode::Text, $text);
+    }
+
+    public function sendPrevalidatedText(string $text): void
+    {
+        $this->sendMessage(Opcode::Text, $text);
     }
 
     public function sendBinary(string $data): void
     {
-        $this->sendFrame(Opcode::Binary, $data);
+        $this->sendMessage(Opcode::Binary, $data);
     }
 
     public function ping(string $payload = ''): void
@@ -257,7 +265,8 @@ final class WebSocketConnection
                 }
 
                 $this->fragmentOpcode = $frame->opcode;
-                $this->fragmentPayload = $frame->payload;
+                $this->fragmentChunks = [$frame->payload];
+                $this->fragmentLength = \strlen($frame->payload);
 
                 if ($frame->opcode === Opcode::Text) {
                     $validator = new Utf8Validator();
@@ -276,7 +285,7 @@ final class WebSocketConnection
                     $this->failProtocol(new ProtocolException('Unexpected continuation frame', 1002));
                 }
 
-                $newLength = \strlen($this->fragmentPayload) + \strlen($frame->payload);
+                $newLength = $this->fragmentLength + \strlen($frame->payload);
 
                 if ($newLength > $this->options->maxMessageBytes) {
                     $this->failProtocol(new MessageTooBigException(
@@ -292,13 +301,17 @@ final class WebSocketConnection
                     $this->failProtocol(new ProtocolException('Text message payload is not valid UTF-8', 1007));
                 }
 
-                $this->fragmentPayload .= $frame->payload;
+                $this->fragmentChunks[] = $frame->payload;
+                $this->fragmentLength = $newLength;
 
                 if ($frame->fin) {
                     $opcode = $this->fragmentOpcode;
-                    $payload = $this->fragmentPayload;
+                    $payload = \count($this->fragmentChunks) === 1
+                        ? $this->fragmentChunks[0]
+                        : \implode('', $this->fragmentChunks);
                     $this->fragmentOpcode = null;
-                    $this->fragmentPayload = '';
+                    $this->fragmentChunks = [];
+                    $this->fragmentLength = 0;
                     $this->textValidator = null;
 
                     return $this->finishMessage($opcode, $payload, true);
@@ -420,6 +433,61 @@ final class WebSocketConnection
         }
     }
 
+    private function sendMessage(Opcode $opcode, string $payload): void
+    {
+        $length = \strlen($payload);
+
+        if ($length > $this->options->maxMessageBytes) {
+            throw new MessageTooBigException(\sprintf(
+                'Message of %d bytes exceeds limit of %d bytes',
+                $length,
+                $this->options->maxMessageBytes,
+            ));
+        }
+
+        if ($this->closed || $this->closeSent) {
+            throw new ConnectionClosedException('Connection is closed');
+        }
+
+        try {
+            $this->writeMutex->lock();
+        } catch (\Throwable $error) {
+            throw new ConnectionClosedException('Connection is closed', 0, $error);
+        }
+
+        try {
+            if ($this->isSendClosed()) {
+                throw new ConnectionClosedException('Connection is closed');
+            }
+
+            $deadline = self::writeDeadline($this->options->writeTimeout);
+
+            if ($length <= $this->options->maxFrameBytes) {
+                $this->writeFrame($opcode, $payload, true, $deadline);
+
+                return;
+            }
+
+            $maxFrameBytes = $this->options->maxFrameBytes;
+            $offset = 0;
+            $first = true;
+
+            while ($offset < $length) {
+                $chunk = \substr($payload, $offset, $maxFrameBytes);
+                $offset += \strlen($chunk);
+                $this->writeFrame(
+                    $first ? $opcode : Opcode::Continuation,
+                    $chunk,
+                    $offset >= $length,
+                    $deadline,
+                );
+                $first = false;
+            }
+        } finally {
+            $this->unlockQuietly();
+        }
+    }
+
     private function sendFrame(Opcode $opcode, string $payload): void
     {
         if ($this->closed || $this->closeSent) {
@@ -437,19 +505,29 @@ final class WebSocketConnection
                 throw new ConnectionClosedException('Connection is closed');
             }
 
-            $frame = FrameCodec::encode($opcode, $payload, true, $this->isClient);
-
-            try {
-                $this->transport->write($frame);
-            } catch (ConnectionClosedException $error) {
-                $this->markClosed();
-
-                throw $error;
-            } catch (WebSocketException $error) {
-                throw $error;
-            }
+            $this->writeFrame($opcode, $payload, true, self::writeDeadline($this->options->writeTimeout));
         } finally {
             $this->unlockQuietly();
+        }
+    }
+
+    private function writeFrame(Opcode $opcode, string $payload, bool $fin, ?int $deadline): void
+    {
+        $frame = FrameCodec::encode($opcode, $payload, $fin, $this->isClient);
+        $remaining = self::remaining($deadline);
+
+        if ($remaining !== null && $remaining <= 0.0) {
+            $this->markClosed();
+
+            throw new TimeoutException('Write timed out');
+        }
+
+        try {
+            $this->transport->write($frame, $remaining);
+        } catch (\Throwable $error) {
+            $this->markClosed();
+
+            throw $error;
         }
     }
 
@@ -477,9 +555,13 @@ final class WebSocketConnection
             $frame = FrameCodec::encode(Opcode::Close, $payload, true, $this->isClient);
 
             try {
-                $this->transport->write($frame);
+                $this->transport->write($frame, $this->options->writeTimeout);
             } catch (WebSocketException) {
                 // Best-effort close frame; the transport may already be closed.
+            } catch (\Throwable) {
+                $this->markClosed();
+
+                return;
             }
         } finally {
             $this->unlockQuietly();
@@ -492,7 +574,8 @@ final class WebSocketConnection
         $this->pendingFrames = [];
         $this->pendingIndex = 0;
         $this->fragmentOpcode = null;
-        $this->fragmentPayload = '';
+        $this->fragmentChunks = [];
+        $this->fragmentLength = 0;
         $this->textValidator = null;
         $this->initialConsumed = true;
         $this->initialBuffer = '';
@@ -523,6 +606,15 @@ final class WebSocketConnection
         } catch (\LogicException) {
             // Best-effort unlock; the mutex may already be released.
         }
+    }
+
+    private static function writeDeadline(?float $timeout): ?int
+    {
+        if ($timeout === null || $timeout === 0.0) {
+            return null;
+        }
+
+        return (int) (\hrtime(true) + (int) ($timeout * 1_000_000_000));
     }
 
     private static function remaining(?int $deadline): ?float

@@ -1,8 +1,8 @@
 # Очереди и планировщик
 
-Пакеты: [`renesans/queue`](../../packages/queue/README.md),
-[`renesans/scheduler`](../../packages/scheduler/README.md) и
-[`renesans/application-bindings`](../../packages/application-bindings/README.md) (ServiceProvider'ы,
+Пакеты: [`renesans/queue`](https://github.com/ivlev-dev/renesans/blob/main/packages/queue/README.md),
+[`renesans/scheduler`](https://github.com/ivlev-dev/renesans/blob/main/packages/scheduler/README.md) и
+[`renesans/application-bindings`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/README.md) (ServiceProvider'ы,
 `ConsoleKernel` и CLI-команды).
 
 Доменные пакеты поставляют классы очередей/планировщика, а service provider'ы, `ConsoleKernel` и
@@ -71,11 +71,13 @@ return [
 ];
 ```
 
-`Renesans\Bindings\Queue\QueueServiceProvider` регистрирует `HandlerRegistry(true)`,
-`JobHandlerResolverInterface`,
+`Renesans\Bindings\Queue\QueueServiceProvider` регистрирует `HandlerRegistry` с отключённым
+автоинстанцированием классов (`new HandlerRegistry()`), `JobHandlerResolverInterface`,
 `WorkerOptions`, `QueueManager`, `Queue`, `Worker` и добавляет в `console.commands` команды
-`queue:work`, `queue:failed`, `queue:retry`, `queue:flush`. Таблицы очереди для database-драйвера
-создаются через `QueueSchema` (см. [`database.md`](database.md)).
+`queue:work`, `queue:failed`, `queue:retry`, `queue:flush`. Явное `new HandlerRegistry(true)` или
+регистрация обработчиков требуется для классов обработчиков по имени (по умолчанию — только
+зарегистрированные callable/`JobHandlerInterface`). Таблицы очереди для database-драйвера
+создаются/обновляются через `QueueSchema::create()`/`upgrade()` (см. [`database.md`](database.md)).
 
 Во время выполнения долгой задачи `Worker` автоматически продлевает lease/visibility timeout
 через `QueueLeaseRenewalInterface::renew()` (реализован InMemory/Redis/Database драйверами;

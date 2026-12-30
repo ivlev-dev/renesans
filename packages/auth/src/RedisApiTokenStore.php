@@ -120,6 +120,13 @@ if current ~= 'null' and current:match('^%-?%d+$') == nil then
     redis.call('DEL', KEYS[1])
     return false
 end
+if current ~= 'null' then
+    local currentNum = tonumber(current)
+    local interval = tonumber(ARGV[5] or '0')
+    if interval and interval > 0 and lastUsedAt >= currentNum and lastUsedAt - currentNum < interval then
+        return 1
+    end
+end
 raw = string.sub(raw, 1, luStart - 1) .. tostring(lastUsedAt) .. string.sub(raw, commaPos)
 if hasExpiry then
     redis.call('SETEX', KEYS[1], expiresAt - now, raw)
@@ -423,9 +430,14 @@ LUA;
         private readonly RedisClient $redis,
         string $prefix = 'renesans:auth:api-token:',
         ?\Closure $clock = null,
+        private readonly int $touchIntervalSeconds = 60,
     ) {
         if ($prefix === '') {
             throw new InvalidArgumentException('Redis API token prefix must not be empty.');
+        }
+
+        if ($this->touchIntervalSeconds < 0) {
+            throw new InvalidArgumentException('API token touch interval must not be negative.');
         }
 
         $this->prefix = $prefix;
@@ -627,7 +639,7 @@ LUA;
         $this->execute(fn (): mixed => $redis->eval(
             self::TOUCH_SCRIPT,
             [$key],
-            [$id, $now, $lastUsedAt, $userPrefix],
+            [$id, $now, $lastUsedAt, $userPrefix, $this->touchIntervalSeconds],
         ));
     }
 

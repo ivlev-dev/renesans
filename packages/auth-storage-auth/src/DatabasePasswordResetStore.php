@@ -35,12 +35,25 @@ final class DatabasePasswordResetStore extends AbstractDatabaseStore implements 
         }
 
         $this->run(function () use ($token): void {
+            if ($this->hasUniqueIndex(TableNames::PASSWORD_RESET_TOKENS, 'user_id')) {
+                $this->upsert(
+                    TableNames::PASSWORD_RESET_TOKENS,
+                    ['token_hash', 'user_id', 'expires_at', 'created_at'],
+                    [$token->tokenHash, $token->userId, $token->expiresAt, $token->createdAt],
+                    ['token_hash', 'expires_at', 'created_at'],
+                    ['user_id'],
+                );
+
+                return;
+            }
+
             $this->connection->transaction(function () use ($token): void {
                 $this->deleteByColumn(TableNames::PASSWORD_RESET_TOKENS, 'user_id', $token->userId);
                 $this->upsert(
                     TableNames::PASSWORD_RESET_TOKENS,
                     ['token_hash', 'user_id', 'expires_at', 'created_at'],
                     [$token->tokenHash, $token->userId, $token->expiresAt, $token->createdAt],
+                    ['user_id', 'expires_at', 'created_at'],
                 );
             });
         }, 'Failed to save password reset token', PasswordResetException::class);

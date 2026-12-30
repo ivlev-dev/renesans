@@ -242,6 +242,19 @@ final class ConsoleTest extends TestCase
 
         self::assertSame(1, $result['code']);
         self::assertSame('', $result['stdout']);
+        self::assertSame('Command failed with an internal error.' . PHP_EOL, $result['stderr']);
+    }
+
+    #[Test]
+    public function itShowsUnhandledExceptionDetailsOnlyInVerboseMode(): void
+    {
+        $console = new Console();
+        $console->add(new FailCommand());
+
+        $result = $this->runConsole($console, ['bin/console', 'fail', '-v']);
+
+        self::assertSame(1, $result['code']);
+        self::assertSame('', $result['stdout']);
         self::assertSame('boom' . PHP_EOL, $result['stderr']);
     }
 

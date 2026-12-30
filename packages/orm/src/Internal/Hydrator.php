@@ -28,9 +28,13 @@ final class Hydrator
 
     private readonly EntityManager $entityManager;
 
+    /** @var \WeakMap<ClassMetadata, array{columns: list<array{property: string, column: string, type: string, enumClass: ?string}>, embeddedRoots: list<string>}> */
+    private \WeakMap $scalarPlans;
+
     public function __construct(EntityManager $entityManager)
     {
         $this->entityManager = $entityManager;
+        $this->scalarPlans = new \WeakMap();
     }
 
     public function reset(): void
@@ -94,7 +98,8 @@ final class Hydrator
         } catch (Throwable $error) {
             try {
                 $this->entityManager->flushDeferredEagerCollections();
-            } catch (Throwable) {
+            } catch (Throwable $flushError) {
+                error_log(sprintf('ORM deferred eager collection flush failed: %s', $flushError->getMessage()));
             }
 
             $this->hydrationBatchDepth--;
@@ -180,37 +185,29 @@ final class Hydrator
         bool $buildSnapshot,
         array $snapshot,
     ): array {
-        $embeddedRoots = [];
+        $plan = $this->scalarPlans[$metadata] ?? $this->buildScalarPlan($metadata);
 
-        foreach ($metadata->properties as $property) {
-            $dot = strpos($property->propertyName, '.');
-
-            if ($dot !== false) {
-                $embeddedRoots[substr($property->propertyName, 0, $dot)] = true;
-
-                continue;
-            }
-
-            if (!array_key_exists($property->columnName, $row)) {
+        foreach ($plan['columns'] as $property) {
+            if (!array_key_exists($property['column'], $row)) {
                 if ($buildSnapshot) {
-                    $snapshot[$property->propertyName] = null;
+                    $snapshot[$property['property']] = null;
                 }
 
                 continue;
             }
 
-            $raw = $row[$property->columnName];
-            $value = TypeConverter::hydrateValue($raw, $property->type, $property->enumClass);
-            ReflectionHelper::write($entity, $property->propertyName, $value);
+            $raw = $row[$property['column']];
+            $value = TypeConverter::hydrateValue($raw, $property['type'], $property['enumClass']);
+            ReflectionHelper::write($entity, $property['property'], $value);
 
             if ($buildSnapshot) {
-                $snapshot[$property->propertyName] = $raw === null
+                $snapshot[$property['property']] = $raw === null
                     ? null
-                    : TypeConverter::toDatabase($value, $property->type);
+                    : TypeConverter::toDatabase($value, $property['type']);
             }
         }
 
-        foreach (array_keys($embeddedRoots) as $root) {
+        foreach ($plan['embeddedRoots'] as $root) {
             $this->hydrateEmbeddedValue(
                 $entity,
                 $metadata,
@@ -224,6 +221,39 @@ final class Hydrator
         }
 
         return $snapshot;
+    }
+
+    /**
+     * @return array{columns: list<array{property: string, column: string, type: string, enumClass: ?string}>, embeddedRoots: list<string>}
+     */
+    private function buildScalarPlan(ClassMetadata $metadata): array
+    {
+        $columns = [];
+        $embeddedRoots = [];
+
+        foreach ($metadata->properties as $property) {
+            $dot = strpos($property->propertyName, '.');
+
+            if ($dot !== false) {
+                $embeddedRoots[substr($property->propertyName, 0, $dot)] = true;
+                continue;
+            }
+
+            $columns[] = [
+                'property' => $property->propertyName,
+                'column' => $property->columnName,
+                'type' => $property->type,
+                'enumClass' => $property->enumClass,
+            ];
+        }
+
+        $plan = [
+            'columns' => $columns,
+            'embeddedRoots' => array_keys($embeddedRoots),
+        ];
+        $this->scalarPlans[$metadata] = $plan;
+
+        return $plan;
     }
 
     /**

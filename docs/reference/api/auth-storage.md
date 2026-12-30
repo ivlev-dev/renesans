@@ -30,6 +30,7 @@ Namespace: `Renesans\AuthStorage`. Публичных типов: 4.
 - `public function tablePrefix(): string`
 - `public function tables(): array`
 - `public function toSql(string $driver): array`
+- `public function upgrade(Renesans\Database\ConnectionInterface $connection, bool $deduplicateUniqueIndexes = false, ?Closure $onWarning = null): void`
 
 ## `Renesans\AuthStorage\Dialect`
 

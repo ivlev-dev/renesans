@@ -21,7 +21,7 @@ final class RedisAuthorizationStateStoreTest extends RedisOidcTestCase
     {
         $client = $this->createClient();
         $prefix = $this->redisPrefix . 'state:';
-        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
         $state = new OidcAuthorizationState(
             state: 'state-1',
             codeVerifier: 'verifier-1',
@@ -68,7 +68,7 @@ final class RedisAuthorizationStateStoreTest extends RedisOidcTestCase
     {
         $client = $this->createClient();
         $prefix = $this->redisPrefix . 'state:';
-        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $client, $prefix): array {
             $store->save(new OidcAuthorizationState('expired', createdAt: $this->now, expiresAt: $this->now + 60));
@@ -99,7 +99,7 @@ final class RedisAuthorizationStateStoreTest extends RedisOidcTestCase
     public function concurrentConsumersAllowOnlyOneWinner(): void
     {
         $client = $this->createClient(null, new RedisPoolOptions(maxConnections: 16));
-        $store = new RedisOidcAuthorizationStateStore($client, $this->redisPrefix . 'state:', $this->clock());
+        $store = new RedisOidcAuthorizationStateStore($client, $this->redisPrefix . 'state:', $this->clock(), allowPlaintext: true);
         $state = new OidcAuthorizationState('concurrent', createdAt: $this->now, expiresAt: $this->now + 600);
 
         $result = $this->runInCoroutine(function () use ($store, $state): array {
@@ -132,11 +132,51 @@ final class RedisAuthorizationStateStoreTest extends RedisOidcTestCase
     }
 
     #[Test]
+    public function stateStoreFailsClosedWithoutKeyAndSupportsEncryptedRoundtrip(): void
+    {
+        $client = $this->createClient();
+        $prefix = $this->redisPrefix . 'enc-state:';
+
+        try {
+            new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock());
+            self::fail('Expected fail-closed configuration error');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('allowPlaintext', $exception->getMessage());
+        }
+
+        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock(), encryptionKey: 'state-encryption-key');
+        $state = new OidcAuthorizationState(
+            state: 'encrypted-state',
+            codeVerifier: 'secret-verifier',
+            redirectUri: 'https://client.example/callback',
+            scopes: ['openid'],
+            nonce: 'secret-nonce',
+            createdAt: $this->now,
+            expiresAt: $this->now + 600,
+        );
+
+        $result = $this->runInCoroutine(function () use ($store, $client, $prefix, $state): array {
+            $store->save($state);
+            $raw = $client->get($prefix . 'encrypted-state');
+            $peeked = $store->peek('encrypted-state', $this->now + 1);
+            $consumed = $store->consume('encrypted-state', $this->now + 1);
+
+            return [$raw, $peeked, $consumed];
+        });
+
+        self::assertIsString($result[0]);
+        self::assertStringNotContainsString('secret-verifier', $result[0]);
+        self::assertStringNotContainsString('secret-nonce', $result[0]);
+        self::assertEquals($state, $result[1]);
+        self::assertEquals($state, $result[2]);
+    }
+
+    #[Test]
     public function rejectsInvalidPrefixAndHandlesCorruptedPayload(): void
     {
         $client = $this->createClient();
         $prefix = $this->redisPrefix . 'state:';
-        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisOidcAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $client, $prefix): array {
             $client->set($prefix . 'bad', 'not-json');

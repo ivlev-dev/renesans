@@ -49,6 +49,7 @@ final class ResponseCacheOptions
         string $xCacheHeaderName = 'X-Cache',
         int|float|null $ttl = null,
         ?bool $xCacheHeader = null,
+        public readonly bool $requireExplicitCacheability = true,
     ) {
         $effectiveTtl = $ttl ?? $defaultTtl;
 

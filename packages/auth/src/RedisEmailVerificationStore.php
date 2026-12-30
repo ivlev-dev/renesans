@@ -181,6 +181,7 @@ LUA;
             'userId' => $userId,
             'expiresAt' => $token->expiresAt,
             'createdAt' => $token->createdAt,
+            'email' => $token->email,
             'uk' => $userHash,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         $tokenPrefix = $this->tokenPrefix();
@@ -357,13 +358,18 @@ LUA;
         $userId = $data['userId'] ?? null;
         $expiresAt = $data['expiresAt'] ?? null;
         $createdAt = $data['createdAt'] ?? 0;
+        $email = $data['email'] ?? null;
 
         if (!is_string($userId) || $userId === '' || !is_int($expiresAt) || !is_int($createdAt)) {
             return null;
         }
 
+        if ($email !== null && (!is_string($email) || $email === '')) {
+            return null;
+        }
+
         try {
-            return new EmailVerificationToken($userId, $tokenHash, $expiresAt, $createdAt);
+            return new EmailVerificationToken($userId, $tokenHash, $expiresAt, $createdAt, $email);
         } catch (InvalidArgumentException) {
             return null;
         }

@@ -293,7 +293,7 @@ final class IsolatedHandlerExecutor
         $length = strlen($frame);
 
         while ($offset < $length) {
-            $written = @fwrite($socket, substr($frame, $offset));
+            $written = fwrite($socket, substr($frame, $offset));
 
             if ($written === false || $written === 0) {
                 return;

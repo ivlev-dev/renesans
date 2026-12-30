@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 use Renesans\Filesystem\Exception\FileNotFoundException;
 use Renesans\Filesystem\Exception\InvalidConfigurationException;
 use Renesans\Filesystem\Exception\InvalidPathException;
@@ -18,8 +19,11 @@ use Renesans\Filesystem\FileMetadata;
 use Renesans\Filesystem\S3\S3Filesystem;
 use Renesans\Filesystem\S3\S3Options;
 use Renesans\Filesystem\Tests\Support\FakeHttpClient;
+use Renesans\Filesystem\Tests\Support\NoBufferStream;
+use Renesans\Filesystem\Tests\Support\NonSeekableStream;
 use Renesans\Filesystem\Visibility;
 use Renesans\Http\Message\Response;
+use Renesans\Http\Message\Stream;
 use RuntimeException;
 
 final class S3FilesystemTest extends TestCase
@@ -57,7 +61,12 @@ final class S3FilesystemTest extends TestCase
 
     public function testDefaultAclAndPutFile(): void
     {
-        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
+        $capturedBody = null;
+        $client = new FakeHttpClient(static function (RequestInterface $request) use (&$capturedBody): ResponseInterface {
+            $capturedBody = (string) $request->getBody();
+
+            return new Response(200);
+        });
         $filesystem = $this->filesystem($client, ['defaultAcl' => 'public-read']);
 
         $source = sys_get_temp_dir() . '/renesans-s3-source-' . bin2hex(random_bytes(6)) . '.txt';
@@ -71,12 +80,125 @@ final class S3FilesystemTest extends TestCase
 
         $request = $client->lastRequest();
         self::assertSame('PUT', $request->getMethod());
-        self::assertSame('file contents', (string) $request->getBody());
+        self::assertInstanceOf(StreamInterface::class, $request->getBody());
+        self::assertSame('file contents', $capturedBody);
         self::assertSame('public-read', $request->getHeaderLine('x-amz-acl'));
 
         $missing = $this->filesystem($client);
         $this->expectException(FileNotFoundException::class);
         $missing->putFile('x.txt', '/nonexistent/source.txt');
+    }
+
+    public function testPutFileClosesOwnedStreamOnSuccessAndFailure(): void
+    {
+        $source = sys_get_temp_dir() . '/renesans-s3-source-' . bin2hex(random_bytes(6)) . '.txt';
+        file_put_contents($source, 'resource-close-payload');
+        $baseline = count(get_resources('stream'));
+        $captured = null;
+
+        try {
+            $client = new FakeHttpClient(static function (RequestInterface $request) use (&$captured): ResponseInterface {
+                $captured = (string) $request->getBody();
+
+                return new Response(200);
+            });
+            $this->filesystem($client)->putFile('ok.txt', $source);
+
+            self::assertSame('resource-close-payload', $captured);
+            self::assertSame($baseline, count(get_resources('stream')));
+
+            $networkFailure = new FakeHttpClient(static function (): ResponseInterface {
+                throw new class ('connection refused') extends RuntimeException implements ClientExceptionInterface {
+                };
+            });
+
+            try {
+                $this->filesystem($networkFailure)->putFile('fail.txt', $source);
+                self::fail('Expected S3Exception');
+            } catch (S3Exception) {
+                self::addToAssertionCount(1);
+            }
+
+            self::assertSame($baseline, count(get_resources('stream')));
+
+            $denied = new FakeHttpClient(static fn (): ResponseInterface => new Response(
+                403,
+                [],
+                '<Error><Code>AccessDenied</Code><Message>Denied</Message></Error>',
+            ));
+
+            try {
+                $this->filesystem($denied)->putFile('denied.txt', $source);
+                self::fail('Expected S3Exception');
+            } catch (S3Exception) {
+                self::addToAssertionCount(1);
+            }
+
+            self::assertSame($baseline, count(get_resources('stream')));
+        } finally {
+            @unlink($source);
+        }
+    }
+
+    public function testPutDoesNotCloseCallerOwnedStream(): void
+    {
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
+        $filesystem = $this->filesystem($client);
+        $stream = new Stream('caller-owned');
+
+        $filesystem->put('owned.txt', $stream);
+
+        self::assertTrue($stream->isReadable());
+        $stream->rewind();
+        self::assertSame('caller-owned', $stream->getContents());
+    }
+
+    public function testPutStreamsSeekableBodyWithoutBuffering(): void
+    {
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
+        $filesystem = $this->filesystem($client);
+        $stream = new NoBufferStream('streamed payload');
+
+        $filesystem->put('stream.txt', $stream);
+
+        $request = $client->lastRequest();
+        self::assertSame($stream, $request->getBody());
+        self::assertSame(0, $stream->tell());
+        self::assertGreaterThan(0, $stream->reads);
+        self::assertSame(hash('sha256', 'streamed payload'), $request->getHeaderLine('x-amz-content-sha256'));
+        self::assertSame('16', $request->getHeaderLine('content-length'));
+        $this->assertValidSignature($request, 'AKID', 'SECRET', 'us-east-1');
+    }
+
+    public function testPutNonSeekableStreamUsesUnsignedPayload(): void
+    {
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
+        $filesystem = $this->filesystem($client);
+        $stream = new NonSeekableStream('streamed payload');
+
+        $filesystem->put('stream.txt', $stream);
+
+        $request = $client->lastRequest();
+        self::assertSame($stream, $request->getBody());
+        self::assertSame('UNSIGNED-PAYLOAD', $request->getHeaderLine('x-amz-content-sha256'));
+        $this->assertValidSignature($request, 'AKID', 'SECRET', 'us-east-1');
+    }
+
+    public function testWriteStreamExclusiveUsesConditionalPut(): void
+    {
+        $client = new FakeHttpClient(static function (RequestInterface $request): ResponseInterface {
+            return new Response($request->getHeaderLine('if-none-match') === '*' ? 412 : 400);
+        });
+        $filesystem = $this->filesystem($client);
+
+        self::assertFalse($filesystem->writeStreamExclusive('existing.txt', new Stream('first')));
+        $first = $client->lastRequest();
+        self::assertSame('*', $first->getHeaderLine('if-none-match'));
+        self::assertSame('first', (string) $first->getBody());
+
+        $okClient = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
+        $okFilesystem = $this->filesystem($okClient);
+        self::assertTrue($okFilesystem->writeStreamExclusive('new.txt', new Stream('second')));
     }
 
     public function testVirtualHostAndPrefix(): void

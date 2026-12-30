@@ -22,6 +22,15 @@ final class StreamWatcher
         $this->loop->cancelStreamState($this->state);
     }
 
+    /**
+     * @internal
+     * @param callable(\Throwable|null): void|null $handler
+     */
+    public function setCancelHandler(?callable $handler): void
+    {
+        $this->state->cancelHandler = $handler === null ? null : \Closure::fromCallable($handler);
+    }
+
     public function isActive(): bool
     {
         return $this->state->active && \is_resource($this->state->stream) && $this->state->watcher?->isActive() === true;

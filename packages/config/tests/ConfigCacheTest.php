@@ -71,22 +71,24 @@ final class ConfigCacheTest extends TestCase
         $loaded = ConfigCache::load($cachePath);
         self::assertSame('from-env', $loaded->get('app.name'));
         self::assertTrue($loaded->get('app.debug'));
-        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $env));
 
-        $fresh = ConfigCache::loadIfFresh($cachePath, $configDirectory);
+        $fresh = ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $env);
         self::assertInstanceOf(Config::class, $fresh);
         self::assertSame('from-env', $fresh->get('app.name'));
 
         file_put_contents($configFile, "<?php\nreturn ['name' => 'changed', 'debug' => false];\n");
 
-        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
-        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, $env));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $env));
 
         ConfigCache::compile($configDirectory, $env, $cachePath);
 
         $reloaded = ConfigCache::load($cachePath);
         self::assertSame('changed', $reloaded->get('app.name'));
         self::assertFalse($reloaded->get('app.debug'));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, new Env(['APP_NAME' => 'other'])));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, new Env(['APP_NAME' => 'other'])));
     }
 
     #[Test]
@@ -356,14 +358,15 @@ final class ConfigCacheTest extends TestCase
         file_put_contents($envFile, "APP_NAME=first\n");
         $cachePath = $directory . '/storage/cache/config.php';
 
-        ConfigCache::compile($configDirectory, new Env(['APP_NAME' => 'first']), $cachePath);
-        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
-        self::assertNotNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+        $env = new Env(['APP_NAME' => 'first']);
+        ConfigCache::compile($configDirectory, $env, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $env));
+        self::assertNotNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $env));
 
         file_put_contents($envFile, "APP_NAME=second\n");
 
-        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
-        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, $env));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $env));
     }
 
     #[Test]
@@ -429,9 +432,406 @@ final class ConfigCacheTest extends TestCase
     public function itBuildsDefaultCachePath(): void
     {
         self::assertSame(
-            '/app/storage/cache/config.php',
+            '/app/storage/cache/config.json',
             ConfigCache::defaultPath('/app/'),
         );
+    }
+
+    #[Test]
+    public function itInvalidatesCacheWhenRuntimeEnvironmentChanges(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents($configDirectory . '/app.php', "<?php\nreturn ['name' => 'app'];\n");
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        putenv('RENESANS_TEST_CACHE_ENV=first');
+        $_ENV['RENESANS_TEST_CACHE_ENV'] = 'first';
+        $_SERVER['RENESANS_TEST_CACHE_ENV'] = 'first';
+
+        try {
+            ConfigCache::compile($configDirectory, null, $cachePath);
+            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+            self::assertNotNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+            putenv('RENESANS_TEST_CACHE_ENV=second');
+            $_ENV['RENESANS_TEST_CACHE_ENV'] = 'second';
+            $_SERVER['RENESANS_TEST_CACHE_ENV'] = 'second';
+
+            self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+            self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+        } finally {
+            putenv('RENESANS_TEST_CACHE_ENV');
+            unset($_ENV['RENESANS_TEST_CACHE_ENV'], $_SERVER['RENESANS_TEST_CACHE_ENV']);
+        }
+    }
+
+    #[Test]
+    public function itInvalidatesCacheWhenIncludedConfigFileChanges(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        $sharedDirectory = $directory . '/shared';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        self::assertTrue(mkdir($sharedDirectory, 0777, true));
+        $sharedFile = $sharedDirectory . '/values.php';
+        file_put_contents($sharedFile, "<?php\nreturn ['shared' => 'v1'];\n");
+        file_put_contents(
+            $configDirectory . '/app.php',
+            "<?php\nreturn require dirname(__DIR__) . '/shared/values.php';\n",
+        );
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertSame('v1', ConfigCache::loadIfFresh($cachePath, $configDirectory)?->get('app.shared'));
+
+        file_put_contents($sharedFile, "<?php\nreturn ['shared' => 'v2'];\n");
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+    }
+
+    #[Test]
+    public function itInvalidatesCacheWhenNestedConfigFileChanges(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        $nestedDirectory = $configDirectory . '/shared';
+        self::assertTrue(mkdir($nestedDirectory, 0777, true));
+        $nestedFile = $nestedDirectory . '/values.php';
+        file_put_contents($nestedFile, "<?php\nreturn ['shared' => 'v1'];\n");
+        file_put_contents(
+            $configDirectory . '/app.php',
+            "<?php\nreturn require __DIR__ . '/shared/values.php';\n",
+        );
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+
+        file_put_contents($nestedFile, "<?php\nreturn ['shared' => 'v2'];\n");
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+    }
+
+    #[Test]
+    public function itRejectsSymlinkAncestorsAndPublicRootPaths(): void
+    {
+        $directory = $this->createDirectory();
+        $realDirectory = $directory . '/real';
+        self::assertTrue(mkdir($realDirectory, 0700, true));
+        $link = $directory . '/link';
+        self::assertTrue(symlink($realDirectory, $link));
+
+        try {
+            ConfigCache::store(new Config(['app' => ['name' => 'x']]), $link . '/storage/cache/config.php');
+            self::fail('Expected symlink ancestor rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('symbolic link', $error->getMessage());
+        } finally {
+            @unlink($link);
+        }
+
+        try {
+            ConfigCache::store(new Config(['app' => ['name' => 'x']]), $directory . '/public/storage/cache/config.php');
+            self::fail('Expected public root rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('public', $error->getMessage());
+        }
+
+        self::assertFileDoesNotExist($directory . '/public/storage/cache/config.php');
+    }
+
+    #[Test]
+    public function itKeepsFreshCacheAcrossCliAndWebIrrelevantGlobalsAndInvalidatesRelevantEnv(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents(
+            $configDirectory . '/app.php',
+            "<?php\nreturn [\n"
+            . "    'env' => \$env?->get('APP_ENV', 'default'),\n"
+            . "    'feature' => \$env?->get('RENESANS_TEST_CACHE_VALUE', 'none'),\n"
+            . "];\n",
+        );
+        $cachePath = $directory . '/storage/cache/config.php';
+        $keys = [
+            'APP_ENV',
+            'APP_NAME',
+            'RENESANS_TEST_CACHE_VALUE',
+            'HTTP_HOST',
+            'REQUEST_URI',
+            'PATH',
+            'SHELL',
+            'REMOTE_ADDR',
+            'TERM',
+            'UNRELATED_VAR',
+        ];
+        $snapshot = $this->snapshotEnvironment($keys);
+
+        try {
+            $this->applyEnvironment([
+                'APP_ENV' => 'production',
+                'APP_NAME' => 'Demo',
+                'RENESANS_TEST_CACHE_VALUE' => 'value-1',
+                'HTTP_HOST' => 'cli.local',
+                'REQUEST_URI' => '/bin/console',
+                'PATH' => '/usr/bin',
+                'SHELL' => '/bin/bash',
+                'REMOTE_ADDR' => '127.0.0.1',
+                'TERM' => 'xterm',
+                'UNRELATED_VAR' => 'cli',
+            ]);
+            $cliEnv = Env::fromGlobals();
+            ConfigCache::compile($configDirectory, $cliEnv, $cachePath);
+            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $cliEnv));
+
+            $this->applyEnvironment([
+                'HTTP_HOST' => 'api.example.com',
+                'REQUEST_URI' => '/api/items?x=1',
+                'PATH' => '/usr/local/bin',
+                'SHELL' => '/bin/sh',
+                'REMOTE_ADDR' => '10.0.0.1',
+                'TERM' => 'dumb',
+                'UNRELATED_VAR' => 'web',
+            ]);
+
+            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+            $fresh = ConfigCache::loadIfFresh($cachePath, $configDirectory);
+            self::assertNotNull($fresh);
+            self::assertSame('production', $fresh->get('app.env'));
+            self::assertSame('value-1', $fresh->get('app.feature'));
+
+            $this->applyEnvironment(['RENESANS_TEST_CACHE_VALUE' => 'value-2']);
+            self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+            self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+            $this->applyEnvironment(['RENESANS_TEST_CACHE_VALUE' => 'value-1']);
+            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+
+            $envCli = new Env([
+                'APP_ENV' => 'production',
+                'APP_NAME' => 'Demo',
+                'RENESANS_TEST_CACHE_VALUE' => 'value-1',
+                'PATH' => '/usr/bin',
+                'SHELL' => '/bin/bash',
+                'HTTP_HOST' => 'cli.local',
+                'UNRELATED_VAR' => 'cli',
+            ]);
+            ConfigCache::compile($configDirectory, $envCli, $cachePath);
+
+            $envWeb = new Env([
+                'APP_ENV' => 'production',
+                'APP_NAME' => 'Demo',
+                'RENESANS_TEST_CACHE_VALUE' => 'value-1',
+                'PATH' => '/usr/local/bin',
+                'SHELL' => '/bin/zsh',
+                'HTTP_HOST' => 'web.example',
+                'UNRELATED_VAR' => 'web',
+            ]);
+            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $envWeb));
+            self::assertNotNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $envWeb));
+
+            $envDevelopment = new Env([
+                'APP_ENV' => 'development',
+                'APP_NAME' => 'Demo',
+                'RENESANS_TEST_CACHE_VALUE' => 'value-1',
+            ]);
+            self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, $envDevelopment));
+            self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $envDevelopment));
+        } finally {
+            $this->restoreEnvironment($snapshot);
+        }
+    }
+
+    #[Test]
+    public function productionAndDevelopmentCachesDoNotMix(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents(
+            $configDirectory . '/app.php',
+            "<?php\nreturn ['env' => \$env?->get('APP_ENV', 'production'), 'debug' => \$env?->bool('APP_DEBUG', false)];\n",
+        );
+        $cachePath = $directory . '/storage/cache/config.php';
+        $production = new Env(['APP_ENV' => 'production', 'APP_DEBUG' => '0']);
+        $development = new Env(['APP_ENV' => 'development', 'APP_DEBUG' => '1']);
+
+        ConfigCache::compile($configDirectory, $production, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $production));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, $development));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $development));
+        self::assertSame('production', ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $production)?->get('app.env'));
+
+        ConfigCache::compile($configDirectory, $development, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $development));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, $production));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $production));
+        $loadedDevelopment = ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $development);
+        self::assertInstanceOf(Config::class, $loadedDevelopment);
+        self::assertSame('development', $loadedDevelopment->get('app.env'));
+    }
+
+    #[Test]
+    public function itTracksDynamicallyRequestedEnvironmentKeys(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents(
+            $configDirectory . '/app.php',
+            "<?php\n\$key = 'CUSTOM_DYNAMIC_KEY';\nreturn ['value' => \$env?->get(\$key, 'default')];\n",
+        );
+        $cachePath = $directory . '/storage/cache/config.php';
+        $first = new Env(['CUSTOM_DYNAMIC_KEY' => 'one']);
+        $same = new Env(['CUSTOM_DYNAMIC_KEY' => 'one', 'UNRELATED_VALUE' => 'a']);
+        $changed = new Env(['CUSTOM_DYNAMIC_KEY' => 'two']);
+        $unrelated = new Env(['CUSTOM_DYNAMIC_KEY' => 'one', 'UNRELATED_VALUE' => 'b']);
+
+        ConfigCache::compile($configDirectory, $first, $cachePath);
+
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $same));
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $unrelated));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory, null, $changed));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $changed));
+    }
+
+    #[Test]
+    public function itInvalidatesCacheOnEnvLocalContentAndFileMtimeChanges(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        $configFile = $configDirectory . '/app.php';
+        file_put_contents($configFile, "<?php\nreturn ['value' => 'x'];\n");
+        $envLocal = $directory . '/.env.local';
+        file_put_contents($envLocal, "LOCAL_SETTING=one\n");
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+
+        $mtime = (int) filemtime($envLocal);
+        touch($envLocal, $mtime + 5);
+        clearstatcache(true, $envLocal);
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+
+        $mtime = (int) filemtime($envLocal);
+        file_put_contents($envLocal, "LOCAL_SETTING=two\n");
+        touch($envLocal, $mtime);
+        clearstatcache(true, $envLocal);
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+
+        $configMtime = (int) filemtime($configFile);
+        touch($configFile, $configMtime + 5);
+        clearstatcache(true, $configFile);
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+    }
+
+    #[Test]
+    public function itLoadsLegacyFormatTwoCacheButTreatsOldFingerprintAsStale(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        $configFile = $configDirectory . '/app.php';
+        file_put_contents($configFile, "<?php\nreturn ['name' => 'new'];\n");
+        $cachePath = $directory . '/storage/cache/config.php';
+        self::assertTrue(mkdir(dirname($cachePath), 0700, true));
+        $configHash = hash_file('sha256', $configFile);
+        self::assertIsString($configHash);
+        $this->writeCacheFile($cachePath, [
+            'format' => 2,
+            'generated_at' => time(),
+            'sources' => [
+                'app' => $configHash,
+                '@env' => hash('sha256', serialize(['PATH' => '/usr/bin', 'SHELL' => '/bin/bash'])),
+            ],
+            'payload' => base64_encode(serialize(['app' => ['name' => 'legacy-v2']])),
+        ]);
+        chmod(dirname($cachePath), 0700);
+
+        self::assertSame('legacy-v2', ConfigCache::load($cachePath)->get('app.name'));
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+        $loaded = ConfigCache::loadIfFresh($cachePath, $configDirectory);
+        self::assertInstanceOf(Config::class, $loaded);
+        self::assertSame('new', $loaded->get('app.name'));
+        $raw = file_get_contents($cachePath);
+        self::assertIsString($raw);
+        $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        self::assertSame(2, $decoded['format']);
+        self::assertIsArray($decoded['sources']);
+        self::assertArrayHasKey('@env', $decoded['sources']);
+        self::assertArrayHasKey('@env_keys', $decoded['sources']);
+        self::assertArrayHasKey('@env_all', $decoded['sources']);
+    }
+
+    /**
+     * @param list<string> $keys
+     * @return array{env: array<string, mixed>, server: array<string, mixed>, getenv: array<string, string|false>}
+     */
+    private function snapshotEnvironment(array $keys): array
+    {
+        $getenv = [];
+
+        foreach ($keys as $key) {
+            $getenv[$key] = getenv($key);
+        }
+
+        return [
+            'env' => $_ENV,
+            'server' => $_SERVER,
+            'getenv' => $getenv,
+        ];
+    }
+
+    /**
+     * @param array<string, string> $values
+     */
+    private function applyEnvironment(array $values): void
+    {
+        foreach ($values as $key => $value) {
+            $_ENV[$key] = $value;
+            $_SERVER[$key] = $value;
+            putenv($key . '=' . $value);
+        }
+    }
+
+    /**
+     * @param array{env: array<string, mixed>, server: array<string, mixed>, getenv: array<string, string|false>} $snapshot
+     */
+    private function restoreEnvironment(array $snapshot): void
+    {
+        $_ENV = $snapshot['env'];
+        $_SERVER = $snapshot['server'];
+
+        foreach ($snapshot['getenv'] as $key => $value) {
+            if ($value === false) {
+                putenv($key);
+            } else {
+                putenv($key . '=' . $value);
+            }
+        }
     }
 
     private function createDirectory(): string

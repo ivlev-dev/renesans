@@ -293,7 +293,9 @@ final class Container implements ContainerInterface
     /**
      * Releases the root scope and resets scoped services. Inside a coroutine asynchronous
      * disposers are awaited. Outside a coroutine the event loop is driven until async disposal
-     * finishes. All disposers run in reverse creation order; the first disposal error is thrown.
+     * finishes; when the loop is already running outside a coroutine disposal is scheduled in
+     * the loop and its errors are reported to the loop error handler. All disposers run in
+     * reverse creation order; otherwise the first disposal error is thrown.
      */
     public function close(): void
     {
@@ -346,6 +348,15 @@ final class Container implements ContainerInterface
                         return $scope->instances[$id];
                     }
                 }
+            }
+        }
+
+        if (!isset($this->aliases[$id]) && $definition === null) {
+            $simpleKey = strtolower(ltrim($id, '\\'));
+            $simple = $this->planner->simpleClass($simpleKey);
+
+            if ($simple !== null) {
+                return new $simple();
             }
         }
 

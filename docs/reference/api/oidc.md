@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 50.
+Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 51.
 
 ## `Renesans\Oidc\Client\AddressFilteringHttpClientInterface`
 
@@ -79,13 +79,14 @@ Contract for PSR-18 clients that can enforce connection-time IP address filterin
 
 **final class** · namespace `Renesans\Oidc\Client`
 
-- Реализует: `Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface`
+- Реализует: `Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface`, `Renesans\Oidc\Client\PeekableOidcAuthorizationStateStoreInterface`
 
 **Methods**
 
 - `public function cleanup(?int $now = null): int`
 - `public function consume(string $state, ?int $now = null): ?Renesans\Oidc\Client\OidcAuthorizationState`
 - `public function count(?int $now = null): int`
+- `public function peek(string $state, ?int $now = null): ?Renesans\Oidc\Client\OidcAuthorizationState`
 - `public function save(Renesans\Oidc\Client\OidcAuthorizationState $state): void`
 
 ## `Renesans\Oidc\Client\JwksCacheInterface`
@@ -240,7 +241,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Oidc\Client\OidcOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\OAuth2Client $oauth2Client = null, ?Renesans\Oidc\Client\DiscoveryClient $discovery = null, ?Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface $stateStore = null, ?Renesans\Oidc\Client\JwksProviderInterface $jwksFetcher = null, ?Closure $clock = null, bool $allowUnsafeRedirectingClient = false)`
+- `public function __construct(Renesans\Oidc\Client\OidcOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\OAuth2Client $oauth2Client = null, ?Renesans\Oidc\Client\DiscoveryClient $discovery = null, ?Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface $stateStore = null, ?Renesans\Oidc\Client\JwksProviderInterface $jwksFetcher = null, ?Closure $clock = null, bool $allowUnsafeRedirectingClient = false, ?Renesans\OAuth2\Client\RefreshLockInterface $refreshLock = null)`
 - `public function buildEndSessionUrl(?string $idToken = null, ?string $postLogoutRedirectUri = null, ?string $state = null): ?string`
 - `public function clearJwksCache(): void`
 - `public function createAuthorizationUrl(?array $scopes = null, ?string $state = null, ?bool $usePkce = null, ?string $nonce = null, ?array $extraParams = []): Renesans\Oidc\Client\OidcAuthorizationRequest`
@@ -332,6 +333,16 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Oidc\Client\PeekableOidcAuthorizationStateStoreInterface`
+
+**interface** · namespace `Renesans\Oidc\Client`
+
+- Расширяет интерфейсы: `Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface`
+
+**Methods**
+
+- `public function peek(string $state, ?int $now = null): ?Renesans\Oidc\Client\OidcAuthorizationState`
+
 ## `Renesans\Oidc\Client\PolicyAwareDiscoveryCacheInterface`
 
 **interface** · namespace `Renesans\Oidc\Client`
@@ -380,7 +391,7 @@ Optional policy-aware extension of DiscoveryCacheInterface. Cached metadata is r
 
 **Methods**
 
-- `public function __construct(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, string $jwksUri, array $responseTypesSupported = [0 => 'code'], array $subjectTypesSupported = [0 => 'public'], array $idTokenSigningAlgValuesSupported = [0 => 'RS256'], ?string $userinfoEndpoint = null, ?string $revocationEndpoint = null, ?string $endSessionEndpoint = null, ?string $introspectionEndpoint = null, ?array $scopesSupported = null, array $tokenEndpointAuthMethodsSupported = [0 => 'client_secret_basic', 1 => 'client_secret_post', 2 => 'none'], array $codeChallengeMethodsSupported = [0 => 'S256', 1 => 'plain'], array $claimsSupported = [], array $raw = [], ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, array $grantTypesSupported = [0 => 'authorization_code', 1 => 'refresh_token', 2 => 'client_credentials'], array $responseModesSupported = [0 => 'query', 1 => 'fragment', 2 => 'form_post', 3 => 'query.jwt', 4 => 'fragment.jwt', 5 => 'form_post.jwt', 6 => 'jwt'], bool $requestParameterSupported = false, bool $requestUriParameterSupported = false, bool $requirePushedAuthorizationRequests = false, array $authorizationSigningAlgValuesSupported = [], array $dpopSigningAlgValuesSupported = [], array $allowedEndpointHosts = [], bool $allowInsecureHttp = false)`
+- `public function __construct(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, string $jwksUri, array $responseTypesSupported = [0 => 'code'], array $subjectTypesSupported = [0 => 'public'], array $idTokenSigningAlgValuesSupported = [0 => 'RS256'], ?string $userinfoEndpoint = null, ?string $revocationEndpoint = null, ?string $endSessionEndpoint = null, ?string $introspectionEndpoint = null, ?array $scopesSupported = null, array $tokenEndpointAuthMethodsSupported = [0 => 'client_secret_basic', 1 => 'client_secret_post', 2 => 'none'], array $codeChallengeMethodsSupported = [0 => 'S256'], array $claimsSupported = [], array $raw = [], ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, array $grantTypesSupported = [0 => 'authorization_code', 1 => 'refresh_token', 2 => 'client_credentials'], array $responseModesSupported = [0 => 'query', 1 => 'fragment', 2 => 'form_post', 3 => 'query.jwt', 4 => 'fragment.jwt', 5 => 'form_post.jwt', 6 => 'jwt'], bool $requestParameterSupported = false, bool $requestUriParameterSupported = false, bool $requirePushedAuthorizationRequests = false, array $authorizationSigningAlgValuesSupported = [], array $dpopSigningAlgValuesSupported = [], array $allowedEndpointHosts = [], bool $allowInsecureHttp = false)`
 - `public static function fromArray(array $data, string $expectedIssuer, array $allowedEndpointHosts = [], bool $allowInsecureHttp = false): Renesans\Oidc\Client\ProviderMetadata`
 - `public function supportsCodeFlow(): bool`
 - `public function supportsGrantType(string $grantType): bool`
@@ -422,13 +433,14 @@ Optional policy-aware extension of DiscoveryCacheInterface. Cached metadata is r
 
 **final class** · namespace `Renesans\Oidc\Client`
 
-- Реализует: `Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface`
+- Реализует: `Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface`, `Renesans\Oidc\Client\PeekableOidcAuthorizationStateStoreInterface`
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oidc:state:', ?Closure $clock = null)`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oidc:state:', ?Closure $clock = null, ?string $encryptionKey = null, bool $allowPlaintext = false)`
 - `public function cleanup(?int $now = null): int`
 - `public function consume(string $state, ?int $now = null): ?Renesans\Oidc\Client\OidcAuthorizationState`
+- `public function peek(string $state, ?int $now = null): ?Renesans\Oidc\Client\OidcAuthorizationState`
 - `public function save(Renesans\Oidc\Client\OidcAuthorizationState $state): void`
 
 ## `Renesans\Oidc\Client\TokenClient`
@@ -530,7 +542,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Oidc\Provider\OidcProviderOptions $options)`
+- `public function __construct(Renesans\Oidc\Provider\OidcProviderOptions $options, ?Renesans\OAuth2\Server\ServerOptions $oauth2Options = null)`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 - `public function metadata(): array`
 
@@ -541,7 +553,7 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(Renesans\Oidc\Provider\OidcProviderOptions $options)`
-- `public function issue(string $subject, string $clientId, array $scopes, ?string $nonce = null, ?string $accessToken = null, ?int $authTime = null, array $extraClaims = []): string`
+- `public function issue(string $subject, string $clientId, array $scopes, ?string $nonce = null, ?string $accessToken = null, ?int $authTime = null, array $extraClaims = [], ?string $code = null): string`
 
 ## `Renesans\Oidc\Provider\InMemoryUserInfoProvider`
 
@@ -561,8 +573,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public static function export(Renesans\Jwt\Key\KeyInterface $key, ?string $defaultAlgorithm = null): array`
-- `public static function exportKeys(Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $keys, ?string $defaultAlgorithm = null): array`
+- `public static function export(Renesans\Jwt\Key\KeyInterface $key, ?string $defaultAlgorithm = null, bool $includeDefaultAlgorithm = true): array`
+- `public static function exportKeys(Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $keys, ?string $defaultAlgorithm = null, bool $includeDefaultAlgorithm = true): array`
 
 ## `Renesans\Oidc\Provider\JwksHandler`
 
@@ -616,11 +628,15 @@ _Публичных членов, объявленных в этом типе, �
 
 **Properties**
 
+- `public readonly ?Renesans\Jwt\JwtManager $authorizationResponseJwtManager`
 - `public readonly Renesans\Jwt\JwtManager $idTokenManager`
 - `public readonly Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $jwksKeys`
 - `public readonly Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider`
 - `public readonly array $allowedScopes`
 - `public readonly array $claimsSupported`
+- `public readonly bool $allowPlainPkce`
+- `public readonly bool $requestParameterSupported`
+- `public readonly bool $requestUriParameterSupported`
 - `public readonly bool $requirePushedAuthorizationRequests`
 - `public readonly int $idTokenTtl`
 - `public readonly string $authorizationEndpoint`
@@ -640,7 +656,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $issuer, Renesans\Jwt\JwtManager $idTokenManager, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $jwksKeys, string $signingAlgorithm = 'RS256', int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS, string $subjectType = 'public', ?string $authorizationEndpoint = null, ?string $tokenEndpoint = null, ?string $userInfoEndpoint = null, ?string $jwksUri = null, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $endSessionEndpoint = null, string $discoveryCacheControl = 'public, max-age=3600', ?Closure $clock = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, bool $requirePushedAuthorizationRequests = false, bool $allowInsecureHttp = false)`
+- `public function __construct(string $issuer, Renesans\Jwt\JwtManager $idTokenManager, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $jwksKeys, string $signingAlgorithm = 'RS256', int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS, string $subjectType = 'public', ?string $authorizationEndpoint = null, ?string $tokenEndpoint = null, ?string $userInfoEndpoint = null, ?string $jwksUri = null, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $endSessionEndpoint = null, string $discoveryCacheControl = 'public, max-age=3600', ?Closure $clock = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, bool $requirePushedAuthorizationRequests = false, bool $allowInsecureHttp = false, bool $allowPlainPkce = false, ?Renesans\Jwt\JwtManager $authorizationResponseJwtManager = null, bool $requestParameterSupported = false, bool $requestUriParameterSupported = false)`
 - `public function clock(): ?Closure`
 - `public static function fromKey(string $issuer, Renesans\Jwt\Key\KeyInterface $key, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, string $signingAlgorithm = 'RS256', ?Closure $clock = null, int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS, bool $allowInsecureHttp = false): Renesans\Oidc\Provider\OidcProviderOptions`
 - `public function jwksKeySet(): Renesans\Jwt\Key\KeySet`

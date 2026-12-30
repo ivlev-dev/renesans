@@ -679,6 +679,13 @@ final class RedisCacheBench
             'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
         ];
+        $payload = \Renesans\Benchmarks\BenchmarkRunner::adapterRecord(
+            $payload,
+            $this->quick ? 'quick' : 'full',
+            $latencies,
+            0,
+            0.0,
+        );
 
         echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), PHP_EOL;
     }

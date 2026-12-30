@@ -125,6 +125,15 @@ final class UnitOfWorkState
         }
     }
 
+    public function forgetProxy(object $proxy, string $key): void
+    {
+        unset($this->proxies[$proxy]);
+
+        if (isset($this->identityMap[$key]) && $this->identityMap[$key]->get() === $proxy) {
+            unset($this->identityMap[$key]);
+        }
+    }
+
     public function findByIdentityKey(string $key): ?object
     {
         if (!isset($this->identityMap[$key])) {

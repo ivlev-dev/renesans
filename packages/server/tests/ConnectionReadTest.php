@@ -538,14 +538,23 @@ final class ConnectionReadTest extends ServerTestCase
 
         try {
             $driver = async(function () use ($connection, $clientStream, $payload): array {
-                $this->clientWriteAll($clientStream, $payload);
-                \stream_socket_shutdown($clientStream, \STREAM_SHUT_WR);
-                $this->waitFor(static fn (): bool => $connection->isReadEof());
+                $writer = async(function () use ($clientStream, $payload): void {
+                    $this->clientWriteAll($clientStream, $payload);
+                    \stream_socket_shutdown($clientStream, \STREAM_SHUT_WR);
+                });
                 $received = '';
 
-                while (($chunk = $connection->read(65536)) !== '') {
+                while (true) {
+                    $chunk = $connection->read(65536);
+
+                    if ($chunk === '') {
+                        break;
+                    }
+
                     $received .= $chunk;
                 }
+
+                await($writer);
 
                 return [
                     \strlen($received),

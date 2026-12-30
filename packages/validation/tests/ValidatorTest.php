@@ -335,6 +335,24 @@ final class ValidatorTest extends TestCase
     }
 
     #[Test]
+    public function usesProvidedReflectionCacheAndSharesMetadataBetweenInstances(): void
+    {
+        $reflection = new ReflectionCache();
+        $first = new Validator($reflection);
+        $user = new User(name: null, email: 'bad');
+
+        $result = $first->validate($user);
+        self::assertSame(2, $result->count());
+        $countAfterFirst = $reflection->getMemoryCount();
+        self::assertGreaterThan(0, $countAfterFirst);
+
+        $second = new Validator($reflection);
+        $again = $second->validate($user);
+        self::assertSame($result->getErrors(), $again->getErrors());
+        self::assertSame($countAfterFirst, $reflection->getMemoryCount());
+    }
+
+    #[Test]
     public function validateValueHandlesSingleConstraintAndPath(): void
     {
         $validator = new Validator();

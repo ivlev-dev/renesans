@@ -307,4 +307,17 @@ final class TlsConfigTest extends TestCase
 
         return $path;
     }
+
+    #[Test]
+    public function usesOptionsHostForPeerNameAndTlsDecision(): void
+    {
+        $config = TlsConfig::fromOptions(
+            new ConnectionOptions('pgsql', options: ['host' => 'db.internal']),
+            '127.0.0.1',
+        );
+
+        self::assertSame(TlsConfig::MODE_VERIFY_FULL, $config->mode);
+        self::assertSame('db.internal', $config->peerName);
+    }
+
 }

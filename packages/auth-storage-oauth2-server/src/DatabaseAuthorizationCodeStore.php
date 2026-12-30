@@ -57,6 +57,7 @@ final class DatabaseAuthorizationCodeStore extends AbstractDatabaseStore impleme
                     'auth_time',
                     'created_at',
                     'used',
+                    'dpop_jkt',
                 ],
                 [
                     $code->codeHash,
@@ -71,6 +72,7 @@ final class DatabaseAuthorizationCodeStore extends AbstractDatabaseStore impleme
                     $code->authTime,
                     $code->createdAt,
                     self::boolToInt($code->isUsed()),
+                    $code->dpopJkt,
                 ],
             ),
             'Failed to save OAuth2 authorization code',
@@ -277,6 +279,10 @@ final class DatabaseAuthorizationCodeStore extends AbstractDatabaseStore impleme
                 authTime: self::decodeNullableInt($row['auth_time'] ?? null, 'auth_time'),
                 createdAt: self::decodeInt($row['created_at'] ?? null, 'created_at'),
                 used: self::decodeBool($row['used'] ?? null, 'used'),
+                dpopJkt: self::decodeNullableString(
+                    self::decodeRequiredField($row, 'dpop_jkt'),
+                    'dpop_jkt',
+                ),
             );
         } catch (InvalidArgumentException) {
             return null;

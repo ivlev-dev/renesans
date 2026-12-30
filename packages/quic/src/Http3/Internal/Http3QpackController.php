@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Renesans\Quic\Http3\Internal;
 
 use Closure;
+use Renesans\Quic\Http3\Http3ErrorCode;
+use Renesans\Quic\Http3\Http3Exception;
 use Renesans\Quic\Http3\Http3Setting;
 use Renesans\Quic\Http3\QPack;
 use Renesans\Quic\Http3\QPackBlockedException;
@@ -20,6 +22,9 @@ use Renesans\Quic\VarInt;
  */
 final class Http3QpackController
 {
+    private const int MAX_BLOCKED_HEADER_BLOCKS = 1024;
+    private const int MAX_BLOCKED_HEADER_BYTES = 1_048_576;
+
     private ?QPackEncoder $encoder = null;
 
     private ?QPackDecoder $decoder = null;
@@ -31,6 +36,8 @@ final class Http3QpackController
     /** @var array<int, array{payload: string, kind: string, pushId: ?int}> Stream ID => blocked section. */
     private array $blockedHeaderBlocks = [];
 
+    private int $blockedHeaderBytes = 0;
+
     /**
      * @param Closure(int): void $markStreamIgnored
      */
@@ -38,7 +45,11 @@ final class Http3QpackController
         private readonly QuicConnection $quic,
         private readonly int $localMaxTableCapacity,
         private readonly Closure $markStreamIgnored,
+        private readonly int $localMaxBlockedStreams = 0,
     ) {
+        if ($localMaxBlockedStreams < 0) {
+            throw new Http3Exception('QPACK max blocked streams must not be negative');
+        }
     }
 
     public function setPeerMaxTableCapacity(int $capacity): void
@@ -50,7 +61,7 @@ final class Http3QpackController
      * @param list<array{0: string, 1: string}> $pairs
      * @param array<int, int> $peerSettings
      */
-    public function encodeHeaderSection(array $pairs, array $peerSettings): string
+    public function encodeHeaderSection(array $pairs, array $peerSettings, ?int $streamId = null): string
     {
         $capacity = $peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0;
 
@@ -59,7 +70,7 @@ final class Http3QpackController
         }
 
         $blocked = $peerSettings[Http3Setting::QPACK_BLOCKED_STREAMS] ?? 0;
-        $block = $this->encoder($capacity, $blocked)->encode($pairs);
+        $block = $this->encoder($capacity, $blocked)->encode($pairs, $streamId);
         $this->flushEncoderInstructions();
 
         return $block;
@@ -79,17 +90,31 @@ final class Http3QpackController
         try {
             $headers = $decoder->decode($payload, $streamId);
         } catch (QPackBlockedException) {
+            if (!isset($this->blockedHeaderBlocks[$streamId])) {
+                if (\count($this->blockedHeaderBlocks) >= self::MAX_BLOCKED_HEADER_BLOCKS
+                    || $this->blockedHeaderBytes + \strlen($payload) > self::MAX_BLOCKED_HEADER_BYTES
+                ) {
+                    throw new Http3Exception('QPACK blocked section buffer limit exceeded', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED, $streamId);
+                }
+            } else {
+                $this->blockedHeaderBytes -= \strlen($this->blockedHeaderBlocks[$streamId]['payload']);
+            }
+
             $this->blockedHeaderBlocks[$streamId] = [
                 'payload' => $payload,
                 'kind' => $kind,
                 'pushId' => $pushId,
             ];
+            $this->blockedHeaderBytes += \strlen($payload);
             $this->flushDecoderInstructions();
 
             return null;
         }
 
-        unset($this->blockedHeaderBlocks[$streamId]);
+        if (isset($this->blockedHeaderBlocks[$streamId])) {
+            $this->blockedHeaderBytes -= \strlen($this->blockedHeaderBlocks[$streamId]['payload']);
+            unset($this->blockedHeaderBlocks[$streamId]);
+        }
         $this->flushDecoderInstructions();
 
         return $headers;
@@ -123,6 +148,7 @@ final class Http3QpackController
                 continue;
             }
 
+            $this->blockedHeaderBytes -= \strlen($blocked['payload']);
             unset($this->blockedHeaderBlocks[$streamId]);
             $resumed[] = [
                 'streamId' => $streamId,
@@ -139,12 +165,22 @@ final class Http3QpackController
 
     public function cancelStream(int $streamId): void
     {
+        if (isset($this->blockedHeaderBlocks[$streamId])) {
+            $this->blockedHeaderBytes -= \strlen($this->blockedHeaderBlocks[$streamId]['payload']);
+            unset($this->blockedHeaderBlocks[$streamId]);
+        }
+
         if ($this->decoder === null) {
             return;
         }
 
         $this->decoder->cancelStream($streamId);
         $this->flushDecoderInstructions();
+    }
+
+    public function blockedHeaderBlockCount(): int
+    {
+        return \count($this->blockedHeaderBlocks);
     }
 
     private function encoder(int $capacity, int $blockedStreams): QPackEncoder
@@ -159,7 +195,7 @@ final class Http3QpackController
     private function decoder(): QPackDecoder
     {
         if ($this->decoder === null) {
-            $this->decoder = new QPackDecoder($this->localMaxTableCapacity);
+            $this->decoder = new QPackDecoder($this->localMaxTableCapacity, $this->localMaxBlockedStreams);
         }
 
         return $this->decoder;

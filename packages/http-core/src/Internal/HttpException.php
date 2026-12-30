@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Internal;
 
+use Renesans\Http\Message\HttpExceptionInterface;
 use RuntimeException;
 
-final class HttpException extends RuntimeException
+final class HttpException extends RuntimeException implements HttpExceptionInterface
 {
     /**
      * @param array<string, string|list<string>> $headers
@@ -15,8 +16,14 @@ final class HttpException extends RuntimeException
         private readonly int $statusCode,
         string $message = '',
         private readonly array $headers = [],
+        private readonly bool $closeConnection = true,
     ) {
         parent::__construct($message !== '' ? $message : self::defaultMessage($statusCode));
+    }
+
+    public function shouldCloseConnection(): bool
+    {
+        return $this->closeConnection;
     }
 
     public function getStatusCode(): int
@@ -36,6 +43,7 @@ final class HttpException extends RuntimeException
     {
         return match ($statusCode) {
             400 => 'Bad Request',
+            408 => 'Request Timeout',
             413 => 'Content Too Large',
             414 => 'URI Too Long',
             431 => 'Request Header Fields Too Large',

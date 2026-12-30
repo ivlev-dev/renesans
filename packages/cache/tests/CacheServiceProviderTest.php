@@ -270,6 +270,43 @@ final class CacheServiceProviderTest extends TestCase
     }
 
     #[Test]
+    public function itUsesSafeDefaultRedisPrefixAndKeepsForeignKeysOnClear(): void
+    {
+        ServiceAvailability::requireRedis($this);
+        $client = $this->redisClient();
+        $app = new Application($this->makeTempDirectory(), new Config([
+            'cache' => [
+                'stores' => [
+                    'default' => [
+                        'driver' => 'redis',
+                    ],
+                ],
+            ],
+        ]));
+        $app->getContainer()->value(RedisClient::class, $client);
+        $app->register(new CacheServiceProvider());
+        $app->boot();
+        $store = $app->get(StoreInterface::class);
+        self::assertInstanceOf(RedisStore::class, $store);
+        $sessionKey = 'renesans:session:' . bin2hex(random_bytes(8));
+
+        $this->runCoroutine(function () use ($client, $store, $sessionKey): void {
+            $client->command('SET', $sessionKey, 'session-value');
+            $store->set('own', 'cache-value', null);
+            self::assertTrue($store->clear());
+            self::assertNull($store->get('own'));
+            self::assertSame('session-value', $client->command('GET', $sessionKey));
+            $client->command('DEL', $sessionKey);
+        });
+
+        $property = new \ReflectionProperty(RedisStore::class, 'namespace');
+        $namespace = $property->getValue($store);
+        self::assertIsString($namespace);
+        self::assertStringStartsWith('renesans:cache:', $namespace);
+        $app->shutdown();
+    }
+
+    #[Test]
     public function itBuildsRedisStoreFromConnectionArrayAndClosesClientOnShutdown(): void
     {
         ServiceAvailability::requireRedis($this);
@@ -457,6 +494,8 @@ final class CacheServiceProviderTest extends TestCase
             ['cache' => ['stores' => ['default' => ['driver' => 'unknown']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 123]]]],
             ['cache' => ['prefix' => 123, 'stores' => ['default' => ['driver' => 'memory']]]],
+            ['cache' => ['prefix' => '', 'stores' => ['default' => ['driver' => 'memory']]]],
+            ['cache' => ['prefix' => '   ', 'stores' => ['default' => ['driver' => 'memory']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'file']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => 123]]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => '']]]],
@@ -465,6 +504,8 @@ final class CacheServiceProviderTest extends TestCase
             ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => '/tmp', 'allowed_classes' => [123]]]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'allowed_classes' => 'invalid']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'prefix' => 123]]]],
+            ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'prefix' => '']]]],
+            ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'prefix' => '   ']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'connection' => '']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'connection' => 123]]]],

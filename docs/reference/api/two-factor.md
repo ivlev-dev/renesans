@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\TwoFactor`. Публичных типов: 37.
+Namespace: `Renesans\TwoFactor`. Публичных типов: 40.
 
 ## `Renesans\TwoFactor\Base32`
 
@@ -69,6 +69,17 @@ _Публичных членов, объявленных в этом типе, �
 - `public function has(string $userId): bool`
 - `public function regenerate(string $userId, ?int $count = null): Renesans\TwoFactor\RecoveryCodesResult`
 - `public function store(string $userId, array $hashedCodes): void`
+
+## `Renesans\TwoFactor\InMemoryThrottleStore`
+
+**final class** · namespace `Renesans\TwoFactor`
+
+- Реализует: `Renesans\TwoFactor\ThrottleStoreInterface`
+
+**Methods**
+
+- `public function clear(string $key): void`
+- `public function hit(string $key, int $decaySeconds, int $now): int`
 
 ## `Renesans\TwoFactor\InMemoryTimeStepStore`
 
@@ -139,7 +150,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Password\PasswordHasher $hasher, Renesans\TwoFactor\RecoveryCodeOptions $options = new \Renesans\TwoFactor\RecoveryCodeOptions(...))`
+- `public function __construct(Renesans\Password\PasswordHasher $hasher, Renesans\TwoFactor\RecoveryCodeOptions $options = new \Renesans\TwoFactor\RecoveryCodeOptions(...), ?string $pepper = null)`
 - `public function generate(?int $count = null): Renesans\TwoFactor\RecoveryCodesResult`
 - `public function normalize(string $code): string`
 - `public function options(): Renesans\TwoFactor\RecoveryCodeOptions`
@@ -156,13 +167,14 @@ _Публичных членов, объявленных в этом типе, �
 
 **Properties**
 
+- `public readonly ?string $pepper`
 - `public readonly int $count`
 - `public readonly int $length`
 - `public readonly int $segments`
 
 **Methods**
 
-- `public function __construct(int $count = 10, int $length = 10, int $segments = 2)`
+- `public function __construct(int $count = 10, int $length = 10, int $segments = 2, ?string $pepper = null)`
 - `public function withCount(int $count): Renesans\TwoFactor\RecoveryCodeOptions`
 - `public function withLength(int $length): Renesans\TwoFactor\RecoveryCodeOptions`
 
@@ -210,6 +222,18 @@ _Публичных членов, объявленных в этом типе, �
 - `public function has(string $userId): bool`
 - `public function regenerate(string $userId, ?int $count = null): Renesans\TwoFactor\RecoveryCodesResult`
 - `public function store(string $userId, array $hashedCodes): void`
+
+## `Renesans\TwoFactor\RedisThrottleStore`
+
+**final class** · namespace `Renesans\TwoFactor`
+
+- Реализует: `Renesans\TwoFactor\ThrottleStoreInterface`
+
+**Methods**
+
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:two_factor:throttle:')`
+- `public function clear(string $key): void`
+- `public function hit(string $key, int $decaySeconds, int $now): int`
 
 ## `Renesans\TwoFactor\RedisTimeStepStore`
 
@@ -270,6 +294,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public function put(Psr\Http\Message\ServerRequestInterface $request, Renesans\TwoFactor\TwoFactorChallenge $challenge): void`
 - `public function remove(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function sessionKey(): string`
+
+## `Renesans\TwoFactor\ThrottleStoreInterface`
+
+**interface** · namespace `Renesans\TwoFactor`
+
+**Methods**
+
+- `public function clear(string $key): void`
+- `public function hit(string $key, int $decaySeconds, int $now): int`
 
 ## `Renesans\TwoFactor\TimeStepStoreInterface`
 
@@ -469,11 +502,11 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\TwoFactor\TwoFactorOptions $options, Renesans\TwoFactor\TwoFactorStoreInterface $store, Renesans\TwoFactor\RecoveryCodeStoreInterface $recoveryStore, Renesans\TwoFactor\TotpManager $totp, Renesans\TwoFactor\RecoveryCodeManager $recoveryCodes, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
+- `public function __construct(Renesans\TwoFactor\TwoFactorOptions $options, Renesans\TwoFactor\TwoFactorStoreInterface $store, Renesans\TwoFactor\RecoveryCodeStoreInterface $recoveryStore, Renesans\TwoFactor\TotpManager $totp, Renesans\TwoFactor\RecoveryCodeManager $recoveryCodes, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null, ?Renesans\TwoFactor\ThrottleStoreInterface $throttle = null)`
 - `public function beginEnrollment(string $userId, string $accountName, ?string $issuer = null): Renesans\TwoFactor\EnrollmentResult`
 - `public function cancelEnrollment(string $userId): void`
 - `public function confirmEnrollment(string $userId, string $code, ?string $identifier = null): bool`
-- `public static function create(Renesans\TwoFactor\TwoFactorOptions $options, Renesans\TwoFactor\TwoFactorStoreInterface $store, Renesans\TwoFactor\RecoveryCodeStoreInterface $recoveryStore, Renesans\Password\PasswordHasher $hasher, ?Renesans\TwoFactor\TimeStepStoreInterface $timeStepStore = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null): Renesans\TwoFactor\TwoFactorManager`
+- `public static function create(Renesans\TwoFactor\TwoFactorOptions $options, Renesans\TwoFactor\TwoFactorStoreInterface $store, Renesans\TwoFactor\RecoveryCodeStoreInterface $recoveryStore, Renesans\Password\PasswordHasher $hasher, ?Renesans\TwoFactor\TimeStepStoreInterface $timeStepStore = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null, ?Renesans\TwoFactor\ThrottleStoreInterface $throttle = null): Renesans\TwoFactor\TwoFactorManager`
 - `public function disable(string $userId, string $code): bool`
 - `public function hasPendingEnrollment(string $userId): bool`
 - `public function options(): Renesans\TwoFactor\TwoFactorOptions`
@@ -504,22 +537,27 @@ _Публичных членов, объявленных в этом типе, �
 **Properties**
 
 - `public readonly ?Closure $clock`
+- `public readonly ?string $recoveryPepper`
 - `public readonly Renesans\TwoFactor\TotpAlgorithm $algorithm`
 - `public readonly bool $allowInMemoryReplayProtection`
 - `public readonly int $challengeTtl`
 - `public readonly int $digits`
+- `public readonly int $enrollmentDecaySeconds`
 - `public readonly int $maxAttempts`
+- `public readonly int $maxEnrollmentAttempts`
+- `public readonly int $maxVerificationAttempts`
 - `public readonly int $period`
 - `public readonly int $recoveryCount`
 - `public readonly int $recoveryLength`
 - `public readonly int $recoverySegments`
 - `public readonly int $secretBytes`
+- `public readonly int $verificationDecaySeconds`
 - `public readonly int $window`
 - `public readonly string $issuer`
 
 **Methods**
 
-- `public function __construct(string $issuer = 'Renesans', int $digits = 6, int $period = 30, Renesans\TwoFactor\TotpAlgorithm $algorithm = Renesans\TwoFactor\TotpAlgorithm::Sha1, int $window = 1, int $recoveryCount = 10, int $recoveryLength = 10, int $recoverySegments = 2, int $challengeTtl = 300, int $maxAttempts = 5, int $secretBytes = 20, ?Closure $clock = null, bool $allowInMemoryReplayProtection = false)`
+- `public function __construct(string $issuer = 'Renesans', int $digits = 6, int $period = 30, Renesans\TwoFactor\TotpAlgorithm $algorithm = Renesans\TwoFactor\TotpAlgorithm::Sha1, int $window = 1, int $recoveryCount = 10, int $recoveryLength = 10, int $recoverySegments = 2, int $challengeTtl = 300, int $maxAttempts = 5, int $secretBytes = 20, ?Closure $clock = null, bool $allowInMemoryReplayProtection = false, int $maxVerificationAttempts = 10, int $verificationDecaySeconds = 60, int $maxEnrollmentAttempts = 10, int $enrollmentDecaySeconds = 60, ?string $recoveryPepper = null)`
 - `public function now(): int`
 - `public function recoveryOptions(): Renesans\TwoFactor\RecoveryCodeOptions`
 

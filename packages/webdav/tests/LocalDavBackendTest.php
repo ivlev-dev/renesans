@@ -69,7 +69,8 @@ final class LocalDavBackendTest extends TestCase
         $stat = $this->backend->stat('/hello.txt');
         $this->assertNotNull($stat);
         $this->assertSame(5, $stat->contentLength);
-        $this->assertSame(\md5('hello'), $stat->etag);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', (string) $stat->etag);
+        $this->assertSame($stat->etag, $this->backend->stat('/hello.txt')?->etag);
         $this->assertSame('hello', (string) $this->backend->read('/hello.txt'));
 
         $root = $this->backend->list('/');

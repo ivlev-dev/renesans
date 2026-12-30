@@ -7,13 +7,17 @@ namespace Renesans\EventLoop;
 use Io\Poll\Backend;
 use Io\Poll\Context;
 use Io\Poll\Event;
+use Io\Poll\FailedPollOperationException;
 use Io\Poll\FailedPollWaitException;
 use Io\Poll\Watcher;
 use Renesans\EventLoop\Exception\EventLoopException;
+use Renesans\EventLoop\Exception\LimitExceededException;
 use Renesans\EventLoop\Exception\LoopAlreadyRunningException;
 use Renesans\EventLoop\Internal\CallbackQueue;
 use Renesans\EventLoop\Internal\ContextPollWaiter;
 use Renesans\EventLoop\Internal\DurationUtil;
+use Renesans\EventLoop\Internal\GlobalSignalRegistry;
+use Renesans\EventLoop\Internal\LoopContext;
 use Renesans\EventLoop\Internal\PollFailurePolicy;
 use Renesans\EventLoop\Internal\PollWaiter;
 use Renesans\EventLoop\Internal\SignalState;
@@ -29,6 +33,12 @@ final class EventLoop
     private const MAX_EVENTS = 1024;
 
     private const MAX_SIGNAL = 64;
+
+    private const DEFAULT_MAX_TIMERS = 100000;
+
+    private const DEFAULT_MAX_WATCHERS = 100000;
+
+    private const DEFAULT_MAX_QUEUED = 2000000;
 
     private Context $context;
 
@@ -65,10 +75,8 @@ final class EventLoop
 
     private ?Watcher $signalPollWatcher = null;
 
-    /** @var (\Closure(int): void)|null */
-    private ?\Closure $signalHandler = null;
-
     private int $nextSignalId = 0;
+
 
     /** @var (\Closure(\Throwable): void)|null */
     private ?\Closure $errorHandler = null;
@@ -86,7 +94,14 @@ final class EventLoop
         ?callable $clock = null,
         ?callable $sleeper = null,
         ?PollWaiter $pollWaiter = null,
+        private readonly int $maxTimers = self::DEFAULT_MAX_TIMERS,
+        private readonly int $maxStreamWatchers = self::DEFAULT_MAX_WATCHERS,
+        private readonly int $maxQueuedCallbacks = self::DEFAULT_MAX_QUEUED,
+        private readonly int $timerBatchLimit = self::TICK_BATCH_LIMIT,
     ) {
+        if ($maxTimers < 1 || $maxStreamWatchers < 1 || $maxQueuedCallbacks < 1 || $timerBatchLimit < 1) {
+            throw new \InvalidArgumentException('Event loop limits must be positive');
+        }
         $this->context = new Context($backend);
         $this->pollWaiter = $pollWaiter ?? new ContextPollWaiter();
         $this->pollFailurePolicy = new PollFailurePolicy();
@@ -110,12 +125,8 @@ final class EventLoop
 
     public function __destruct()
     {
-        foreach ($this->signalStatesById as $state) {
-            $state->active = false;
-            foreach ($state->signals as $signal) {
-                unset($this->signalStatesBySignal[$signal]);
-                self::restoreDefaultSignal($signal);
-            }
+        foreach (\array_values($this->signalStatesById) as $state) {
+            $this->cancelSignalState($state);
         }
 
         $this->signalStatesById = [];
@@ -208,27 +219,10 @@ final class EventLoop
      */
     public function delay(Duration|int|float $delay, callable $callback, mixed ...$args): Timer
     {
+        $delayNs = DurationUtil::toNanoseconds($delay);
 
-        if (\is_float($delay)) {
-            if ($delay < 0.0 || $delay >= 1.0e12) {
-                throw new \InvalidArgumentException('Delay must be finite and not negative');
-            }
-
-            $delayNs = (int) ($delay * 1_000_000_000);
-        } elseif (\is_int($delay)) {
-            if ($delay < 0) {
-                throw new \InvalidArgumentException('Delay must not be negative');
-            }
-
-            $delayNs = $delay * 1_000_000_000;
-        } elseif ($delay instanceof Duration) {
-            if ($delay->negative) {
-                throw new \InvalidArgumentException('Duration must not be negative');
-            }
-
-            $delayNs = $delay->seconds * 1_000_000_000 + $delay->nanoseconds;
-        } else {
-            throw new \InvalidArgumentException('Invalid delay');
+        if ($this->timers->count() >= $this->maxTimers) {
+            throw new LimitExceededException('Maximum number of timers exceeded');
         }
 
         $id = $this->timers->schedule($this->now(), $delayNs, $callback, $args === [] ? [] : \array_values($args), 0);
@@ -241,31 +235,14 @@ final class EventLoop
      */
     public function repeat(Duration|int|float $interval, callable $callback, mixed ...$args): Timer
     {
-
-        if (\is_float($interval)) {
-            if ($interval < 0.0 || $interval >= 1.0e12) {
-                throw new \InvalidArgumentException('Delay must be finite and not negative');
-            }
-
-            $intervalNs = (int) ($interval * 1_000_000_000);
-        } elseif (\is_int($interval)) {
-            if ($interval < 0) {
-                throw new \InvalidArgumentException('Delay must not be negative');
-            }
-
-            $intervalNs = $interval * 1_000_000_000;
-        } elseif ($interval instanceof Duration) {
-            if ($interval->negative) {
-                throw new \InvalidArgumentException('Duration must not be negative');
-            }
-
-            $intervalNs = $interval->seconds * 1_000_000_000 + $interval->nanoseconds;
-        } else {
-            throw new \InvalidArgumentException('Invalid interval');
-        }
+        $intervalNs = DurationUtil::toNanoseconds($interval);
 
         if ($intervalNs <= 0) {
             throw new \InvalidArgumentException('Repeat interval must be positive');
+        }
+
+        if ($this->timers->count() >= $this->maxTimers) {
+            throw new LimitExceededException('Maximum number of timers exceeded');
         }
 
         $id = $this->timers->schedule($this->now(), $intervalNs, $callback, $args === [] ? [] : \array_values($args), $intervalNs);
@@ -279,6 +256,11 @@ final class EventLoop
     public function defer(callable $callback, mixed ...$args): void
     {
         $deferred = $this->deferred;
+
+        if ($deferred->size >= $this->maxQueuedCallbacks) {
+            throw new LimitExceededException('Maximum number of deferred callbacks exceeded');
+        }
+
         $closure = $callback instanceof \Closure ? $callback : \Closure::fromCallable($callback);
 
         if ($args === []) {
@@ -296,6 +278,11 @@ final class EventLoop
     public function queueClosure(\Closure $callback): void
     {
         $microtasks = $this->microtasks;
+
+        if ($microtasks->size >= $this->maxQueuedCallbacks) {
+            throw new LimitExceededException('Maximum number of queued callbacks exceeded');
+        }
+
         $microtasks->items[] = $callback;
         $microtasks->size++;
     }
@@ -306,6 +293,11 @@ final class EventLoop
     public function queue(callable $callback, mixed ...$args): void
     {
         $microtasks = $this->microtasks;
+
+        if ($microtasks->size >= $this->maxQueuedCallbacks) {
+            throw new LimitExceededException('Maximum number of queued callbacks exceeded');
+        }
+
         $closure = $callback instanceof \Closure ? $callback : \Closure::fromCallable($callback);
 
         if ($args === []) {
@@ -328,18 +320,33 @@ final class EventLoop
         }
 
         $normalized = $this->normalizeSignals($signals);
-        \pcntl_async_signals(true);
         $this->ensureSignalPipe();
+        $write = $this->signalWrite;
 
-        $handler = $this->signalHandler;
-
-        if ($handler === null) {
-            throw new EventLoopException('Signal handler is not initialized');
+        if (!\is_resource($write)) {
+            throw new EventLoopException('Signal pipe is not initialized');
         }
 
+        $acquired = [];
+
         foreach ($normalized as $signal) {
-            if (($this->signalStatesBySignal[$signal] ?? []) === []) {
-                \pcntl_signal($signal, $handler);
+            if (($this->signalStatesBySignal[$signal] ?? []) !== []) {
+                continue;
+            }
+
+            try {
+                GlobalSignalRegistry::acquireSignal($this, $signal, $write);
+                $acquired[] = $signal;
+            } catch (\Throwable $error) {
+                foreach ($acquired as $doneSignal) {
+                    GlobalSignalRegistry::releaseSignal($this, $doneSignal);
+                }
+
+                if ($this->signalStatesById === []) {
+                    $this->closeSignalPipe();
+                }
+
+                throw $error;
             }
         }
 
@@ -382,18 +389,17 @@ final class EventLoop
 
     public function runOnce(?Duration $timeout = null): bool
     {
-        $timeoutNs = $timeout === null ? null : DurationUtil::toNanoseconds($timeout);
-
-        if (!$this->running) {
-            $this->stopRequested = false;
+        if ($this->running) {
+            throw new LoopAlreadyRunningException('Event loop is already running');
         }
+
+        $timeoutNs = $timeout === null ? null : DurationUtil::toNanoseconds($timeout);
+        $this->stopRequested = false;
 
         try {
             return $this->tick($timeoutNs);
         } finally {
-            if (!$this->running) {
-                $this->stopRequested = false;
-            }
+            $this->stopRequested = false;
         }
     }
 
@@ -410,7 +416,7 @@ final class EventLoop
     /**
      * @internal
      */
-    public function cancelStreamState(StreamState $state): void
+    public function cancelStreamState(StreamState $state, ?\Throwable $reason = null, bool $notify = false): void
     {
         if (!$state->active) {
             return;
@@ -419,12 +425,24 @@ final class EventLoop
         $state->active = false;
         unset($this->streamStates[$state->id]);
 
-        $watcher = $state->watcher;
+        $watch = $state->watcher;
         $state->watcher = null;
         $state->publicWatcher = null;
+        $state->onReadable = null;
+        $state->onWritable = null;
+        $cancelHandler = $state->cancelHandler;
+        $state->cancelHandler = null;
 
-        if ($watcher !== null && $watcher->isActive()) {
-            $watcher->remove();
+        if ($watch !== null && $watch->isActive()) {
+            $watch->remove();
+        }
+
+        if ($notify && $cancelHandler !== null) {
+            try {
+                $cancelHandler($reason);
+            } catch (\Throwable $error) {
+                $this->handleError($error);
+            }
         }
     }
 
@@ -439,6 +457,7 @@ final class EventLoop
 
         $state->active = false;
         $state->publicWatcher = null;
+        $state->callback = null;
         unset($this->signalStatesById[$state->id]);
 
         foreach ($state->signals as $signal) {
@@ -452,7 +471,7 @@ final class EventLoop
 
             if ($remaining === []) {
                 unset($this->signalStatesBySignal[$signal]);
-                self::restoreDefaultSignal($signal);
+                GlobalSignalRegistry::releaseSignal($this, $signal);
             } else {
                 $this->signalStatesBySignal[$signal] = $remaining;
             }
@@ -469,6 +488,17 @@ final class EventLoop
             return false;
         }
 
+        $entered = LoopContext::enter($this, Loop::isDefault($this));
+
+        try {
+            return $this->tickInternal($timeoutNs, $prune);
+        } finally {
+            LoopContext::leave($entered);
+        }
+    }
+
+    private function tickInternal(?int $timeoutNs, bool $prune): bool
+    {
         if ($prune && $this->streamStates !== []) {
             $this->pruneInvalidStreams();
         }
@@ -486,9 +516,10 @@ final class EventLoop
         }
 
         $hasTimers = !$this->timers->isEmpty();
+        $timerBudget = $this->timerBatchLimit;
 
         if ($hasTimers) {
-            [$timerWork, $stopped] = $this->runDueTimers();
+            [$timerWork, $stopped] = $this->runDueTimers($timerBudget);
             $didWork = $didWork || $timerWork;
 
             if ($stopped) {
@@ -517,7 +548,7 @@ final class EventLoop
             }
 
             if (!$this->timers->isEmpty()) {
-                [$timerWork, $stopped] = $this->runDueTimers();
+                [$timerWork, $stopped] = $this->runDueTimers($timerBudget);
                 $didWork = $didWork || $timerWork;
 
                 if ($stopped) {
@@ -557,6 +588,8 @@ final class EventLoop
         while ($processed < $limit && $queue->size > 0) {
             $head = $queue->head;
             $callback = $queue->items[$head];
+            $arguments = null;
+
             $arguments = null;
 
             if ($queue->arguments !== []) {
@@ -605,15 +638,22 @@ final class EventLoop
     /**
      * @return array{0: bool, 1: bool} [didWork, stopped]
      */
-    private function runDueTimers(): array
+    private function runDueTimers(int &$budget): array
     {
+        if ($budget <= 0) {
+            return [false, false];
+        }
+
         $now = $this->now();
         $this->timers->collectDue($now);
         $didWork = false;
+        $processed = 0;
 
-        while (($entry = $this->timers->takeNextDue()) !== null) {
-            $this->invokeTimerArgs($entry->callback, $entry->args);
+        while ($processed < $budget && ($entry = $this->timers->takeNextDueCallback()) !== null) {
+            $this->invokeTimerArgs($entry[0], $entry[1]);
             $didWork = true;
+            $processed++;
+            $budget--;
 
             if ($this->stopRequested) {
                 return [$didWork, true];
@@ -662,8 +702,12 @@ final class EventLoop
             );
             $this->pollFailurePolicy->recordSuccess();
         } catch (FailedPollWaitException $error) {
-            $this->handlePollFailure($error, $waitNs);
-            $events = [];
+            if ($error->getCode() === FailedPollOperationException::ERROR_INTERRUPTED) {
+                $events = [];
+            } else {
+                $this->handlePollFailure($error, $waitNs);
+                $events = [];
+            }
         }
 
         foreach ($events as $pollWatcher) {
@@ -727,9 +771,12 @@ final class EventLoop
             }
         }
 
-        if ($this->isStreamActive($state) && !$this->shouldStop() && $writeTriggered && $state->onWritable !== null && $publicWatcher !== null) {
+        $writeCallback = $state->onWritable;
+        $publicWatcher = $state->publicWatcher;
+
+        if ($this->isStreamActive($state) && !$this->shouldStop() && $writeTriggered && $writeCallback !== null && $publicWatcher !== null) {
             try {
-                ($state->onWritable)($stream, $publicWatcher);
+                $writeCallback($stream, $publicWatcher);
             } catch (\Throwable $error) {
                 $this->handleError($error);
             }
@@ -740,7 +787,10 @@ final class EventLoop
         }
 
         if (($state->oneShot && ($readTriggered || $writeTriggered)) || $errorTriggered || $hangUpTriggered || !$this->isResourceOpen($stream)) {
-            $this->cancelStreamState($state);
+            $reason = !$this->isResourceOpen($stream)
+                ? new EventLoopException('Stream closed')
+                : new EventLoopException('Stream closed by peer');
+            $this->cancelStreamState($state, $reason, true);
         }
 
         return true;
@@ -771,6 +821,10 @@ final class EventLoop
 
         if ($onReadable === null && $onWritable === null) {
             throw new \InvalidArgumentException('At least one stream callback is required');
+        }
+
+        if (\count($this->streamStates) >= $this->maxStreamWatchers) {
+            throw new LimitExceededException('Maximum number of stream watchers exceeded');
         }
 
         \stream_set_blocking($stream, false);
@@ -903,6 +957,10 @@ final class EventLoop
                         continue;
                     }
 
+                    if ($state->callback === null) {
+                        continue;
+                    }
+
                     $this->invokeSignal($state->callback, $signal, $publicWatcher);
                     $didWork = true;
 
@@ -920,6 +978,7 @@ final class EventLoop
     {
         if ($this->errorHandler !== null) {
             ($this->errorHandler)($error);
+
             return;
         }
 
@@ -994,8 +1053,19 @@ final class EventLoop
         $seen = [];
 
         foreach ($list as $signal) {
+            if (!self::isInt($signal)) {
+                throw new \InvalidArgumentException('Signal numbers must be integers');
+            }
+
             if ($signal < 1 || $signal > self::MAX_SIGNAL) {
                 throw new \InvalidArgumentException('Invalid signal number');
+            }
+
+            if (
+                (\defined('SIGKILL') && $signal === \SIGKILL)
+                || (\defined('SIGSTOP') && $signal === \SIGSTOP)
+            ) {
+                throw new \InvalidArgumentException('Signal cannot be caught or ignored');
             }
 
             if (isset($seen[$signal])) {
@@ -1014,15 +1084,6 @@ final class EventLoop
         return \extension_loaded('pcntl')
             && \function_exists('pcntl_signal')
             && \function_exists('pcntl_async_signals');
-    }
-
-    private static function restoreDefaultSignal(int $signal): void
-    {
-        if (!\function_exists('pcntl_signal')) {
-            return;
-        }
-
-        \pcntl_signal($signal, \defined('SIG_DFL') ? \SIG_DFL : 0);
     }
 
     private function ensureSignalPipe(): void
@@ -1044,15 +1105,12 @@ final class EventLoop
         $this->signalWrite = $pair[1];
         $handle = new StreamPollHandle($this->signalRead);
         $this->signalPollWatcher = $this->context->add($handle, [Event::Read], null);
-        $write = $this->signalWrite;
-        $this->signalHandler = static function (int $signal) use ($write): void {
-            // В обработчике сигнала warning недопустим: при переполнении pipe запись пропускается.
-            @\fwrite($write, \chr($signal & 0xFF));
-        };
+        GlobalSignalRegistry::attach($this, $this->signalWrite);
     }
 
     private function closeSignalPipe(): void
     {
+        GlobalSignalRegistry::detach($this);
         $watcher = $this->signalPollWatcher;
 
         if ($watcher !== null) {
@@ -1075,7 +1133,11 @@ final class EventLoop
 
         $this->signalRead = null;
         $this->signalWrite = null;
-        $this->signalHandler = null;
+    }
+
+    private static function isInt(mixed $value): bool
+    {
+        return \is_int($value);
     }
 
     private function pruneInvalidStreams(): void
@@ -1084,7 +1146,7 @@ final class EventLoop
             $watcher = $state->watcher;
 
             if (!$state->active || !\is_resource($state->stream) || ($watcher !== null && !$watcher->isActive())) {
-                $this->cancelStreamState($state);
+                $this->cancelStreamState($state, new EventLoopException('Stream closed'), true);
             }
         }
     }

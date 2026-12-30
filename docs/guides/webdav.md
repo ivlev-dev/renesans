@@ -1,6 +1,6 @@
 # WebDAV
 
-Пакет: [`renesans/webdav`](../../packages/webdav/README.md). Реализует WebDAV Class 2 (RFC 4918) как
+Пакет: [`renesans/webdav`](https://github.com/ivlev-dev/renesans/blob/main/packages/webdav/README.md). Реализует WebDAV Class 2 (RFC 4918) как
 PSR-15 `RequestHandlerInterface`; файловое хранилище, dead properties и блокировки подключаются
 через контракты.
 
@@ -108,7 +108,20 @@ $server = new DavServer(
   установка/обновление/освобождение лока выполняются атомарно: `LockManager` использует
   `AtomicLockStoreInterface::transaction()` (реализован `InMemoryLockStore`) для распределённых
   хранилищ, а без него координирует локальные запросы через файловый mutex (`flock`, по умолчанию
-  в `sys_get_temp_dir()`).
+  в `sys_get_temp_dir()`). `Internal\FileMutex` использует per-scope lock-файл с правами `0600`,
+  проверкой symlink/inode и coroutine-aware reentrancy; версии до/после обновления могут не делить
+  lock-файл — при rolling-деплое не запускайте старые и новые ноды на одном хранилище без общего
+  `AtomicLockStoreInterface`.
+- **ETag `LocalDavBackend`:** ETag вычисляется из метаданных файла (`dev/ino/size/mtime/ctime`), а
+  не из MD5 содержимого (без чтения файла). После обновления старые клиентские ETag-кэши/условные
+  запросы могут получить `200` вместо `304` — это ожидаемо; сбросьте кэши или выполните повторный
+  `PROPFIND`/`GET`.
+- **Лимит загрузки:** `DavServerOptions::$maxUploadBytes` по умолчанию `64 MiB` (67108864);
+  `PUT`/`COPY`/`MOVE` большего размера (по `Content-Length` или фактическому потоку через
+  `LimitedStream`) дают `413` `PayloadTooLargeException`; `LocalDavBackend` также принимает
+  необязательный `maxUploadBytes`. Служебные temp-файлы `.renesans-*` скрыты из `list()` и запрещены
+  в HTTP-путях/`Destination`; `Destination` проверяет схему, host и effective port, `PathNormalizer`
+  отклоняет `%5c`/C0-контролы/traversal, `PropertyName` валидирует XML NCName/namespace.
 - `COPY`/`MOVE` выполняются через staging-транзакцию (`TransferTransaction`): копия сначала
   пишется во временный путь рядом с назначением и проверяется, существующее назначение
   переносится в backup, затем staging атомарно заменяет назначение; при ошибке выполняется
@@ -118,5 +131,9 @@ $server = new DavServer(
   атомарности хранилище блокировок должно реализовать `AtomicLockStoreInterface`.
 - `GET`/`HEAD` для коллекций возвращает `405`; Range-запросы и аутентификация не входят в пакет —
   добавьте auth/middleware до `DavServer`.
+- **BC-изменения WebDAV:** ETag теперь метаданный (см. выше), `PUT` ограничен `maxUploadBytes`
+  (64 MiB по умолчанию, `413`), `Destination`/XML NCName/пути валидируются строже, `PROPPATCH`
+  использует `AtomicPropertyStoreInterface::update()` при наличии (иначе прежний fallback), а
+  scoped lock-файл `FileMutex` не совместим между старыми и новыми версиями в rolling-деплое.
 
-См. также [`packages/webdav/README.md`](../../packages/webdav/README.md).
+См. также [`packages/webdav/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/webdav/README.md).

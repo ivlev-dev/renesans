@@ -19,6 +19,7 @@ final class RefreshToken
         public readonly ?string $parentTokenHash = null,
         bool $revoked = false,
         public readonly ?string $dpopJkt = null,
+        public readonly ?int $authTime = null,
     ) {
         $this->revoked = $revoked;
     }

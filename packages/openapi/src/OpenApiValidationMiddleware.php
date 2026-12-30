@@ -72,6 +72,37 @@ final class OpenApiValidationMiddleware implements MiddlewareInterface
 
         $result = $this->validator->validate($request);
 
+        if (!$result->matched) {
+            if ($this->options->allowUndocumentedRoutes) {
+                return $handler->handle($request);
+            }
+
+            $this->logger?->warning('OpenAPI request route is not documented', [
+                'method' => $method,
+                'path' => $path,
+            ]);
+
+            if ($this->options->mode !== OpenApiValidationOptions::MODE_LOG) {
+                $unmatched = new RequestValidationResult(
+                    false,
+                    null,
+                    null,
+                    $method,
+                    [
+                        new ValidationError(
+                            ValidationError::LOCATION_ROUTE,
+                            '/route',
+                            'route',
+                            'Route "' . $method . ' ' . $path . '" is not documented',
+                        ),
+                    ],
+                    $request,
+                );
+
+                return $this->requestFailureResponse($unmatched, $request);
+            }
+        }
+
         if (!$result->isValid()) {
             $this->logger?->warning('OpenAPI request validation failed', [
                 'method' => $method,
@@ -91,6 +122,15 @@ final class OpenApiValidationMiddleware implements MiddlewareInterface
 
         if ($this->options->validateResponse) {
             $responseResult = $this->validator->validateResponse($result->request, $response);
+
+            if ($responseResult->warnings !== []) {
+                $this->logger?->warning('OpenAPI response validation skipped', [
+                    'method' => $method,
+                    'path' => $path,
+                    'status' => $response->getStatusCode(),
+                    'warnings' => $responseResult->warnings,
+                ]);
+            }
 
             if (!$responseResult->isValid()) {
                 $this->logger?->warning('OpenAPI response validation failed', [

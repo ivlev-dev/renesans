@@ -117,4 +117,106 @@ final class RedisQueueDriverEdgeCaseTest extends RedisQueueTestCase
             self::assertSame(0, $driver->size('default'));
         });
     }
+
+    #[Test]
+    public function corruptJobIsDeadLetteredAndDoesNotBlockQueue(): void
+    {
+        $client = $this->createClient();
+        $driver = $this->createDriver($client);
+
+        $this->runCoroutine(function () use ($client, $driver): void {
+            foreach (['corrupt', 'healthy'] as $id) {
+                $driver->push(new QueueMessage(
+                    id: $id,
+                    queue: 'default',
+                    jobClass: 'test.job',
+                    availableAt: 1000,
+                    createdAt: 1000,
+                ));
+            }
+
+            $client->set($driver->jobKey('corrupt'), '{broken-json');
+
+            $reserved = $driver->reserve('default', 1000, 30);
+            self::assertNotNull($reserved);
+            self::assertSame('healthy', $reserved->message->id);
+
+            $failed = $driver->failedJobs('default');
+            self::assertCount(1, $failed);
+            self::assertSame('corrupt', $failed[0]->id);
+            self::assertSame('CorruptJobException', $failed[0]->exceptionClass);
+            $driver->ack($reserved->message);
+        });
+    }
+
+    #[Test]
+    public function expiredPayloadIsDeadLetteredInsteadOfSilentlyLost(): void
+    {
+        $client = $this->createClient();
+        $driver = $this->createDriver($client, ttl: 60);
+
+        $this->runCoroutine(function () use ($client, $driver): void {
+            $driver->push(new QueueMessage(
+                id: 'expired-job',
+                queue: 'default',
+                jobClass: 'test.job',
+                availableAt: 1000,
+                createdAt: 1000,
+            ));
+            $client->del($driver->jobKey('expired-job'));
+
+            self::assertNull($driver->reserve('default', 1000, 30));
+            $failed = $driver->failedJobs('default');
+            self::assertCount(1, $failed);
+            self::assertSame('expired-job', $failed[0]->id);
+            self::assertSame('ExpiredJobException', $failed[0]->exceptionClass);
+        });
+    }
+
+    #[Test]
+    public function uniqueIdDeduplicatesRedisJobsUntilCompletion(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->runCoroutine(function () use ($driver): void {
+            $first = $driver->push(new QueueMessage(
+                id: 'unique-a',
+                queue: 'default',
+                jobClass: 'test.job',
+                availableAt: 1000,
+                createdAt: 1000,
+                uniqueId: 'key-1',
+            ));
+            $second = $driver->push(new QueueMessage(
+                id: 'unique-b',
+                queue: 'default',
+                jobClass: 'test.job',
+                availableAt: 1000,
+                createdAt: 1000,
+                uniqueId: 'key-1',
+            ));
+
+            self::assertSame('unique-a', $first);
+            self::assertSame('unique-a', $second);
+            self::assertSame(1, $driver->size('default'));
+
+            $reserved = $driver->reserve('default', 1000, 30);
+            self::assertNotNull($reserved);
+            $driver->ack($reserved->message);
+
+            $third = $driver->push(new QueueMessage(
+                id: 'unique-c',
+                queue: 'default',
+                jobClass: 'test.job',
+                availableAt: 1000,
+                createdAt: 1000,
+                uniqueId: 'key-1',
+            ));
+            self::assertSame('unique-c', $third);
+            self::assertSame(1, $driver->size('default'));
+            $next = $driver->reserve('default', 1000, 30);
+            self::assertNotNull($next);
+            $driver->ack($next->message);
+        });
+    }
 }

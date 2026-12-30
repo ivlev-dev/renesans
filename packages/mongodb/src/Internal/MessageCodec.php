@@ -19,6 +19,8 @@ final class MessageCodec
 
     public const HEADER_SIZE = 16;
 
+    public const MAX_MESSAGE_SIZE = 48_000_000;
+
     private const FLAG_CHECKSUM_PRESENT = 1;
 
     private const FLAG_MORE_TO_COME = 2;
@@ -35,6 +37,10 @@ final class MessageCodec
         $bson = Encoder::encodeDocument($document);
         $body = \pack('V', $flags) . "\x00" . $bson;
         $length = self::HEADER_SIZE + \strlen($body);
+
+        if ($length > self::MAX_MESSAGE_SIZE) {
+            throw new MongoException('MongoDB message exceeds maximum allowed size');
+        }
 
         return \pack('VVVV', $length, $requestId, $responseTo, self::OP_MSG) . $body;
     }

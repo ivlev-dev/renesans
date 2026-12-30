@@ -423,6 +423,65 @@ final class OpenApiRequestValidatorTest extends TestCase
     }
 
     #[Test]
+    public function duplicateScalarQueryParametersAreRejected(): void
+    {
+        $validator = $this->validator();
+
+        $duplicateLimit = $validator->validate(
+            $this->validGetRequest('http://localhost/users/42?limit=1&limit=invalid'),
+        );
+        self::assertFalse($duplicateLimit->isValid());
+        self::assertArrayHasKey('query.limit', $duplicateLimit->errorsByField());
+
+        $duplicateVerbose = $validator->validate(
+            $this->validGetRequest('http://localhost/users/42?verbose=true&verbose=maybe'),
+        );
+        self::assertFalse($duplicateVerbose->isValid());
+        self::assertArrayHasKey('query.verbose', $duplicateVerbose->errorsByField());
+
+        $arrayValues = $validator->validate(
+            $this->validGetRequest('http://localhost/users/42?tags=a&tags=b'),
+        );
+        self::assertTrue($arrayValues->isValid(), json_encode($arrayValues->errors, JSON_THROW_ON_ERROR));
+    }
+
+    #[Test]
+    public function normalizedQueryParamsTakePrecedenceOverRawQueryString(): void
+    {
+        $validator = $this->validator();
+        $request = (new ServerRequest('GET', 'http://localhost/users/42?limit=invalid', [
+            'X-Trace' => 'trace-1',
+        ]))->withQueryParams([
+                'limit' => '5',
+                'verbose' => 'true',
+                'tags' => ['a', 'b'],
+            ])
+            ->withCookieParams(['session' => 'abcdef']);
+
+        $result = $validator->validate($request);
+
+        self::assertTrue($result->isValid(), json_encode($result->errors, JSON_THROW_ON_ERROR));
+    }
+
+    #[Test]
+    public function jsonSchemaPatternFailsClosedForInvalidRegexAndInvalidUtf8(): void
+    {
+        $validator = new JsonSchemaValidator([]);
+
+        $invalidPattern = $validator->validate('abc', [
+            'type' => 'string',
+            'pattern' => '[',
+        ], '/body', 'body');
+        self::assertNotEmpty($invalidPattern);
+
+        $invalidUtf8 = $validator->validate("bad\xFF", [
+            'type' => 'string',
+            'pattern' => '^.*$',
+        ], '/body', 'body');
+        self::assertNotEmpty($invalidUtf8);
+    }
+
+    #[Test]
     public function unmatchedPathOrMethodIsSkippedAsNotMatched(): void
     {
         $validator = $this->validator();
@@ -465,7 +524,9 @@ final class OpenApiRequestValidatorTest extends TestCase
         self::assertArrayHasKey('response.status', $undocumentedResult->errorsByField());
 
         $binary = new Response(200, ['Content-Type' => 'image/png'], "\x89PNG");
-        self::assertTrue($validator->validateResponse($request, $binary)->isValid());
+        $binaryResult = $validator->validateResponse($request, $binary);
+        self::assertFalse($binaryResult->isValid());
+        self::assertArrayHasKey('response.content-type', $binaryResult->errorsByField());
 
         $notJson = new Response(200, ['Content-Type' => 'application/json'], 'not-json');
         $notJsonResult = $validator->validateResponse($request, $notJson);
@@ -612,6 +673,108 @@ final class OpenApiRequestValidatorTest extends TestCase
                 rmdir($cacheDir);
             }
 
+            if (is_dir($base)) {
+                rmdir($base);
+            }
+        }
+    }
+
+    #[Test]
+    public function compiledCacheIsInvalidatedBySourceHashEvenWithSameMtime(): void
+    {
+        $base = sys_get_temp_dir() . '/renesans-openapi-test-' . bin2hex(random_bytes(6));
+        $cacheDir = $base . '/cache';
+        mkdir($base, 0777, true);
+        $file = $base . '/openapi.json';
+        $document = $this->document();
+        $document['info']['title'] = 'First title';
+
+        try {
+            file_put_contents($file, json_encode($document, JSON_THROW_ON_ERROR));
+            $mtime = (int) filemtime($file);
+            $first = OpenApiRequestValidator::fromJsonFile($file, $cacheDir);
+            self::assertSame('First title', $first->document()['info']['title'] ?? null);
+
+            $document['info']['title'] = 'Second title';
+            file_put_contents($file, json_encode($document, JSON_THROW_ON_ERROR));
+            touch($file, $mtime);
+            clearstatcache(true, $file);
+
+            $second = OpenApiRequestValidator::fromJsonFile($file, $cacheDir);
+            self::assertSame('Second title', $second->document()['info']['title'] ?? null);
+        } finally {
+            if (is_link($cacheDir . '/attacker.json')) {
+                unlink($cacheDir . '/attacker.json');
+            }
+            if (is_dir($cacheDir)) {
+                foreach (glob($cacheDir . '/*') ?: [] as $entry) {
+                    if (is_file($entry) || is_link($entry)) {
+                        unlink($entry);
+                    }
+                }
+                rmdir($cacheDir);
+            }
+            if (is_file($file)) {
+                unlink($file);
+            }
+            if (is_dir($base)) {
+                rmdir($base);
+            }
+        }
+    }
+
+    #[Test]
+    public function compiledCacheRejectsSymlinkedCacheFiles(): void
+    {
+        $base = sys_get_temp_dir() . '/renesans-openapi-test-' . bin2hex(random_bytes(6));
+        $cacheDir = $base . '/cache';
+        mkdir($base, 0777, true);
+        $file = $base . '/openapi.json';
+        $document = $this->document();
+        $document['info']['title'] = 'Real title';
+        $cacheFile = null;
+
+        try {
+            file_put_contents($file, json_encode($document, JSON_THROW_ON_ERROR));
+            $validator = OpenApiRequestValidator::fromJsonFile($file, $cacheDir);
+            self::assertSame('Real title', $validator->document()['info']['title'] ?? null);
+            $real = realpath($file);
+            self::assertNotFalse($real);
+            $cacheFile = $cacheDir . '/openapi-' . sha1($real) . '.json';
+            self::assertFileExists($cacheFile);
+
+            $attacker = $cacheDir . '/attacker.json';
+            file_put_contents($attacker, json_encode([
+                'format' => 1,
+                'sourceSha256' => hash('sha256', (string) file_get_contents($file)),
+                'document' => [
+                    'openapi' => '3.1.0',
+                    'info' => ['title' => 'PWNED', 'version' => '1.0.0'],
+                    'paths' => [],
+                ],
+            ], JSON_THROW_ON_ERROR));
+            unlink($cacheFile);
+            self::assertTrue(symlink($attacker, $cacheFile));
+
+            $reloaded = OpenApiRequestValidator::fromJsonFile($file, $cacheDir);
+            self::assertSame('Real title', $reloaded->document()['info']['title'] ?? null);
+        } finally {
+            if (is_link($cacheDir . '/attacker.json')) {
+                unlink($cacheDir . '/attacker.json');
+            }
+            if (is_dir($cacheDir)) {
+                foreach (glob($cacheDir . '/*') ?: [] as $entry) {
+                    if (is_file($entry) || is_link($entry)) {
+                        unlink($entry);
+                    }
+                }
+                rmdir($cacheDir);
+            }
+            if (is_link($file)) {
+                unlink($file);
+            } elseif (is_file($file)) {
+                unlink($file);
+            }
             if (is_dir($base)) {
                 rmdir($base);
             }

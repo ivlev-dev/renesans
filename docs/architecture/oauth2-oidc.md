@@ -1,10 +1,10 @@
 # Архитектура OAuth2 и OpenID Connect
 
-Пакеты: [`renesans/oauth2-server`](../../packages/oauth2-server/README.md),
-[`renesans/oauth2-client`](../../packages/oauth2-client/README.md),
-[`renesans/oidc`](../../packages/oidc/README.md),
-[`renesans/jwt`](../../packages/jwt/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md).
+Пакеты: [`renesans/oauth2-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-server/README.md),
+[`renesans/oauth2-client`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-client/README.md),
+[`renesans/oidc`](https://github.com/ivlev-dev/renesans/blob/main/packages/oidc/README.md),
+[`renesans/jwt`](https://github.com/ivlev-dev/renesans/blob/main/packages/jwt/README.md),
+[`renesans/auth-storage`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md).
 
 ## Authorization Code + PKCE
 

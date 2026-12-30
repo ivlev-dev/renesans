@@ -40,6 +40,21 @@ final class WebSocketHubTest extends TestCase
     }
 
     #[Test]
+    public function preservesEmptyJsonObjectsAndNestedContainerTypes(): void
+    {
+        $emptyObject = HubMessage::fromJson('{"event":"x","data":{}}');
+        self::assertSame('{"event":"x","data":{}}', $emptyObject->toJson());
+
+        $nestedJson = '{"event":"x","data":{"empty":{},"list":[],"nested":{"child":{}}}}';
+        $nested = HubMessage::fromJson($nestedJson);
+        self::assertSame($nestedJson, $nested->toJson());
+        self::assertSame(
+            '{"event":"x","data":{"empty":{},"list":[],"nested":{"child":{}}}}',
+            HubMessage::fromMessage(Message::text($nestedJson))->toJson(),
+        );
+    }
+
+    #[Test]
     public function rejectsInvalidHubMessages(): void
     {
         $invalidFactories = [
@@ -161,7 +176,7 @@ final class WebSocketHubTest extends TestCase
             $healthy->events(),
         );
         self::assertFalse($hub->isMember($closed->connection, 'chat'));
-        self::assertTrue($hub->isMember($broken->connection, 'chat'));
+        self::assertFalse($hub->isMember($broken->connection, 'chat'));
     }
 
     #[Test]
@@ -288,6 +303,28 @@ final class WebSocketHubTest extends TestCase
 
         self::assertSame(1, $attempts);
         self::assertFalse($hubWithBridge->isListening());
+
+        $blockingAttempts = 0;
+        $blockingBridge = new class ($blockingAttempts) implements PubSubBroadcastBridgeInterface {
+            public function __construct(private int &$attempts)
+            {
+            }
+
+            public function publish(string $channel, string $message): void
+            {
+            }
+
+            public function subscribe(string $channel, callable $onMessage): void
+            {
+                $this->attempts++;
+            }
+        };
+        $blockingHub = WebSocketHub::create(bridge: $blockingBridge);
+        $blockingHub->listen();
+        self::assertSame(1, $blockingAttempts);
+        self::assertFalse($blockingHub->isListening());
+        $blockingHub->listen();
+        self::assertSame(2, $blockingAttempts);
     }
 
     #[Test]

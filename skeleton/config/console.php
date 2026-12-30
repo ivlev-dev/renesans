@@ -73,6 +73,6 @@ return [
         ],
     ],
     'config_cache' => [
-        'path' => 'storage/cache/config.php',
+        'path' => 'storage/cache/config.json',
     ],
 ];

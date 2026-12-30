@@ -86,7 +86,7 @@ final class PathFilter
         $globSegmentParts = [];
 
         foreach ($ignorePatterns as $pattern) {
-            if (trim($pattern) === '') {
+            if (!self::isString($pattern) || trim($pattern) === '') {
                 throw new InvalidArgumentException('Ignore patterns must be non-empty strings');
             }
 
@@ -105,10 +105,22 @@ final class PathFilter
 
             if (strpbrk($normalized, '*?[') !== false) {
                 $glob = rtrim($normalized, '/');
-                $globFullParts[] = '(?:' . self::globToRegex($glob, false) . ')';
+                $fullPart = '(?:' . self::globToRegex($glob, false) . ')';
+
+                if (self::quietIntOrFalse(fn (): int|false => preg_match('~\A' . $fullPart . '\z~', '')) === false) {
+                    throw new InvalidArgumentException(sprintf('Invalid ignore glob pattern "%s"', $pattern));
+                }
+
+                $globFullParts[] = $fullPart;
 
                 if (!str_contains($glob, '/')) {
-                    $globSegmentParts[] = '(?:' . self::globToRegex($glob, true) . ')';
+                    $segmentPart = '(?:' . self::globToRegex($glob, true) . ')';
+
+                    if (self::quietIntOrFalse(fn (): int|false => preg_match('~(?:^|/)(?:' . $segmentPart . ')(?=/|$)~', '')) === false) {
+                        throw new InvalidArgumentException(sprintf('Invalid ignore glob pattern "%s"', $pattern));
+                    }
+
+                    $globSegmentParts[] = $segmentPart;
                 }
 
                 continue;
@@ -128,15 +140,25 @@ final class PathFilter
         }
 
         if ($globFullParts !== []) {
-            $this->globFullRegex = '~\A(?:' . implode('|', $globFullParts) . ')\z~';
+            $regex = '~\A(?:' . implode('|', $globFullParts) . ')\z~';
+            $this->globFullRegex = $regex;
+
+            if (self::quietIntOrFalse(fn (): int|false => preg_match($regex, '')) === false) {
+                throw new InvalidArgumentException('Invalid ignore glob pattern');
+            }
         }
 
         if ($globSegmentParts !== []) {
-            $this->globSegmentRegex = '~(?:^|/)(?:' . implode('|', $globSegmentParts) . ')(?=/|$)~';
+            $regex = '~(?:^|/)(?:' . implode('|', $globSegmentParts) . ')(?=/|$)~';
+            $this->globSegmentRegex = $regex;
+
+            if (self::quietIntOrFalse(fn (): int|false => preg_match($regex, '')) === false) {
+                throw new InvalidArgumentException('Invalid ignore glob pattern');
+            }
         }
 
         foreach ($extensions as $extension) {
-            if (trim(ltrim($extension, '.')) === '') {
+            if (!self::isString($extension) || trim(ltrim($extension, '.')) === '') {
                 throw new InvalidArgumentException('Extensions must be non-empty strings');
             }
 
@@ -326,5 +348,25 @@ final class PathFilter
         }
 
         return $regex;
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_int($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

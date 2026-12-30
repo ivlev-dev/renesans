@@ -120,6 +120,86 @@ final class HeaderBlockAssemblerTest extends TestCase
     }
 
     #[Test]
+    public function rejectsNewHeaderBlocksWhileContinuationIsPending(): void
+    {
+        $assembler = new HeaderBlockAssembler();
+        $headers = new Frame(FrameType::HEADERS->value, 0, 5, 'first');
+        self::assertNull($assembler->startFrame($headers, 1024));
+
+        foreach ([
+            new Frame(FrameType::HEADERS->value, Flags::END_HEADERS, 7, 'second'),
+            new Frame(FrameType::PUSH_PROMISE->value, Flags::END_HEADERS, 5, \pack('N', 2) . 'push'),
+        ] as $frame) {
+            try {
+                $assembler->startFrame($frame, 1024);
+                self::fail('Expected pending header block error');
+            } catch (ConnectionError $error) {
+                self::assertSame(ErrorCode::PROTOCOL_ERROR, $error->errorCode);
+            }
+        }
+
+        self::assertSame(5, $assembler->pendingStreamId());
+        $complete = $assembler->appendFrame(
+            new Frame(FrameType::CONTINUATION->value, Flags::END_HEADERS, 5, 'last'),
+            1024,
+        );
+        self::assertNotNull($complete);
+        self::assertSame('firstlast', $complete->block);
+    }
+
+    #[Test]
+    public function pushPromiseIgnoresReservedBitAndEnforcesStreamIdRange(): void
+    {
+        $assembler = new HeaderBlockAssembler();
+        $reserved = $assembler->startFrame(
+            new Frame(FrameType::PUSH_PROMISE->value, Flags::END_HEADERS, 1, \pack('N', 0x80000002) . 'block'),
+            1024,
+        );
+        self::assertNotNull($reserved);
+        self::assertSame(2, $reserved->promisedStreamId);
+
+        $max = $assembler->startFrame(
+            new Frame(FrameType::PUSH_PROMISE->value, Flags::END_HEADERS, 1, \pack('N', 0xFFFFFFFE) . 'block'),
+            1024,
+        );
+        self::assertNotNull($max);
+        self::assertSame(Frame::MAX_STREAM_ID & ~1, $max->promisedStreamId);
+
+        foreach ([0x80000000, 0x80000001] as $invalidId) {
+            try {
+                $assembler->startFrame(
+                    new Frame(FrameType::PUSH_PROMISE->value, Flags::END_HEADERS, 1, \pack('N', $invalidId) . 'block'),
+                    1024,
+                );
+                self::fail('Expected invalid promised stream error');
+            } catch (ConnectionError $error) {
+                self::assertSame(ErrorCode::PROTOCOL_ERROR, $error->errorCode);
+            }
+        }
+    }
+
+    #[Test]
+    public function rejectsHeadersPrioritySelfDependency(): void
+    {
+        $assembler = new HeaderBlockAssembler();
+        $frame = new Frame(
+            FrameType::HEADERS->value,
+            Flags::END_HEADERS | Flags::PRIORITY,
+            1,
+            \pack('NC', 1, 0) . 'block',
+        );
+
+        try {
+            $assembler->startFrame($frame, 1024);
+            self::fail('Expected self dependency error');
+        } catch (ConnectionError $error) {
+            self::assertSame(ErrorCode::PROTOCOL_ERROR, $error->errorCode);
+            self::assertSame(1, $error->streamId);
+            self::assertTrue($error->streamError);
+        }
+    }
+
+    #[Test]
     public function enforcesContinuationCountBlockLimitAndReset(): void
     {
         $assembler = new HeaderBlockAssembler(2);

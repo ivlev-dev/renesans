@@ -16,7 +16,6 @@ use Renesans\Logger\Tests\Fixtures\RecordingHandler;
 use Renesans\Logger\Tests\Fixtures\StringableValue;
 use Renesans\Logger\Tests\Fixtures\ThrowingHandler;
 use Renesans\Logger\Tests\Fixtures\ThrowingStringable;
-use RuntimeException;
 use stdClass;
 
 final class LoggerTest extends TestCase
@@ -205,7 +204,7 @@ final class LoggerTest extends TestCase
     }
 
     #[Test]
-    public function itPassesRecordToAllHandlersInOrderAndPropagatesErrors(): void
+    public function itPassesRecordToAllHandlersInOrderAndIsolatesHandlerErrors(): void
     {
         $first = new RecordingHandler();
         $last = new RecordingHandler();
@@ -218,15 +217,10 @@ final class LoggerTest extends TestCase
 
         $after = new RecordingHandler();
         $failing = new Logger('app', [$first, new ThrowingHandler(), $after]);
-
-        try {
-            $failing->error('will fail');
-            self::fail('Expected RuntimeException');
-        } catch (RuntimeException $error) {
-            self::assertSame('handler failed', $error->getMessage());
-        }
+        $failing->error('will not fail');
 
         self::assertCount(3, $first->records);
-        self::assertCount(0, $after->records);
+        self::assertCount(1, $after->records);
+        self::assertSame('will not fail', $after->records[0]->message);
     }
 }

@@ -56,8 +56,9 @@ final class SimpleCache implements CacheInterface
     public function delete(mixed $key): bool
     {
         $validated = $this->validateKey($key);
+        $this->store->delete($this->storeKey($validated));
 
-        return $this->store->delete($this->storeKey($validated));
+        return true;
     }
 
     public function clear(): bool
@@ -156,10 +157,10 @@ final class SimpleCache implements CacheInterface
         $storeKeys = [];
 
         foreach ($keys as $key) {
-            $storeKeys[] = $this->storeKey($this->validateKey($key));
+            $storeKeys[$this->storeKey($this->validateKey($key))] = true;
         }
 
-        return $this->batch->deleteMany($storeKeys);
+        return $this->batch->deleteMany(array_keys($storeKeys));
     }
 
     public function has(mixed $key): bool

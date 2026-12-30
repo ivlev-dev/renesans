@@ -20,6 +20,12 @@ declare(strict_types=1);
 
 $root = dirname(__DIR__, 2);
 require $root . '/vendor/autoload.php';
+require dirname(__DIR__) . '/vendor/autoload.php';
+$benchmarkAutoload = dirname(__DIR__) . '/vendor/autoload.php';
+
+if (is_file($benchmarkAutoload)) {
+    require_once $benchmarkAutoload;
+}
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -108,20 +114,7 @@ function cpuSeconds(): float
  */
 function median(array $values): float
 {
-    $count = count($values);
-
-    if ($count === 0) {
-        return 0.0;
-    }
-
-    sort($values);
-    $middle = intdiv($count, 2);
-
-    if ($count % 2 === 1) {
-        return (float) $values[$middle];
-    }
-
-    return ((float) $values[$middle - 1] + (float) $values[$middle]) / 2.0;
+    return \Renesans\Benchmarks\Stats::median($values);
 }
 
 /**
@@ -130,7 +123,9 @@ function median(array $values): float
  */
 function stats(string $case, callable $fn, int $iterations, int $rounds = 5, array $extra = []): void
 {
+    $warmupStarted = hrtime(true);
     $fn();
+    $warmupSeconds = (hrtime(true) - $warmupStarted) / 1_000_000_000;
 
     if (function_exists('memory_reset_peak_usage')) {
         memory_reset_peak_usage();
@@ -138,32 +133,57 @@ function stats(string $case, callable $fn, int $iterations, int $rounds = 5, arr
     $memoryBaseline = memory_get_usage();
 
     $times = [];
+    $opsPerSecRounds = [];
+    $totalCpuNs = 0;
+    $totalWallNs = 0;
+
     for ($r = 0; $r < $rounds; $r++) {
         $startWall = hrtime(true);
         $startCpu = cpuSeconds();
+
         for ($i = 0; $i < $iterations; $i++) {
             $fn();
         }
+
         $cpu = cpuSeconds() - $startCpu;
-        $times[] = ['cpu_ns' => $cpu * 1_000_000_000, 'wall_ns' => hrtime(true) - $startWall];
+        $wall = hrtime(true) - $startWall;
+        $cpuNs = $cpu * 1_000_000_000;
+        $times[] = ['cpu_ns' => $cpuNs, 'wall_ns' => $wall];
+        $totalCpuNs += $cpuNs;
+        $totalWallNs += $wall;
+        $opsPerSecRounds[] = $cpu > 0.0 ? $iterations / $cpu : 0.0;
     }
 
     $medianCpu = median(array_column($times, 'cpu_ns'));
     $medianWall = median(array_column($times, 'wall_ns'));
-    $nsPerOp = $medianCpu / $iterations;
+    $nsPerOp = $medianCpu / max(1, $iterations);
+    $summary = \Renesans\Benchmarks\Stats::summary($opsPerSecRounds);
     $memoryPeak = memory_get_peak_usage();
+    $mode = (string) ($GLOBALS['benchMode'] ?? 'full');
 
     echo json_encode([
         'case' => $case,
         'iterations' => $iterations,
         'rounds' => $rounds,
+        'repeats' => $rounds,
         'cpu_ms' => round($medianCpu / 1_000_000, 3),
         'ns_per_op' => round($nsPerOp, 1),
-        'ops_per_sec' => round(1_000_000_000 / max(1.0, $nsPerOp), 0),
+        'ops_per_sec' => round($summary['median'], 0),
+        'min_ops_per_sec' => round($summary['min'], 0),
+        'max_ops_per_sec' => round($summary['max'], 0),
+        'stdev_percent' => round($summary['stdev_percent'], 3),
+        'round_ops_per_sec' => array_map(static fn (float $value): float => round($value, 0), $opsPerSecRounds),
         'wall_ms' => round($medianWall / 1_000_000, 3),
+        'total_cpu_ms' => round($totalCpuNs / 1_000_000, 3),
+        'total_wall_ms' => round($totalWallNs / 1_000_000, 3),
         'peak_mb' => round($memoryPeak / 1048576, 2),
         'baseline_mb' => round($memoryBaseline / 1048576, 2),
         'peak_delta_mb' => round(max(0, $memoryPeak - $memoryBaseline) / 1048576, 2),
+        'peak_delta_bytes' => max(0, $memoryPeak - $memoryBaseline),
+        'warmup_iterations' => 1,
+        'warmup_seconds' => round($warmupSeconds, 6),
+        'mode' => $mode,
+        'quick' => $mode === 'quick',
     ] + $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
 }
 
@@ -308,7 +328,7 @@ function benchCertificateChain(): array
  */
 function benchSetupWebTransport(string $pem, OpenSSLAsymmetricKey $ecKey, TransportParameters $serverParameters): array
 {
-    $clientConnection = QuicConnection::client();
+    $clientConnection = \Renesans\Benchmarks\QuicBench::client(insecure: true);
     $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
     $wtSettings = [
         Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
@@ -470,6 +490,7 @@ $cases = [
         }
         $memoryBaseline = memory_get_usage();
         $times = [];
+        $roundOps = [];
         for ($r = 0; $r < $rounds; $r++) {
             $client = new FakeHttpClient();
             for ($i = 0; $i < 5000; $i++) {
@@ -479,20 +500,32 @@ $cases = [
             for ($i = 0; $i < 5000; $i++) {
                 $client->sendRequest($request);
             }
-            $times[] = cpuSeconds() - $start;
+            $duration = cpuSeconds() - $start;
+            $times[] = $duration;
+            $roundOps[] = $duration > 0.0 ? 5000 / $duration : 0.0;
         }
         $median = median($times) * 1_000_000_000;
+        $summary = \Renesans\Benchmarks\Stats::summary($roundOps);
         $memoryPeak = memory_get_peak_usage();
+        $mode = (string) ($GLOBALS['benchMode'] ?? 'full');
         echo json_encode([
             'case' => 'fakehttp:queue_5000',
             'iterations' => 5000,
             'rounds' => $rounds,
+            'repeats' => $rounds,
             'cpu_ms' => round($median / 1_000_000, 3),
             'ns_per_op' => round($median / 5000, 1),
-            'ops_per_sec' => round(5000 / ($median / 1_000_000_000), 0),
+            'ops_per_sec' => round($summary['median'], 0),
+            'min_ops_per_sec' => round($summary['min'], 0),
+            'max_ops_per_sec' => round($summary['max'], 0),
+            'stdev_percent' => round($summary['stdev_percent'], 3),
             'peak_mb' => round($memoryPeak / 1048576, 2),
             'baseline_mb' => round($memoryBaseline / 1048576, 2),
             'peak_delta_mb' => round(max(0, $memoryPeak - $memoryBaseline) / 1048576, 2),
+            'warmup_iterations' => 0,
+            'warmup_seconds' => 0.0,
+            'mode' => $mode,
+            'quick' => $mode === 'quick',
         ]), "\n";
     },
     'ip' => static function (int $rounds): void {
@@ -732,7 +765,7 @@ $cases = [
         $serverParameters->initialMaxStreamsUni = 1000;
 
         stats('quic:connection_handshake', static function () use ($pem, $ecKey): void {
-            $client = QuicConnection::client();
+            $client = \Renesans\Benchmarks\QuicBench::client(insecure: true);
             $server = QuicConnection::server($pem, $ecKey);
             pumpQuicConnections($client, $server, $client->start());
             if (!$client->isConnected() || !$server->isConnected()) {
@@ -740,7 +773,7 @@ $cases = [
             }
         }, 50, $rounds);
 
-        $httpClient = QuicConnection::client();
+        $httpClient = \Renesans\Benchmarks\QuicBench::client(insecure: true);
         $httpServer = QuicConnection::server($pem, $ecKey, $serverParameters);
         $serverH3 = new Http3Connection($httpServer, true);
         $clientH3 = new Http3Connection($httpClient, false);
@@ -757,7 +790,7 @@ $cases = [
         }, 100, $rounds);
 
         $setupWebTransport = static function () use ($pem, $ecKey, $serverParameters): array {
-            $clientConnection = QuicConnection::client();
+            $clientConnection = \Renesans\Benchmarks\QuicBench::client(insecure: true);
             $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
             $wtSettings = [
                 Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
@@ -874,7 +907,7 @@ $cases = [
         $serverParams = TransportParameters::defaults(new ConnectionId('server'))->encode();
         $clientParams = TransportParameters::defaults(new ConnectionId('client'))->encode();
         $ticketServer = new Tls13Server($ecKey, $pem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParams, null, $store);
-        $ticketClient = new Tls13Client('h3', $clientParams);
+        $ticketClient = \Renesans\Benchmarks\QuicBench::tlsClient($clientParams, insecure: true);
         benchTlsHandshake($ticketClient, $ticketServer);
         $ticket = $ticketServer->issueNewSessionTicket(3600, 123, 4096);
         $ticketClient->receive($ticket->encode());
@@ -886,7 +919,7 @@ $cases = [
 
         stats('quic:tls_psk_resumption_handshake', static function () use ($ecKey, $pem, $serverParams, $clientParams, $store, $resumption): void {
             $server = new Tls13Server($ecKey, $pem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParams, null, $store);
-            $client = new Tls13Client('h3', $clientParams, resumptionTicket: $resumption);
+            $client = \Renesans\Benchmarks\QuicBench::tlsClient($clientParams, insecure: true, resumptionTicket: $resumption);
             benchTlsHandshake($client, $server);
             $clientSecrets = $client->applicationSecrets();
             $serverSecrets = $server->applicationSecrets();
@@ -897,7 +930,7 @@ $cases = [
         }, 20, $rounds);
 
         $zeroStore = new ServerTicketStore();
-        $zeroSeedClient = QuicConnection::client();
+        $zeroSeedClient = \Renesans\Benchmarks\QuicBench::client(insecure: true);
         $zeroSeedServer = QuicConnection::server($pem, $ecKey, $serverParameters, ticketStore: $zeroStore);
         pumpQuicConnections($zeroSeedClient, $zeroSeedServer, $zeroSeedClient->start());
         foreach ($zeroSeedServer->issueNewSessionTicket(3600, 0, 4096) as $ticketDatagram) {
@@ -912,7 +945,7 @@ $cases = [
         stats('quic:zero_rtt_handshake_and_early_data', static function () use ($pem, $ecKey, $serverParameters, $zeroTicket): void {
             $store = new ServerTicketStore();
             $store->store($zeroTicket->ticket, $zeroTicket->psk, 3600, $zeroTicket->maxEarlyDataSize);
-            $client = QuicConnection::client(resumptionTicket: $zeroTicket);
+            $client = \Renesans\Benchmarks\QuicBench::client(insecure: true, resumptionTicket: $zeroTicket);
             $server = QuicConnection::server($pem, $ecKey, $serverParameters, ticketStore: $store);
             $streamResult = null;
             $datagramResult = null;
@@ -1001,7 +1034,7 @@ $cases = [
             $pacer->delay($now, 1000, 1_000_000.0);
         }, 50000, $rounds);
 
-        $cidClient = QuicConnection::client();
+        $cidClient = \Renesans\Benchmarks\QuicBench::client(insecure: true);
         $cidServer = QuicConnection::server($pem, $ecKey, $serverParameters);
         pumpQuicConnections($cidClient, $cidServer, $cidClient->start());
         stats('quic:cid_rotation_roundtrip', static function () use ($cidClient, $cidServer): void {
@@ -1014,7 +1047,7 @@ $cases = [
             }
         }, 20, $rounds);
 
-        $pathClient = QuicConnection::client();
+        $pathClient = \Renesans\Benchmarks\QuicBench::client(insecure: true);
         $pathServer = QuicConnection::server($pem, $ecKey, $serverParameters);
         pumpQuicConnections($pathClient, $pathServer, $pathClient->start());
         $challengeCounter = 0;
@@ -1034,7 +1067,7 @@ $cases = [
         }, 50, $rounds);
 
         stats('quic:loss_detection_retransmit_roundtrip', static function () use ($pem, $ecKey, $serverParameters): void {
-            $lossClient = QuicConnection::client();
+            $lossClient = \Renesans\Benchmarks\QuicBench::client(insecure: true);
             $lossServer = QuicConnection::server($pem, $ecKey, $serverParameters);
             pumpQuicConnections($lossClient, $lossServer, $lossClient->start());
             $streamId = $lossClient->openBidirectionalStream();
@@ -1138,7 +1171,7 @@ $cases = [
                 Http3Setting::WT_INITIAL_MAX_STREAMS_UNI => 1000,
                 Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI => 1000,
             ];
-            $clientConnection = QuicConnection::client();
+            $clientConnection = \Renesans\Benchmarks\QuicBench::client(insecure: true);
             $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
             $server3 = new Http3Connection($serverConnection, true, $wtSettings);
             $client3 = new Http3Connection($clientConnection, false, $wtSettings);
@@ -1187,6 +1220,44 @@ $cases = [
                 throw new RuntimeException('Early WebTransport stream/datagram buffering failed');
             }
         }, 10, $rounds);
+    },
+    'loop-primitives' => static function (int $rounds): void {
+        $callback = static function (): void {
+        };
+        stats('eventloop:timer_take_callback', static function () use ($callback): void {
+            $queue = new \Renesans\EventLoop\Internal\TimerQueue();
+
+            for ($i = 0; $i < 1000; $i++) {
+                $queue->schedule(0, 1000 + $i, $callback);
+            }
+
+            $queue->collectDue(2000);
+
+            while ($queue->takeNextDueCallback() !== null) {
+            }
+        }, 50, $rounds, ['ops_per_iteration' => 1000]);
+
+        stats('eventloop:callback_queue_drain', static function () use ($callback): void {
+            $queue = new \Renesans\EventLoop\Internal\CallbackQueue();
+
+            for ($i = 0; $i < 1000; $i++) {
+                $queue->push($callback);
+            }
+
+            while ($queue->shift() !== null) {
+            }
+        }, 50, $rounds, ['ops_per_iteration' => 1000]);
+
+        stats('coroutine:waiter_queue_fifo', static function (): void {
+            $queue = new \Renesans\Coroutine\Internal\WaiterQueue();
+
+            for ($i = 0; $i < 1000; $i++) {
+                $queue->push($i, $i);
+            }
+
+            while ($queue->pop() !== null) {
+            }
+        }, 50, $rounds, ['ops_per_iteration' => 1000]);
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];
@@ -1245,14 +1316,128 @@ $cases = [
             $handle->observe(($i++ % 100) / 1000);
         }, 200000, $rounds);
     },
+    'webdav' => static function (int $rounds): void {
+        $directory = \sys_get_temp_dir() . '/renesans-micro-webdav-' . \bin2hex(\random_bytes(4));
+        $backend = new \Renesans\WebDav\LocalDavBackend($directory);
+        $streams = new \Renesans\Http\Message\StreamFactory();
+        $backend->write('/large.bin', $streams->createStream(\str_repeat('x', 1048576)));
+        try {
+            stats('webdav:local_stat_metadata_etag_1mb', static function () use ($backend): void {
+                $backend->stat('/large.bin');
+            }, 20000, $rounds);
+        } finally {
+            @\unlink($directory . '/large.bin');
+            @\rmdir($directory);
+        }
+    },
+    'webauthn' => static function (int $rounds): void {
+        $clock = static fn (): int => 1700000000;
+        $options = new \Renesans\WebAuthn\WebAuthnOptions(
+            rpId: 'example.com',
+            rpName: 'Example RP',
+            allowedOrigins: ['https://example.com'],
+            clock: $clock,
+        );
+        $store = new \Renesans\WebAuthn\InMemoryCredentialStore($clock);
+        $challenges = new \Renesans\WebAuthn\InMemoryChallengeStore($clock);
+        $manager = new \Renesans\WebAuthn\WebAuthnManager($options, $store, $challenges);
+        stats('webauthn:begin_authentication_options', static function () use ($manager): void {
+            $manager->beginAuthentication('user-cache');
+        }, 3000, $rounds);
+    },
+    'twofactor' => static function (int $rounds): void {
+        $manager = new \Renesans\TwoFactor\RecoveryCodeManager(
+            new \Renesans\Password\PasswordHasher(new \Renesans\Password\PasswordHasherOptions(
+                memoryCost: 1024,
+                timeCost: 1,
+                threads: 1,
+                bcryptCost: 4,
+            )),
+            new \Renesans\TwoFactor\RecoveryCodeOptions(count: 10, length: 10, segments: 2),
+        );
+        $generated = $manager->generate();
+        $hashes = $generated->hashedCodes;
+        $plain = $generated->plainCodes[7];
+        stats('twofactor:recovery_verify_10_hashes', static function () use ($manager, $plain, $hashes): void {
+            $manager->verify($plain, $hashes);
+        }, 20000, $rounds);
+        $totp = new \Renesans\TwoFactor\Totp();
+        $secret = '12345678901234567890';
+        $code = $totp->codeAt($secret, 1700000000);
+        stats('twofactor:totp_verify_window1', static function () use ($totp, $secret, $code): void {
+            $totp->verify($secret, $code, 1700000000, 1);
+        }, 50000, $rounds);
+    },
+    'webhooks' => static function (int $rounds): void {
+        $signer = new \Renesans\Webhooks\WebhookSigner();
+        $secret = new \Renesans\Webhooks\WebhookSecret(\str_repeat('s', 32));
+        $body = '{"id":"wh-bench","event":"user.created","created_at":1700000000,"data":{"id":1}}';
+        $signature = $signer->sign($secret, 'wh-bench', $body, 1700000000);
+        stats('webhooks:sign_verify_sha256', static function () use ($signer, $secret, $body, $signature): void {
+            $signer->verify($secret, 'wh-bench', $body, '1700000000', $signature, 1700000000);
+        }, 50000, $rounds);
+
+        $path = \sys_get_temp_dir() . '/renesans-micro-webhooks-' . \bin2hex(\random_bytes(4)) . '/deliveries.json';
+        $deliveryStore = new \Renesans\Webhooks\JsonFileWebhookDeliveryStore($path);
+        for ($i = 0; $i < 50; $i++) {
+            $deliveryStore->save(new \Renesans\Webhooks\WebhookDeliveryRecord(
+                deliveryId: 'del-' . $i,
+                webhookId: 'wh-' . $i,
+                endpointId: 'ep-1',
+                event: 'user.created',
+                payload: $body,
+                attempts: 1,
+                maxAttempts: 3,
+                nextAttemptAt: 1700000000,
+                lastStatusCode: 500,
+                lastError: 'HTTP 500',
+                terminal: false,
+                createdAt: 1700000000,
+                updatedAt: 1700000000,
+            ));
+        }
+        try {
+            stats('webhooks:json_delivery_find_cached', static function () use ($deliveryStore): void {
+                $deliveryStore->find('del-25');
+            }, 10000, $rounds);
+        } finally {
+            $dir = \dirname($path);
+            foreach (\glob($dir . '/*') ?: [] as $file) {
+                @\unlink($file);
+            }
+            @\rmdir($dir);
+        }
+    },
+    'testing' => static function (int $rounds): void {
+        $router = new Router();
+        $router->get('/health', static fn (): ResponseInterface => new Response(200, ['Content-Type' => 'application/json'], '{"status":"ok"}'));
+        $client = \Renesans\Testing\TestClient::fromRouter($router, baseUri: 'http://localhost');
+        stats('testing:testclient_get_json', static function () use ($client): void {
+            $client->get('/health');
+        }, 20000, $rounds);
+    },
 ];
 
 $args = array_slice($argv, 1);
-$rounds = 5;
+$mode = 'full';
+$rounds = null;
 $selected = [];
 foreach ($args as $arg) {
     if (str_starts_with($arg, '--rounds=')) {
         $rounds = max(1, (int) substr($arg, 9));
+        continue;
+    }
+    if (str_starts_with($arg, '--mode=')) {
+        $value = substr($arg, 7);
+        if ($value !== 'quick' && $value !== 'full') {
+            fwrite(STDERR, "Unknown mode: {$value}\n");
+            exit(2);
+        }
+        $mode = $value;
+        continue;
+    }
+    if ($arg === '--quick') {
+        $mode = 'quick';
         continue;
     }
     if ($arg === '--list') {
@@ -1282,7 +1467,78 @@ foreach ($args as $arg) {
             }
         }
 
-        echo "median self-test OK (even and odd rounds)\n";
+        $summary = \Renesans\Benchmarks\Stats::summary([100.0, 90.0, 110.0]);
+        if (abs($summary['median'] - 100.0) > 1e-9 || abs($summary['min'] - 90.0) > 1e-9 || abs($summary['max'] - 110.0) > 1e-9 || $summary['stdev_percent'] <= 0.0) {
+            fwrite(STDERR, "stats summary self-test failed\n");
+            exit(1);
+        }
+        if (\Renesans\Benchmarks\BenchmarkRunner::roundsForMode('quick') < 3 || \Renesans\Benchmarks\BenchmarkRunner::roundsForMode('full') < 5) {
+            fwrite(STDERR, "rounds self-test failed\n");
+            exit(1);
+        }
+        if (\Renesans\Benchmarks\QuicBench::SERVER_NAME !== 'localhost') {
+            fwrite(STDERR, "quic helper self-test failed\n");
+            exit(1);
+        }
+
+        $quickRun = \Renesans\Benchmarks\BenchmarkRunner::measure(static function (): void {
+            $x = 1 + 1;
+        }, ['mode' => 'quick', 'budget' => 0.015, 'warmup' => 1]);
+        if (($quickRun['rounds'] ?? 0) < 3 || ($quickRun['mode'] ?? '') !== 'quick' || !isset($quickRun['stdev_percent'], $quickRun['min_ops_per_sec'], $quickRun['max_ops_per_sec'], $quickRun['warmup_iterations'])) {
+            fwrite(STDERR, "benchmark runner quick self-test failed\n");
+            exit(1);
+        }
+        $fullRun = \Renesans\Benchmarks\BenchmarkRunner::measure(static function (): void {
+            $x = 1 + 1;
+        }, ['mode' => 'full', 'budget' => 0.02, 'warmup' => 1]);
+        if (($fullRun['rounds'] ?? 0) < 5 || ($fullRun['mode'] ?? '') !== 'full') {
+            fwrite(STDERR, "benchmark runner full self-test failed\n");
+            exit(1);
+        }
+        $adapterSingle = \Renesans\Benchmarks\BenchmarkRunner::adapterRecord([
+            'benchmark' => 'adapter_single',
+            'ops' => 10,
+            'seconds' => 1.0,
+            'ops_per_sec' => 10.0,
+        ], 'quick');
+        if (($adapterSingle['rounds'] ?? 0) !== 1 || ($adapterSingle['repeats'] ?? 0) !== 1 || !array_key_exists('stdev_percent', $adapterSingle) || $adapterSingle['stdev_percent'] !== null || ($adapterSingle['repeatable'] ?? true) !== false || ($adapterSingle['single_run'] ?? false) !== true) {
+            fwrite(STDERR, "adapterRecord single-run honesty self-test failed\n");
+            exit(1);
+        }
+        $adapterSingleWithLatency = \Renesans\Benchmarks\BenchmarkRunner::adapterRecord([
+            'benchmark' => 'adapter_single_latency',
+            'ops' => 10,
+            'seconds' => 1.0,
+            'ops_per_sec' => 10.0,
+        ], 'full', array_fill(0, 100, 1.0));
+        if (($adapterSingleWithLatency['rounds'] ?? 0) !== 1 || !array_key_exists('stdev_percent', $adapterSingleWithLatency) || $adapterSingleWithLatency['stdev_percent'] !== null) {
+            fwrite(STDERR, "adapterRecord latency must not fabricate rounds\n");
+            exit(1);
+        }
+        $adapterReal = \Renesans\Benchmarks\BenchmarkRunner::adapterRecord([
+            'benchmark' => 'adapter_real',
+            'ops' => 30,
+            'seconds' => 0.3,
+            'ops_per_sec' => 100.0,
+        ], 'quick', [], 0, 0.0, [100.0, 120.0, 80.0]);
+        if (($adapterReal['rounds'] ?? 0) !== 3 || ($adapterReal['repeats'] ?? 0) !== 3 || abs((float) ($adapterReal['ops_per_sec'] ?? 0) - 100.0) > 0.01 || abs((float) ($adapterReal['min_ops_per_sec'] ?? 0) - 80.0) > 0.01 || abs((float) ($adapterReal['max_ops_per_sec'] ?? 0) - 120.0) > 0.01 || (float) ($adapterReal['stdev_percent'] ?? 0) <= 0.0 || ($adapterReal['repeatable'] ?? false) !== true) {
+            fwrite(STDERR, "adapterRecord real rounds self-test failed\n");
+            exit(1);
+        }
+        $wrk = \Renesans\Benchmarks\WrkBenchmark::parse("Requests/sec: 1000.00\nNon-2xx or 3xx responses: 2\nSocket errors: connect 1, read 0, timeout 0, write 0\nVALIDATION_ERRORS 3\n");
+        if (($wrk['fields']['errors'] ?? 0) !== 6 || $wrk['warnings'] === []) {
+            fwrite(STDERR, "wrk validation self-test failed\n");
+            exit(1);
+        }
+        $env = \Renesans\Benchmarks\Environment::capture();
+        foreach (['php_version', 'sapi', 'zts', 'cpu_count', 'load_average', 'noisy', 'opcache', 'opcache_jit_on', 'competitors', 'php_flags'] as $field) {
+            if (!array_key_exists($field, $env)) {
+                fwrite(STDERR, "environment self-test failed: missing {$field}\n");
+                exit(1);
+            }
+        }
+
+        echo "median/stats/rounds/runner/wrk/environment/quic self-test OK\n";
         exit(0);
     }
     if ($arg === 'all') {
@@ -1291,6 +1547,9 @@ foreach ($args as $arg) {
     }
     $selected[] = $arg;
 }
+
+$rounds ??= \Renesans\Benchmarks\BenchmarkRunner::roundsForMode($mode);
+$GLOBALS['benchMode'] = $mode;
 
 if ($selected === []) {
     fwrite(STDERR, "Укажите case, all или --list\n");

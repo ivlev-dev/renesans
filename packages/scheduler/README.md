@@ -1,5 +1,7 @@
 # renesans/scheduler
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Планировщик задач с cron-выражениями (5 полей), задачами и заданиями, защитой от повторного запуска в одну минуту, блокировками `withoutOverlapping`, хранилищами InMemory/Redis и демоном на event loop.
 
 Пространство имён: `Renesans\Scheduler`.
@@ -65,7 +67,7 @@ $cron->timezone();   // 'Europe/Moscow'
 Методы:
 
 - `matches(DateTimeInterface|int $timestamp, ?string $timezone = null): bool` — проверяет попадание минуты (секунды игнорируются). Часовой пояс по умолчанию — пояс выражения; `$timezone` переопределяет его. `DateTimeInterface` рассматривается как момент времени и переводится в выбранный пояс.
-- `nextRunAfter(DateTimeInterface|int $timestamp, ?string $timezone = null): DateTimeImmutable` — следующая подходящая минута строго после `$timestamp`; возвращает дату в выбранном поясе. Учитывает високосные годы, переходы DST (несуществующее локальное время пропускается) и ограничение поиска (около 10 лет). Если совпадений нет, выбрасывает `InvalidCronExpressionException`.
+- `nextRunAfter(DateTimeInterface|int $timestamp, ?string $timezone = null): DateTimeImmutable` — следующая подходящая минута строго после `$timestamp`; возвращает дату в выбранном поясе. Учитывает високосные годы, переходы DST (несуществующее локальное время пропускается, повторяющееся при fall-back время рассматривается дважды) и ограничение поиска (около 10 лет). Если совпадений нет, выбрасывает `InvalidCronExpressionException`.
 - `nextRunTimestampAfter(DateTimeInterface|int $timestamp, ?string $timezone = null): int` — то же в виде Unix-времени.
 
 ```php
@@ -124,9 +126,9 @@ interface JobInterface
 
 - не подходящие по расписанию задачи пропускаются и не попадают в результат;
 - для подходящей задачи атомарно «занимается» минута через `SchedulerStoreInterface::claimRun()`; повторный вызов в ту же минуту возвращает `TaskStatus::Skipped`, а `lastRun` не перезаписывается;
-- при `withoutOverlapping: true` берётся блокировка с TTL и токеном владельца; если она занята — `TaskStatus::Locked`, задача не запускается; блокировка снимается в `finally` только владельцем;
+- блокировка `withoutOverlapping` берётся ДО `claimRun()`, поэтому занятый лок или ошибка acquisition не «съедают» минуту; если лок занят — `TaskStatus::Locked`, задача не запускается; блокировка снимается в `finally` только владельцем; пока задача выполняется в корутине, TTL блокировки продлевается через `SchedulerLockRenewalInterface::renewLock()` (для InMemory/Redis);
 - исключения задач перехватываются: результат `TaskStatus::Failed` с `error` (`Throwable`) и записью в лог, остальные задачи продолжают выполняться;
-- `Future`, возвращённый задачей или `JobInterface::handle()`, ожидается через `await()` и ограничен `taskTimeoutSeconds` (`SchedulerOptions::$taskTimeoutSeconds`, по умолчанию `300.0`; `null` — явное отключение таймаута). По истечении таймаута задача прерывается, получает `TaskStatus::Failed`, блокировка освобождается, а тики демона продолжают работать (зависшая задача не замораживает планировщик). Для `Future`-задач `runDue()` нужно вызывать внутри корутины.
+- `Future`, возвращённый задачей или `JobInterface::handle()`, ожидается через `await()` и ограничен `taskTimeoutSeconds` (`SchedulerOptions::$taskTimeoutSeconds`, по умолчанию `300.0`; `null` — явное отключение таймаута). По истечении таймаута задача прерывается, получает `TaskStatus::Failed`, блокировка освобождается, а тики демона продолжают работать (зависшая задача не замораживает планировщик). Для `Future`-задач `runDue()` нужно вызывать внутри корутины. Ограничение: синхронный блокирующий callback не может быть прерван таймаутом (он всё равно блокирует текущий event loop); при превышении лимита после возврата фиксируется как ошибка времени — изолируйте тяжёлые синхронные задачи в отдельный процесс/воркер.
 
 `TaskResult` — `readonly`-класс с полями `taskName`, `status` (`TaskStatus`: `Success`, `Failed`, `Skipped`, `Locked`), `startedAt`, `durationSeconds`, `error` и методами `isSuccess()`, `isFailed()`, `isSkipped()`, `isLocked()`.
 
@@ -237,6 +239,8 @@ public function acquireLock(string $taskName, string $owner, int $ttlSeconds): b
 public function releaseLock(string $taskName, string $owner): bool;
 public function isLocked(string $taskName): bool;
 ```
+
+Опциональный интерфейс `SchedulerLockRenewalInterface::renewLock(string $taskName, string $owner, int $ttlSeconds): bool` реализован `InMemorySchedulerStore` и `RedisSchedulerStore` (Lua проверяет владельца) и используется продлением `withoutOverlapping`-лока. Сторонние store без него продолжают работать без продления.
 
 ### `InMemorySchedulerStore`
 

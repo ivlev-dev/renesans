@@ -55,7 +55,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(?string $lockDirectory = null)`
+- `public function __construct(?string $lockDirectory = null, float $fileLockTimeout = 30.0)`
 - `public function acquire(Renesans\Database\ConnectionInterface $connection, string $key): void`
 - `public function release(Renesans\Database\ConnectionInterface $connection, string $key): void`
 

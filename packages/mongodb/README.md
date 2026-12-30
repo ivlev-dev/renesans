@@ -1,5 +1,7 @@
 # renesans/mongodb
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Асинхронный чистый PHP-драйвер MongoDB без расширения `ext-mongodb`: BSON-кодек, OP_MSG, SCRAM-SHA-256, команды, CRUD, агрегация, индексы и курсоры.
 
 Пространство имён: `Renesans\MongoDb`.
@@ -113,8 +115,9 @@ $client = new MongoClient(new MongoClientOptions(
   - `findOne()`, `countDocuments()`, `aggregate(list $pipeline)`, `createIndex(array $keys, array $options = []): string`, `drop()`;
   - `updateOne()` / `updateMany()` (опции `upsert`, `arrayFilters`, `collation`) возвращают `UpdateResult` (`matchedCount`, `modifiedCount`, `upsertedId`, `wasUpserted()`);
   - `deleteOne()` / `deleteMany()` возвращают `DeleteResult` (`deletedCount`).
-- [`Cursor`](src/Cursor.php) — реализует `Iterator`, методы `toArray()`, `getId()`, `close()`; при исчерпании первой партии прозрачно вызывает `getMore`, `close()` отправляет `killCursors`.
-- BSON ([`Bson`](src/Bson)): `Encoder::encodeDocument()/encodeValue()`, `Decoder::decodeDocument()/decodeDocumentAt()`, `ObjectId` (`generate`, `fromHex`, `toHex`, `getTimestamp`, `equals`, `toBytes`), `Binary`, `Int64`, `Regex`, `Timestamp`. Поддерживаются double, string, document, array, binary, ObjectId, bool, UTC `DateTimeImmutable`, null, regex, int32/int64, timestamp; большие int кодируются как int64.
+- [`Cursor`](src/Cursor.php) — реализует `Iterator`, методы `toArray()`, `getId()`, `close()`; при исчерпании партии прозрачно вызывает `getMore` и освобождает уже прочитанные партии (память O(batch)); повторный `rewind()` после перехода на следующие партии или после `toArray()` запрещён (`MongoException`); `close()`/деструктор отправляет `killCursors`.
+- BSON ([`Bson`](src/Bson)): `Encoder::encodeDocument()/encodeValue()`, `Decoder::decodeDocument()/decodeDocumentAt()`, `ObjectId` (`generate`, `fromHex`, `toHex`, `getTimestamp`, `equals`, `toBytes`), `Binary` (декодируется с сохранением subtype), `Int64`, `Regex`, `Timestamp`, `Decimal128`, `MinKey`, `MaxKey`, `JavaScript`, `Symbol`, `DBPointer`. Поддерживаются double, string, document, array, binary, ObjectId, bool, UTC `DateTimeImmutable`, null, regex, int32/int64, timestamp, Decimal128 и др.; лимит вложенности 100, размер BSON-документа 16 МБ, запроса — 48 МБ; `insertMany` разбивается на батчи до 1000 документов/12 МБ.
+- Пул соединений `MongoClientOptions`: `maxConnections` (100), `maxIdle` (10), `idleTimeout` (60с), `maxLifetime` (0), `acquireTimeout` (5с); при исчерпании лимита команда ждёт соединение с таймаутом. Для TLS нужно расширение `openssl` (в `suggest`).
 - Исключения: `MongoException` (базовое), `CommandException` (`getCodeName()`, `fromResponse()`), `ConnectionException`.
 
 ## Особенности

@@ -1,5 +1,7 @@
 # renesans/manticore
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Клиент HTTP API Manticore Search поверх [`renesans/http-client`](../http-client/README.md) и [`renesans/http-message`](../http-message/README.md): SQL-запросы, управление таблицами, вставка/замена/обновление/удаление документов, bulk-операции и JSON-поиск.
 
 ## Установка
@@ -62,12 +64,12 @@ try {
 
 - Конструктор `new ManticoreClient(string $baseUrl = 'https://manticore:9308', ?HttpClient $http = null, ?HttpClientOptions $options = null, bool $allowInsecureHttp = false)`. `$baseUrl` должен использовать `https://` по умолчанию; `http://` допускается только при явном `allowInsecureHttp: true` (localhost/dev). URL обязан содержать хост, без credentials/query/fragment и только схемы `http`/`https`, иначе `InvalidArgumentException`. Если `HttpClient` не передан, создаётся собственный с `HttpClientOptions`; `close()` закрывает его только в этом случае.
 - `sql(string $query): array` и синоним `query(string $sql): array` — `POST /sql?mode=raw` с телом SQL (`text/plain`), возвращают декодированный JSON.
-- `createTable(string $table, array $columns, array $options = []): void` — строит `CREATE TABLE`; `$columns` — ассоциативный массив `имя => тип` или список готовых определений вроде `'category string attribute'`; `$options` — `имя => значение` (bool `true` добавляет флаг, `false` опускает; числа/строки экранируются и заключаются в кавычки) или список готовых строк-опций. Идентификаторы проверяются `^[A-Za-z_][A-Za-z0-9_]*$`, пустой список колонок и небезопасные строки отклоняются `ManticoreException`.
+- `createTable(string $table, array $columns, array $options = []): void` — строит `CREATE TABLE`; `$columns` — ассоциативный массив `имя => тип` или список готовых определений вроде `'category string attribute'`; `$options` — `имя => значение` (bool `true` добавляет флаг, `false` опускает; числа/строки экранируются и заключаются в кавычки) или список готовых строк-опций (строго по шаблону `option` или `option='value'`/`option=value`; комментарии, кавычки вне строки, `;`, `--`, `/*` и управляющие символы отклоняются). Идентификаторы проверяются `^[A-Za-z_][A-Za-z0-9_]*$`, пустой список колонок и небезопасные строки отклоняются `ManticoreException`; `escapeString` экранирует `\`, `'`, NUL и управляющие `\n/\r/\t`.
 - `dropTable(string $table): void` — `DROP TABLE IF EXISTS`.
 - `tableExists(string $table): bool` — через `SHOW TABLES`, сравнение имён без учёта регистра.
 - `insert(string $table, array $document): int|string` — `POST /json/insert`; ключ `id` из документа извлекается и передаётся отдельно (если есть), возвращается id документа (число или строка из ответа). Вставлять full-text поля можно.
 - `insertMany(string $table, array $documents): array` — NDJSON `POST /bulk`; для пустого массива возвращает `[]`.
-- `replace(string $table, array $document): int|string` — `POST /json/replace`; `id` обязателен (положительное целое или цифровая строка без ведущих нулей).
+- `replace(string $table, array $document): int|string` — `POST /json/replace`; `id` обязателен (положительное целое или цифровая строка без ведущих нулей; `"00042"` отклоняется).
 - `replaceMany(string $table, array $documents): array` — NDJSON `POST /bulk` с действиями `replace`; пустой массив → `[]`.
 - `update(string $table, int $id, array $document): void` — `POST /json/update`; `id > 0` и непустой документ обязательны, ключ `id` из документа удаляется. Manticore не позволяет обновлять full-text поля (сервер вернёт ошибку).
 - `delete(string $table, int|array $ids): void` — один id через `POST /json/delete`, несколько — через `POST /bulk`; пустой массив — no-op; неположительные id отклоняются.

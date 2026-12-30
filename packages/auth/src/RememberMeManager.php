@@ -10,11 +10,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Cookie\Cookie;
 use Renesans\Cookie\CookieParser;
+use Renesans\Jwt\Base64Url;
+use Renesans\Jwt\Exception\InvalidTokenException;
 
 final class RememberMeManager
 {
-    private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-
     /**
      * @var \Closure(): int
      */
@@ -40,8 +40,8 @@ final class RememberMeManager
     public function issueCookie(UserInterface $user): Cookie
     {
         $now = $this->now();
-        $selector = self::base64UrlEncode(random_bytes(max(1, $this->options->selectorBytes)));
-        $validator = self::base64UrlEncode(random_bytes(max(1, $this->options->validatorBytes)));
+        $selector = Base64Url::encode(random_bytes(max(1, $this->options->selectorBytes)));
+        $validator = Base64Url::encode(random_bytes(max(1, $this->options->validatorBytes)));
         $expiresAt = $now + $this->options->lifetime;
 
         $this->store->save(new RememberToken(
@@ -193,8 +193,8 @@ final class RememberMeManager
             return null;
         }
 
-        $selector = self::base64UrlDecode($selectorPart);
-        $validator = self::base64UrlDecode($validatorPart);
+        $selector = self::decodeTokenPart($selectorPart);
+        $validator = self::decodeTokenPart($validatorPart);
 
         if ($selector === null || $validator === null) {
             return null;
@@ -211,36 +211,18 @@ final class RememberMeManager
         return [$selectorPart, $validatorPart];
     }
 
-    private static function base64UrlEncode(string $value): string
+    private static function decodeTokenPart(string $value): ?string
     {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
-    }
-
-    private static function base64UrlDecode(string $value): ?string
-    {
-        $length = strlen($value);
-
-        if ($length === 0 || strspn($value, self::ALPHABET) !== $length || ($length & 3) === 1) {
+        if ($value === '') {
             return null;
         }
 
-        $normalized = strpbrk($value, '-_') === false ? $value : strtr($value, '-_', '+/');
-        $remainder = $length & 3;
-
-        if ($remainder !== 0) {
-            $normalized .= $remainder === 2 ? '==' : '=';
-        }
-
-        $decoded = base64_decode($normalized, true);
-
-        if ($decoded === false) {
+        try {
+            $decoded = Base64Url::decode($value);
+        } catch (InvalidTokenException) {
             return null;
         }
 
-        if (self::base64UrlEncode($decoded) !== $value) {
-            return null;
-        }
-
-        return $decoded;
+        return Base64Url::encode($decoded) === $value ? $decoded : null;
     }
 }

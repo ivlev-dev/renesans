@@ -1,17 +1,17 @@
 # HTTP-сервер, роутер, middleware, статика, сжатие и кэш
 
-Пакет: [`renesans/http`](../../packages/http/README.md) — метапакет совместимости, устанавливающий
-[`renesans/http-core`](../../packages/http-core/README.md) (прикладной слой: Router, PSR-15
+Пакет: [`renesans/http`](https://github.com/ivlev-dev/renesans/blob/main/packages/http/README.md) — метапакет совместимости, устанавливающий
+[`renesans/http-core`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-core/README.md) (прикладной слой: Router, PSR-15
 middleware, CORS, сжатие, response cache, статика, multipart, SSE, версионирование,
 сериализация, ошибки, lifecycle-события, dev/maintenance) и
-[`renesans/http-server`](../../packages/http-server/README.md) (`HttpServer`, `HttpServerOptions`,
+[`renesans/http-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-server/README.md) (`HttpServer`, `HttpServerOptions`,
 HTTP/1.1 и HTTP/2, upgrade/push, `onWebTransport()`, `Server/*`). Оба пакета используют общий
 namespace `Renesans\Http\` без дублирования классов, зависимость направлена
 `http-server -> http-core`; тесты HTTP-слоя остаются в `packages/http/tests`. Транспорт —
-[`renesans/server`](../../packages/server/README.md), сообщения —
-[`renesans/http-message`](../../packages/http-message/README.md), HTTP/2 —
-[`renesans/http2`](../../packages/http2/README.md). Клиент описан в
-[`renesans/http-client`](../../packages/http-client/README.md) и ниже в разделе «HTTP-клиент».
+[`renesans/server`](https://github.com/ivlev-dev/renesans/blob/main/packages/server/README.md), сообщения —
+[`renesans/http-message`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-message/README.md), HTTP/2 —
+[`renesans/http2`](https://github.com/ivlev-dev/renesans/blob/main/packages/http2/README.md). Клиент описан в
+[`renesans/http-client`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-client/README.md) и ниже в разделе «HTTP-клиент».
 
 ## Минимальный сервер
 
@@ -130,8 +130,13 @@ $server->setHandler($static);
 ```
 
 `StaticFileHandler` обслуживает `GET`/`HEAD`, отдаёт `ETag`, `Last-Modified`, `Range`, условные
-запросы `304`, защищается от path traversal и автоматически выбирает файлы `.br`, `.zst`, `.gz`,
-если они не старше исходного файла.
+запросы `304`, защищается от path traversal, автоматически выбирает файлы `.br`, `.zst`, `.gz`,
+если они не старше исходного файла, и по умолчанию добавляет `X-Content-Type-Options: nosniff`
+(opt-out `StaticFileHandlerOptions(nosniff: false)`).
+
+Лимит размера одного поля `multipart/form-data` задаётся `HttpServerOptions::maxMultipartFieldBytes`
+(по умолчанию 1 MiB, `1048576`); превышение даёт `413` (`MultipartLimitExceededException`).
+Для HTTP/2-запросов действует тот же лимит.
 
 ## Сжатие ответов
 
@@ -198,6 +203,9 @@ $cache->invalidate('/health');
 
 `ResponseCacheMiddleware` ставится первым (внешним слоем), понимает `Vary`, `Cache-Control`, TTL,
 добавляет `X-Cache: HIT/MISS/BYPASS` и хранит несжатые тела (сжатие происходит позже, в сериализаторе).
+По умолчанию `requireExplicitCacheability: true`: ответ без явного `public`, `max-age` или
+`s-maxage` в `Cache-Control` не кешируется (BC-изменение — раньше кешировался по `defaultTtl`);
+для прежнего поведения задайте `requireExplicitCacheability: false`.
 
 ## Потоковые ответы и Server Push
 
@@ -306,7 +314,8 @@ HTTP/1.1-транспорт закрывает smuggling-векторы: `Transf
 `maxBodyBytes` (16 MiB), `keepAliveTimeout` (30.0), `readChunkSize` (8192), `includeDateHeader` (true),
 `http2Enabled` (true), `http2MaxConcurrentStreams` (100), `http2MaxFrameSize` (16384),
 `http2InitialWindowSize` (65535), `compression` (`new CompressionOptions()`),
-`requestHeaderTimeout` (10.0), `requestBodyTimeout` (30.0), `maxLeadingEmptyLines` (8). Неверные
+`requestHeaderTimeout` (10.0), `requestBodyTimeout` (30.0), `maxLeadingEmptyLines` (8),
+`maxMultipartFieldBytes` (1048576 = 1 MiB, `413` при превышении поля). Неверные
 значения отклоняются `InvalidArgumentException`. Дополнительно `RequestScopeInterface` задаёт границу
 scope на каждый запрос/HTTP/2-поток (`setRequestScope()`); в `HttpKernel` по умолчанию используется
 `ContainerRequestScope` с `Container::withScope()`.
@@ -351,7 +360,7 @@ $client->close();
 запрещает connection-specific заголовки и `TE`, кроме `te: trailers`. Опция `addressFilter`
 (`withAddressFilter()`) проверяет каждый разрешённый IP и пиннит TCP-connect на него (защита от
 DNS rebinding для webhooks/SSRF), сохраняя `Host`/SNI. Подробности — в
-[`packages/http-client/README.md`](../../packages/http-client/README.md).
+[`packages/http-client/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-client/README.md).
 
 ## Прикладной HTTP API и связанные возможности
 

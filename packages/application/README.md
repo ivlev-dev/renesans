@@ -1,5 +1,7 @@
 # renesans/application
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Каркас приложения: загрузка `.env` и конфигурации, DI-контейнер, сервис-провайдеры, жизненный цикл `boot`/`shutdown` и HTTP-kernel с graceful shutdown по сигналам.
 
 ## Установка

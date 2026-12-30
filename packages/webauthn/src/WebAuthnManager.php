@@ -252,7 +252,13 @@ class WebAuthnManager
             backupState: $authData->backupState(),
         );
 
-        $this->credentialStore->save($created);
+        if ($this->credentialStore instanceof AtomicCredentialStoreInterface) {
+            if (!$this->credentialStore->saveIfAbsent($created)) {
+                throw new RegistrationException('Credential is already registered.');
+            }
+        } else {
+            $this->credentialStore->save($created);
+        }
 
         return $created;
     }
@@ -617,7 +623,17 @@ class WebAuthnManager
                 throw new UnsupportedAttestationException('Packed attestation signature verification with the leaf certificate failed.');
             }
 
-            if ($this->x5cValidator !== null && ($this->x5cValidator)($pems, $attStmt) !== true) {
+            if ($this->x5cValidator === null) {
+                if (!$this->options->allowUnverifiedX5c) {
+                    throw new UnsupportedAttestationException(
+                        'Packed attestation x5c requires an explicit x5cValidator for certificate chain verification.',
+                    );
+                }
+
+                return;
+            }
+
+            if (($this->x5cValidator)($pems, $attStmt) !== true) {
                 throw new UnsupportedAttestationException('Packed attestation certificate chain was rejected.');
             }
 

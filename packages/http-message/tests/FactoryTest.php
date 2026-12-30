@@ -153,6 +153,35 @@ final class FactoryTest extends TestCase
     }
 
     #[Test]
+    public function streamFactorySupportsWriteAppendAndCreateModes(): void
+    {
+        $path = sys_get_temp_dir() . '/renesans_stream_write_' . bin2hex(random_bytes(8)) . '.txt';
+        $factory = new StreamFactory();
+
+        try {
+            $write = $factory->createStreamFromFile($path, 'w');
+            self::assertTrue($write->isWritable());
+            self::assertSame(4, $write->write('data'));
+            $write->close();
+            self::assertSame('data', file_get_contents($path));
+
+            $append = $factory->createStreamFromFile($path, 'a');
+            self::assertSame(5, $append->write('-more'));
+            $append->close();
+            self::assertSame('data-more', file_get_contents($path));
+
+            $createPath = sys_get_temp_dir() . '/renesans_stream_create_' . bin2hex(random_bytes(8)) . '.txt';
+            $create = $factory->createStreamFromFile($createPath, 'x');
+            self::assertSame(3, $create->write('new'));
+            $create->close();
+            self::assertSame('new', file_get_contents($createPath));
+            @unlink($createPath);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    #[Test]
     public function streamFactoryRejectsEmptyFilename(): void
     {
         $this->expectException(InvalidArgumentException::class);

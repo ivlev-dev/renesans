@@ -46,7 +46,11 @@ final class ConfigClearCommand extends AbstractCommand
             $configured = $input->getOption('path');
 
             if ($configured === null) {
-                $configured = $this->app->config('console.config_cache.path', 'storage/cache/config.php');
+                $configured = $this->app->config('console.config_cache.path');
+            }
+
+            if ($configured === null) {
+                $configured = ConfigCache::defaultPath($this->app->basePath());
             }
 
             if (!is_string($configured) || trim($configured) === '') {

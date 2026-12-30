@@ -1,5 +1,7 @@
 # renesans/event-loop
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Event loop для PHP 8.6, построенный на нативном Polling API (`Io\Poll\Context`, `Io\Poll\Backend`, `Io\Poll\Watcher`) без C-расширений и `stream_select()`. Поддерживает таймеры, потоки ввода-вывода, сигналы POSIX и две очереди колбэков.
 
 ## Установка
@@ -53,7 +55,7 @@ $loop->run();
 
 ## Основные классы
 
-- [`EventLoop`](src/EventLoop.php) — самостоятельный экземпляр цикла; конструктор `__construct(Backend $backend = Backend::Auto)`.
+- [`EventLoop`](src/EventLoop.php) — самостоятельный экземпляр цикла; конструктор `__construct(Backend $backend = Backend::Auto, ?callable $clock = null, ?callable $sleeper = null, ?PollWaiter $pollWaiter = null, int $maxTimers = 100000, int $maxStreamWatchers = 100000, int $maxQueuedCallbacks = 2000000, int $timerBatchLimit = 1024)`.
 - [`Loop`](src/Loop.php) — статический фасад: `get()`, `scoped(EventLoop, callable, ...$args)`, `set(EventLoop)`, `reset()` и прокси-методы (`queue()`, `defer()`, `delay()`, `repeat()`, `onReadable()`, `onWritable()`, `onStream()`, `onSignal()`, `run()`, `runOnce()`, `stop()`, `isRunning()`).
 - [`Timer`](src/Timer.php) — возвращается из `delay()`/`repeat()`, методы `cancel()`, `isActive()`.
 - [`StreamWatcher`](src/StreamWatcher.php) — возвращается из `onReadable()`/`onWritable()`/`onStream()`, методы `cancel()`, `isActive()`, `getStream()`, `isReadable()`, `isWritable()`, `isOneShot()`.
@@ -77,14 +79,15 @@ $loop->run();
 | `isRunning(): bool` | Запущен ли цикл. |
 | `isIdle(): bool` | Нет ли таймеров, watcher'ов и колбэков. |
 | `getBackend(): Backend` | Используемый backend Polling API. |
+| `getPollFailureCount(): int`, `getConsecutivePollFailures(): int`, `getPollBackoffCount(): int` | Диагностика ошибок ожидания poll и backoff. |
 | `setErrorHandler(?callable $handler): void` | Обработчик `Throwable`, которые не были обработаны (например, из `go()` или исключений в колбэках). |
 
 ## Особенности поведения
 
-- `run()` бросает `LoopAlreadyRunningException`, если вызван повторно из работающего цикла. Исключения из колбэков передаются error handler; если он не задан, исключение пробрасывается из `run()`.
+- `run()` и `runOnce()` бросают `LoopAlreadyRunningException`, если вызваны повторно из работающего цикла. Исключения из колбэков передаются error handler; если он не задан, исключение пробрасывается из `run()`.
 - Потоки переводятся в неблокирующий режим. Повторная регистрация `onReadable()` на тот же поток без снятия предыдущего читающего колбэка бросает `LogicException`; `onReadable()` и `onWritable()` на один поток возвращают общий `StreamWatcher`.
 - При `oneShot = true` watcher автоматически снимается после первого срабатывания. При ошибке, hang-up или закрытии потока watcher также снимается.
-- Сигналы используют `pcntl_async_signals(true)` и внутренний pipe; доставка происходит во время работы цикла. После отмены последнего watcher'а для сигнала восстанавливается `SIG_DFL`.
+- Сигналы используют процессный реестр с единым обработчиком и pipe на каждый цикл: один сигнал доставляется всем зарегистрированным `EventLoop`. Прежние `pcntl`-обработчики и состояние `pcntl_async_signals()` восстанавливаются после снятия последнего watcher'а сигнала; `SIGKILL`/`SIGSTOP` отклоняются. Ошибки poll с `ERROR_INTERRUPTED` (EINTR) не считаются сбоем. `delay()`/`repeat()` отклоняют `NAN`/`INF`/переполнение. Активные таймеры, watcher'ы и очереди ограничены параметрами конструктора; `LimitExceededException` сигнализирует о переполнении. Колбэки исполняются в контексте своего цикла (`Loop::get()` возвращает диспетчерский `EventLoop`).
 - Статический фасад `Loop` лениво создаёт цикл по умолчанию. Это удобный fallback для кода вне контекста; если запускаете несколько независимых сценариев в одном процессе, используйте `Loop::scoped($loop, $callback, ...$args)` или `Loop::reset()` между ними.
 - `Loop::scoped()` привязывает явный цикл к текущему контексту выполнения (Fiber-локально для кода внутри Fiber): `Loop::get()` и прокси-методы фасада возвращают этот цикл. Вложенные вызовы перекрывают внешний контекст и восстанавливают его после выхода, в том числе при исключении или приостановке Fiber. Другие Fiber сохраняют собственный контекст.
 - `Loop::set()`/`Loop::reset()` управляют только процессным циклом по умолчанию и не перекрывают активный `Loop::scoped()`-контекст. Внутри корутин `renesans/coroutine` `Loop::get()` возвращает цикл этой корутины.

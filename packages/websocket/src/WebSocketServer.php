@@ -158,6 +158,12 @@ final class WebSocketServer implements UpgradeHandlerInterface
 
                 $handler($websocket);
             }
+        } catch (\Throwable $error) {
+            if (!$websocket->isClosed()) {
+                $websocket->close(CloseCode::InternalError->value);
+            }
+
+            throw $error;
         } finally {
             if (!$websocket->isClosed()) {
                 $websocket->close(CloseCode::Normal->value);
@@ -187,7 +193,13 @@ final class WebSocketServer implements UpgradeHandlerInterface
             return \in_array($origin, $this->options->allowedOrigins, true);
         }
 
-        return Handshake::originMatchesHost($origin, $request->getHeaderLine('Host'));
+        $scheme = \strtolower($request->getUri()->getScheme());
+
+        return Handshake::originMatchesHost(
+            $origin,
+            $request->getHeaderLine('Host'),
+            $scheme === '' ? null : $scheme,
+        );
     }
 
     /**

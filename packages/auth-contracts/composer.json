@@ -6,6 +6,10 @@
     "require": {
         "php": "^8.6"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/auth": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Auth\\Contracts\\": "src/"

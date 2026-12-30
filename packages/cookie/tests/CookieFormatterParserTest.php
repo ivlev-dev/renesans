@@ -44,7 +44,7 @@ final class CookieFormatterParserTest extends TestCase
     {
         $header = (new CookieFormatter())->build(new Cookie('a', 'b'));
 
-        self::assertSame('a=b; Path=/; HttpOnly; SameSite=Lax', $header);
+        self::assertSame('a=b; Path=/; Secure; HttpOnly; SameSite=Lax', $header);
     }
 
     public function testFormatterConvertsExpiresToGmt(): void

@@ -10,6 +10,7 @@ use Renesans\Observability\Health\HealthCheckInterface;
 use Renesans\Observability\Health\HealthRegistry;
 use Renesans\Observability\Health\LivenessHandler;
 use Renesans\Observability\Health\ReadinessHandler;
+use Renesans\Observability\Security\EndpointAccessPolicy;
 
 /**
  * @internal
@@ -29,7 +30,11 @@ final class HealthRegistrar
             return $registry;
         });
 
-        ContainerHelper::registerSingleton($app, LivenessHandler::class, static fn (): LivenessHandler => new LivenessHandler());
+        ContainerHelper::registerSingleton($app, LivenessHandler::class, static function () use ($app): LivenessHandler {
+            $policy = ContainerHelper::resolve($app, EndpointAccessPolicy::class, EndpointAccessPolicy::class);
+
+            return new LivenessHandler($policy);
+        });
 
         ContainerHelper::registerSingleton($app, ReadinessHandler::class, static function () use ($app): ReadinessHandler {
             $health = ConfigReader::section(ConfigReader::config($app), 'health');
@@ -46,8 +51,9 @@ final class HealthRegistrar
                 false,
                 "observability.health.include_details",
             );
+            $policy = ContainerHelper::resolve($app, EndpointAccessPolicy::class, EndpointAccessPolicy::class);
 
-            return new ReadinessHandler($registry, $includeMessages, $includeDetails);
+            return new ReadinessHandler($registry, $includeMessages, $includeDetails, $policy);
         });
     }
 

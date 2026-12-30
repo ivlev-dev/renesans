@@ -32,6 +32,7 @@ final class Http3HeaderSupport
                     throw new Http3Exception('Invalid HTTP/3 header pair');
                 }
 
+                self::validateOutgoing($item[0], $item[1]);
                 $result[] = [$item[0], $item[1]];
             }
 
@@ -49,6 +50,7 @@ final class Http3HeaderSupport
                         throw new Http3Exception('HTTP/3 header value must be a string');
                     }
 
+                    self::validateOutgoing($name, $entry);
                     $result[] = [$name, $entry];
                 }
 
@@ -59,6 +61,7 @@ final class Http3HeaderSupport
                 throw new Http3Exception('HTTP/3 header value must be a string');
             }
 
+            self::validateOutgoing($name, $value);
             $result[] = [$name, $value];
         }
 
@@ -96,5 +99,28 @@ final class Http3HeaderSupport
         }
 
         return null;
+    }
+
+    private static function validateOutgoing(string $name, string $value): void
+    {
+        if ($name === '') {
+            throw new Http3Exception('Invalid HTTP/3 header name');
+        }
+
+        if ($name[0] === ':') {
+            throw new Http3Exception('Pseudo-header is not allowed in additional HTTP/3 headers');
+        }
+
+        if (!Http3HeaderValidator::isValidName($name) || !Http3HeaderValidator::isValidValue($value)) {
+            throw new Http3Exception('Invalid HTTP/3 header name or value');
+        }
+
+        if (\in_array($name, ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'], true)) {
+            throw new Http3Exception('Connection-specific header is forbidden in HTTP/3');
+        }
+
+        if ($name === 'te' && \strtolower(\trim($value)) !== 'trailers') {
+            throw new Http3Exception('HTTP/3 TE header may only contain trailers');
+        }
     }
 }

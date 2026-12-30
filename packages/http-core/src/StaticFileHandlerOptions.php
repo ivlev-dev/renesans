@@ -43,6 +43,7 @@ final class StaticFileHandlerOptions
         public readonly bool $servePrecompressed = true,
         array $precompressedEncodings = self::DEFAULT_PRECOMPRESSED_ENCODINGS,
         public readonly string $errorCacheControl = 'no-store',
+        public readonly bool $nosniff = true,
     ) {
         if ($this->maxAge < 0) {
             throw new InvalidArgumentException('Static file max-age must not be negative');

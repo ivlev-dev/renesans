@@ -307,7 +307,9 @@ final class MongoIntegrationTest extends MongoTestCase
         $this->assertSame('2024-07-08 09:10:11.250', $found['date']->format('Y-m-d H:i:s.v'));
         $this->assertSame(['a' => ['b' => ['c' => 'deep', 'n' => 5]]], $found['nested']);
         $this->assertSame([1, 2, 3], $found['list']);
-        $this->assertSame($binary, $found['binary']);
+        $this->assertInstanceOf(Binary::class, $found['binary']);
+        $this->assertSame($binary, $found['binary']->data);
+        $this->assertSame(0, $found['binary']->subtype);
         $this->assertSame(2147483647, $found['int32']);
         $this->assertSame(2147483648, $found['int64']);
         $this->assertSame(-2147483649, $found['negativeInt64']);

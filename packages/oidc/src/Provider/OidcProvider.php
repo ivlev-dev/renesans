@@ -15,11 +15,22 @@ class OidcProvider
         private readonly OidcProviderOptions $options,
         ?ServerOptions $oauth2Options = null,
     ) {
-        $this->oauth2Options = $oauth2Options ?? new ServerOptions(
-            issuer: $options->issuer,
-            allowedScopes: $options->allowedScopes,
-            clock: $options->clock(),
-        );
+        if ($oauth2Options === null) {
+            $this->oauth2Options = new ServerOptions(
+                issuer: $options->issuer,
+                allowedScopes: $options->allowedScopes,
+                clock: $options->clock(),
+                allowPlainPkce: $options->allowPlainPkce,
+                deviceVerificationUri: $options->deviceVerificationEndpoint,
+                requirePushedAuthorizationRequests: $options->requirePushedAuthorizationRequests,
+                authorizationResponseJwtManager: $options->authorizationResponseJwtManager,
+                authorizationResponseSigningAlgorithm: $options->authorizationResponseJwtManager !== null ? $options->signingAlgorithm : null,
+            );
+        } elseif ($oauth2Options->deviceVerificationUri === null) {
+            $this->oauth2Options = $oauth2Options->withDeviceVerificationUri($options->deviceVerificationEndpoint);
+        } else {
+            $this->oauth2Options = $oauth2Options;
+        }
     }
 
     public function options(): OidcProviderOptions
@@ -44,7 +55,7 @@ class OidcProvider
 
     public function discoveryHandler(): DiscoveryHandler
     {
-        return new DiscoveryHandler($this->options);
+        return new DiscoveryHandler($this->options, $this->oauth2Options);
     }
 
     public function jwksHandler(): JwksHandler

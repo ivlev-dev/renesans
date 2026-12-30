@@ -6,7 +6,8 @@
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",
-        "psr/log": "^3.0"
+        "psr/log": "^3.0",
+        "renesans/security": "^0.1.0"
     },
     "autoload": {
         "psr-4": {

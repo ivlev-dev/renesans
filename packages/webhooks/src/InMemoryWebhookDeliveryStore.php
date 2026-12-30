@@ -6,8 +6,53 @@ namespace Renesans\Webhooks;
 
 use InvalidArgumentException;
 
-final class InMemoryWebhookDeliveryStore implements WebhookDeliveryStoreInterface
+final class InMemoryWebhookDeliveryStore implements ClaimableWebhookDeliveryStoreInterface
 {
+    public function claim(
+        string $deliveryId,
+        ?WebhookDeliveryRecord $candidate,
+        int $now,
+        int $leaseUntil,
+    ): ?WebhookDeliveryRecord {
+        $existing = $this->records[$deliveryId] ?? null;
+
+        if ($existing !== null) {
+            if ($existing->terminal || !$existing->isDue($now)) {
+                return null;
+            }
+
+            $claimed = $existing->withAttempt(
+                attempts: $existing->attempts,
+                nextAttemptAt: max($now, $leaseUntil),
+                lastStatusCode: $existing->lastStatusCode,
+                lastError: $existing->lastError,
+                terminal: false,
+                updatedAt: $now,
+                lastResponseSnippet: $existing->lastResponseSnippet,
+            );
+            $this->records[$deliveryId] = $claimed;
+
+            return $claimed;
+        }
+
+        if ($candidate === null) {
+            return null;
+        }
+
+        $claimed = $candidate->withAttempt(
+            attempts: $candidate->attempts,
+            nextAttemptAt: max($now, $leaseUntil),
+            lastStatusCode: $candidate->lastStatusCode,
+            lastError: $candidate->lastError,
+            terminal: false,
+            updatedAt: $now,
+            lastResponseSnippet: $candidate->lastResponseSnippet,
+        );
+        $this->records[$deliveryId] = $claimed;
+
+        return $claimed;
+    }
+
     /** @var array<string, WebhookDeliveryRecord> */
     private array $records = [];
 

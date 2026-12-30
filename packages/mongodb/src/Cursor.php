@@ -17,6 +17,12 @@ final class Cursor implements \Iterator
 
     private int $position = 0;
 
+    private int $index = 0;
+
+    private int $batchCount = 0;
+
+    private bool $rewindable = true;
+
     private int $cursorId;
 
     private bool $closed = false;
@@ -34,11 +40,30 @@ final class Cursor implements \Iterator
     ) {
         $this->buffer = $firstBatch;
         $this->cursorId = $cursorId;
+        $this->batchCount = 1;
+    }
+
+    public function __destruct()
+    {
+        try {
+            $this->close();
+        } catch (\Throwable $error) {
+            \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+        }
     }
 
     public function rewind(): void
     {
+        if (!$this->rewindable) {
+            throw new MongoException('Cursor cannot be rewound after it has been consumed or advanced across batches');
+        }
+
+        if ($this->index > 0 && $this->batchCount > 1) {
+            throw new MongoException('Cursor cannot be rewound after fetching additional batches');
+        }
+
         $this->position = 0;
+        $this->index = 0;
     }
 
     public function current(): mixed
@@ -50,12 +75,13 @@ final class Cursor implements \Iterator
 
     public function key(): mixed
     {
-        return $this->position;
+        return $this->index;
     }
 
     public function next(): void
     {
         $this->position++;
+        $this->index++;
     }
 
     public function valid(): bool
@@ -70,27 +96,17 @@ final class Cursor implements \Iterator
      */
     public function toArray(): array
     {
-        $this->loadIfNeeded();
-
-        if ($this->cursorId === 0) {
-            if ($this->position === 0) {
-                $this->position = \count($this->buffer);
-
-                return $this->buffer;
-            }
-
-            $documents = \array_slice($this->buffer, $this->position);
-            $this->position = \count($this->buffer);
-
-            return $documents;
-        }
-
         $documents = [];
 
         while ($this->valid()) {
             $documents[] = $this->buffer[$this->position];
             $this->position++;
+            $this->index++;
         }
+
+        $this->buffer = [];
+        $this->position = 0;
+        $this->rewindable = false;
 
         return $documents;
     }
@@ -107,6 +123,7 @@ final class Cursor implements \Iterator
         }
 
         $this->closed = true;
+        $this->buffer = [];
 
         if ($this->cursorId === 0) {
             return;
@@ -120,14 +137,17 @@ final class Cursor implements \Iterator
                 'killCursors' => $this->collection,
                 'cursors' => [new Int64($cursorId)],
             ]);
-        } catch (MongoException) {
-            // Best-effort killCursors; the server may already have closed the cursor.
+        } catch (MongoException $error) {
+            \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
         }
     }
 
     private function loadIfNeeded(): void
     {
         while ($this->position >= \count($this->buffer) && $this->cursorId !== 0) {
+            $this->buffer = [];
+            $this->position = 0;
+            $this->rewindable = false;
             $this->fetchMore();
         }
     }
@@ -156,6 +176,9 @@ final class Cursor implements \Iterator
             throw new MongoException('Invalid getMore response: missing nextBatch');
         }
 
+        $this->batchCount++;
+        $this->buffer = [];
+
         foreach ($nextBatch as $document) {
             if (\is_array($document)) {
                 $this->buffer[] = $document;
@@ -163,6 +186,6 @@ final class Cursor implements \Iterator
         }
 
         $id = $cursor['id'] ?? 0;
-        $this->cursorId = \is_int($id) ? $id : 0;
+        $this->cursorId = \is_int($id) ? $id : (is_numeric($id) ? (int) $id : 0);
     }
 }

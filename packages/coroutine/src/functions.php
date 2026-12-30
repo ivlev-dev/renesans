@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Coroutine;
 
+use Renesans\Coroutine\Exception\StreamClosedException;
 use Renesans\Coroutine\Exception\TimeoutException;
 use Renesans\Coroutine\Internal\TimeUtil;
 use Renesans\EventLoop\Loop;
@@ -182,16 +183,25 @@ function timeout(Future $future, Duration|int|float $seconds, ?string $message =
         $result->enableUnhandledReporting();
     }
 
-    $timer = $loop->delay($seconds, static function () use ($loop, $result, $message): void {
-        $loop->queue(static function () use ($result, $message): void {
+    $sourceDeferred = $future->getDeferred();
+    $subscription = 0;
+    $hasSubscription = static fn (int $id): bool => $id > 0;
+    $timer = $loop->delay($seconds, static function () use ($loop, $result, $message, $hasSubscription, &$subscription, $sourceDeferred): void {
+        $loop->queue(static function () use ($result, $message, $hasSubscription, &$subscription, $sourceDeferred): void {
+            if ($hasSubscription($subscription)) {
+                $sourceDeferred->unsubscribeHandler($subscription);
+                $subscription = 0;
+            }
+
             if (!$result->isSettled()) {
                 $result->reject(new TimeoutException($message ?? 'Operation timed out'));
             }
         });
     });
 
-    $future->getDeferred()->whenSettled(static function (bool $fulfilled, mixed $payload) use ($result, $timer): void {
+    $subscription = $sourceDeferred->whenSettled(static function (bool $fulfilled, mixed $payload) use ($result, $timer, &$subscription): void {
         $timer->cancel();
+        $subscription = 0;
 
         if ($result->isSettled()) {
             return;
@@ -262,23 +272,25 @@ function awaitStream(mixed $stream, bool $readable, ?CancellationToken $token): 
         public ?int $id = null;
     };
 
+    $removeTokenListener = static function () use (&$tokenState, $token): void {
+        if ($token !== null && $tokenState->id !== null) {
+            $token->removeListener($tokenState->id);
+            $tokenState->id = null;
+        }
+    };
+
     $callback = static function (mixed $stream, StreamWatcher $w) use (
         &$active,
-        $tokenState,
+        $removeTokenListener,
         $coroutine,
-        $token,
     ): void {
         if (!$active) {
             return;
         }
 
         $active = false;
-
-        if ($token !== null && $tokenState->id !== null) {
-            $token->removeListener($tokenState->id);
-            $tokenState->id = null;
-        }
-
+        $removeTokenListener();
+        $w->setCancelHandler(null);
         $w->cancel();
         $coroutine->resume(null);
     };
@@ -287,11 +299,25 @@ function awaitStream(mixed $stream, bool $readable, ?CancellationToken $token): 
         ? $loop->onReadable($stream, $callback, true)
         : $loop->onWritable($stream, $callback, true);
 
+    $watcher->setCancelHandler(static function (?\Throwable $reason = null) use (
+        &$active,
+        $removeTokenListener,
+        $coroutine,
+    ): void {
+        if (!$active) {
+            return;
+        }
+
+        $active = false;
+        $removeTokenListener();
+        $coroutine->resumeWithError(new StreamClosedException($reason?->getMessage() ?? 'Stream closed', 0, $reason));
+    });
+
     if ($token !== null) {
         $tokenState->id = $token->addListener(static function () use (
             &$active,
             $watcher,
-            $tokenState,
+            $removeTokenListener,
             $coroutine,
             $token,
         ): void {
@@ -300,27 +326,21 @@ function awaitStream(mixed $stream, bool $readable, ?CancellationToken $token): 
             }
 
             $active = false;
-
-            if ($tokenState->id !== null) {
-                $token->removeListener($tokenState->id);
-                $tokenState->id = null;
-            }
-
+            $removeTokenListener();
+            $watcher->setCancelHandler(null);
             $watcher->cancel();
             $coroutine->resumeWithError($token->getCancellationError());
         });
     }
 
-    $onCancel = static function () use (&$active, $watcher, $tokenState, $token): void {
+    $onCancel = static function () use (&$active, $watcher, $removeTokenListener): void {
         if ($active) {
             $active = false;
+            $watcher->setCancelHandler(null);
             $watcher->cancel();
         }
 
-        if ($token !== null && $tokenState->id !== null) {
-            $token->removeListener($tokenState->id);
-            $tokenState->id = null;
-        }
+        $removeTokenListener();
     };
 
     try {
@@ -328,11 +348,10 @@ function awaitStream(mixed $stream, bool $readable, ?CancellationToken $token): 
     } finally {
         if ($active) {
             $active = false;
+            $watcher->setCancelHandler(null);
             $watcher->cancel();
         }
 
-        if ($token !== null && $tokenState->id !== null) {
-            $token->removeListener($tokenState->id);
-        }
+        $removeTokenListener();
     }
 }

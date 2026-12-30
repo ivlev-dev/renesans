@@ -15,6 +15,7 @@ use Renesans\Filesystem\Exception\InvalidUploadException;
 use Renesans\Filesystem\Exception\UploadTooLargeException;
 use Renesans\Filesystem\LocalFilesystem;
 use Renesans\Filesystem\Tests\Support\NonSeekableStream;
+use Renesans\Filesystem\Tests\Support\SeekableUnknownSizeStream;
 use Renesans\Filesystem\Upload\StoredFile;
 use Renesans\Filesystem\Upload\UploadManager;
 use Renesans\Filesystem\Upload\UploadOptions;
@@ -228,6 +229,37 @@ final class UploadManagerTest extends TestCase
         $this->manager->store($file, 'uploads', null, new UploadOptions(maxSize: 5));
     }
 
+    public function testSeekableStreamWithUnknownSizeEnforcesMaxSize(): void
+    {
+        $file = new UploadedFile(
+            new SeekableUnknownSizeStream(str_repeat('x', 20)),
+            0,
+            UPLOAD_ERR_OK,
+            'file.txt',
+            'text/plain',
+        );
+
+        try {
+            $this->manager->store($file, 'uploads', null, new UploadOptions(maxSize: 5));
+            self::fail('Expected UploadTooLargeException');
+        } catch (UploadTooLargeException) {
+            self::addToAssertionCount(1);
+        }
+
+        $content = '0123456789';
+        $allowed = new UploadedFile(
+            new SeekableUnknownSizeStream($content),
+            0,
+            UPLOAD_ERR_OK,
+            'file.txt',
+            'text/plain',
+        );
+        $stored = $this->manager->store($allowed, 'uploads', 'known-size.txt', new UploadOptions(maxSize: 10));
+
+        self::assertSame(10, $stored->size);
+        self::assertSame($content, $this->filesystem->get('uploads/known-size.txt'));
+    }
+
     public function testStoresNonSeekableStream(): void
     {
         $content = str_repeat('streamed ', 100);
@@ -253,6 +285,51 @@ final class UploadManagerTest extends TestCase
 
         self::assertSame(strlen($content), $stored->size);
         self::assertSame(hash('sha256', $content), hash('sha256', $this->filesystem->get($stored->path)));
+    }
+
+    public function testNonSeekableTemporaryStreamIsClosedOnSuccessAndFailure(): void
+    {
+        $content = str_repeat('0123456789abcdef', 140000);
+        $baseline = count(get_resources('stream'));
+
+        $first = new UploadedFile(
+            new NonSeekableStream($content),
+            strlen($content),
+            UPLOAD_ERR_OK,
+            'big.txt',
+            'text/plain',
+        );
+        $stored = $this->manager->store(
+            $first,
+            'uploads',
+            'closed-after-success.txt',
+            new UploadOptions(allowedExtensions: ['txt'], allowedMimeTypes: ['text/plain']),
+        );
+
+        self::assertSame(strlen($content), $stored->size);
+        self::assertSame($baseline, count(get_resources('stream')));
+
+        $second = new UploadedFile(
+            new NonSeekableStream($content),
+            strlen($content),
+            UPLOAD_ERR_OK,
+            'big.bin',
+            'text/plain',
+        );
+
+        try {
+            $this->manager->store(
+                $second,
+                'uploads',
+                'closed-after-failure.bin',
+                new UploadOptions(allowedMimeTypes: ['image/png']),
+            );
+            self::fail('Expected InvalidUploadException');
+        } catch (InvalidUploadException) {
+            self::addToAssertionCount(1);
+        }
+
+        self::assertSame($baseline, count(get_resources('stream')));
     }
 
     public function testUploadErrorStatusesAreMapped(): void

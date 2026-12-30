@@ -1,5 +1,7 @@
 # renesans/qdrant
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Клиент векторной базы Qdrant поверх асинхронного `renesans/http-client`: коллекции, точки, поиск, scroll и payload.
 
 Пространство имён: `Renesans\Qdrant`.
@@ -63,7 +65,7 @@ new QdrantClient(
 - `baseUrl` — адрес Qdrant, завершающие `/` отбрасываются. Допускаются только `https://` по умолчанию; `http://` отклоняется, если не передан явный `allowInsecureHttp: true` (для localhost/разработки). URL обязан содержать хост, не может содержать credentials, query или fragment; неподдерживаемые схемы отклоняются `InvalidArgumentException`.
 - `apiKey` — если не пустой, отправляется заголовок `api-key`.
 - Можно передать готовый `HttpClient`; в этом случае `close()` не закрывает его. Если клиент создан внутри, `close()` закрывает HTTP-клиент.
-- `$options` используются только при создании собственного `HttpClient`.
+- `$options` используются только при создании собственного `HttpClient`; при этом автоматические редиректы отключаются (auth-заголовки не уходят на чужой origin). Можно передать любой PSR-18 `ClientInterface` (для совместимости `HttpClient` тоже подходит); `apiKey` и auth-заголовки скрываются в `__debugInfo()` (`[redacted]`). `baseUrl` валидирует HTTPS или `allowInsecureHttp` для локальной разработки.
 
 HTTP-запросы работают в корутине; вне корутины `HttpClient` сам прокручивает event loop.
 
@@ -74,10 +76,10 @@ HTTP-запросы работают в корутине; вне корутин�
 - `getCollection(string $name): array`;
 - `createCollection(string $name, int $vectorSize, string $distance = 'Cosine', array $options = []): bool` — `$options` сливаются в тело запроса (можно переопределить `vectors`, задать `shard_number`, `on_disk` и т.д.); `vectorSize >= 1`;
 - `deleteCollection(string $name): bool`;
-- `upsert(string $collection, array $points, bool $wait = true): array` — принимает список точек либо `['points' => [...]]`; `payload: null` удаляется из точки;
-- `retrieve(string $collection, array $ids, array $options = []): array` — по умолчанию `with_payload: true`, `with_vector: true`; оставшиеся ключи `$options` добавляются в тело;
+- `upsert(string $collection, array $points, bool $wait = true): array` — принимает список точек либо `['points' => [...]]`; `payload: null` удаляется из точки в обеих формах;
+- `retrieve(string $collection, array $ids, array $options = []): array` — по умолчанию `with_payload: true`, `with_vector: true`; `$options` не может переопределить `ids`/`with_payload`/`with_vector`;
 - `deletePoints(string $collection, array $ids, bool $wait = true): array`;
-- `search(string $collection, array $vector, int $limit = 10, array $filter = [], array $options = []): list<array>` — по умолчанию `with_payload: true`, `with_vector: false`; `limit >= 1`;
+- `search(string $collection, array $vector, int $limit = 10, array $filter = [], array $options = []): list<array>` — по умолчанию `with_payload: true`, `with_vector: false`; `limit >= 1`; `$options` не может переопределить `vector`/`limit`/`with_payload`/`with_vector`;
 - `scroll(string $collection, array $options = []): array` — опции (`limit`, `offset`, `filter`, `with_payload`, `with_vector`) передаются как есть;
 - `setPayload(string $collection, array $payload, array $ids, bool $wait = true): array`;
 - `deletePayload(string $collection, array $keys, array $ids, bool $wait = true): array`;
@@ -87,7 +89,7 @@ HTTP-запросы работают в корутине; вне корутин�
 
 ## Ошибки
 
-- [`QdrantException`](src/Exception/QdrantException.php) — базовая ошибка: `getStatusCode(): ?int`, `getResponseBody(): ?string`, код исключения равен HTTP-статусу (или 0). Возникает при HTTP-статусе вне 2xx, некорректном JSON/структуре ответа, невалидных параметрах (`vectorSize`, `limit`) и ошибках кодирования тела.
+- [`QdrantException`](src/Exception/QdrantException.php) — базовая ошибка: `getStatusCode(): ?int`, `getResponseBody(): ?string` (тело ошибки обрезается до 512 символов в сообщении/поле), код исключения равен HTTP-статусу (или 0). Возникает при HTTP-статусе вне 2xx, некорректном JSON/структуре ответа, невалидных параметрах (`vectorSize`, `limit`) и ошибках кодирования тела.
 - [`ConnectionException`](src/Exception/ConnectionException.php) — наследник `QdrantException` при сетевой ошибке (`NetworkException` из `renesans/http-client`).
 
 ## Тесты

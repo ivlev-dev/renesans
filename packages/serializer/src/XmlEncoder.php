@@ -117,6 +117,8 @@ final class XmlEncoder
 
     private function escapeText(string $value): string
     {
+        $this->assertValidXmlString($value);
+
         if (strpbrk($value, '&<>') === false) {
             return $value;
         }
@@ -126,11 +128,32 @@ final class XmlEncoder
 
     private function escapeAttribute(string $value): string
     {
+        $this->assertValidXmlString($value);
+
         if (strpbrk($value, '&<>"') === false) {
             return $value;
         }
 
         return strtr($value, ['&' => '&amp;', '<' => '&lt;', '>' => '&gt;', '"' => '&quot;']);
+    }
+
+    private function assertValidXmlString(string $value): void
+    {
+        if ($value === '') {
+            return;
+        }
+
+        if (preg_match('/^[\x09\x0A\x0D\x20-\x7E]*$/D', $value) === 1) {
+            return;
+        }
+
+        if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $value) === 1) {
+            throw new MappingException('Unable to encode XML: value contains forbidden control characters');
+        }
+
+        if (preg_match('//u', $value) !== 1 || preg_match('/\x{FFFE}|\x{FFFF}/u', $value) === 1) {
+            throw new MappingException('Unable to encode XML: value is not valid UTF-8 XML text');
+        }
     }
 
     private function scalarToString(mixed $value): string

@@ -204,6 +204,77 @@ final class CookieSignerTest extends TestCase
         self::assertNull($signer->verifyCookie($signed, 2000));
     }
 
+    public function testSignatureContextBindingPreventsTransplant(): void
+    {
+        $signer = new CookieSigner(self::SECRET);
+        $signed = $signer->sign('value', 60, 1000, 'purpose-a');
+
+        self::assertStringStartsWith('v2.', $signed);
+        self::assertSame('value', $signer->verify($signed, 1001, 'purpose-a'));
+        self::assertNull($signer->verify($signed, 1001, 'purpose-b'));
+        self::assertNull($signer->verify($signed, 1001));
+        self::assertNull($signer->verify($signer->sign('value', 60, 1000), 1001, 'purpose-a'));
+        self::assertSame('value', $signer->unsign($signed, 1001, 'purpose-a'));
+    }
+
+    public function testCookieContextBindingPreventsCookieTransplantation(): void
+    {
+        $signer = new CookieSigner(self::SECRET);
+        $cookie = new Cookie('session', 'user-42', path: '/app', secure: true);
+        $signed = $signer->signCookie($cookie, 60, 1000);
+
+        self::assertStringStartsWith('v2.', $signed->value);
+        self::assertSame('user-42', $signer->verifyCookie($signed, 1001));
+        self::assertNull($signer->verifyCookie($signed, 1001, 'purpose'));
+
+        $purposeSigned = $signer->signCookie($cookie, 60, 1000, 'purpose');
+        self::assertSame('user-42', $signer->verifyCookie($purposeSigned, 1001, 'purpose'));
+        self::assertNull($signer->verifyCookie($purposeSigned, 1001));
+        self::assertNull($signer->verifyCookie(new Cookie('other', $signed->value, path: '/app', secure: true), 1001));
+        self::assertNull($signer->verifyCookie(new Cookie('session', $signed->value, path: '/other', secure: true), 1001));
+        self::assertNull($signer->verifyCookie(new Cookie('session', $signed->value, path: '/app', secure: true), 1001, 'other-purpose'));
+    }
+
+    public function testLegacyV1CookieFallbackIsDisabledByDefault(): void
+    {
+        $signer = new CookieSigner(self::SECRET);
+        $legacyValue = $signer->sign('user-42', 0, 1000);
+        $legacyCookie = new Cookie('session', $legacyValue, path: '/app', secure: true);
+
+        self::assertSame('user-42', $signer->verify($legacyValue, 1001));
+        self::assertNull($signer->verifyCookie($legacyCookie, 1001));
+        self::assertNull($signer->verifyCookie(
+            new Cookie('other', $legacyValue, path: '/app', secure: true),
+            1001,
+        ));
+    }
+
+    public function testLegacyV1CookieFallbackRequiresExplicitOptInAndDeadline(): void
+    {
+        $legacySigner = new CookieSigner(self::SECRET);
+        $legacyValue = $legacySigner->sign('user-42', 0, 1000);
+        $cookie = new Cookie('session', $legacyValue, path: '/app', secure: true);
+
+        $optIn = new CookieSigner(self::SECRET, allowLegacyV1: true, legacyV1Until: 2000);
+        self::assertSame('user-42', $optIn->verifyCookie($cookie, 1001));
+        self::assertNull($optIn->verifyCookie($cookie, 1001, 'purpose'));
+        self::assertSame('user-42', $optIn->verifyCookie($cookie, 1999));
+
+        $otherCookie = new Cookie('other', $legacyValue, path: '/app', secure: true);
+        self::assertNull($optIn->verifyCookie($otherCookie, 2000));
+        self::assertNull($optIn->verifyCookie($cookie, 2000));
+
+        $unlimited = new CookieSigner(self::SECRET, allowLegacyV1: true);
+        self::assertSame('user-42', $unlimited->verifyCookie($cookie, 999999));
+
+        try {
+            new CookieSigner(self::SECRET, allowLegacyV1: true, legacyV1Until: -1);
+            self::fail('Expected InvalidArgumentException');
+        } catch (InvalidArgumentException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
     public function testHashEqualsConstantTimeUsage(): void
     {
         $signer = new CookieSigner(self::SECRET);

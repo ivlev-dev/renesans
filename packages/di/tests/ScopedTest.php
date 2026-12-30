@@ -342,6 +342,60 @@ final class ScopedTest extends ContainerTestCase
     }
 
     #[Test]
+    public function itDisposesAsyncScopedServiceResolvedAfterScopeWasReleased(): void
+    {
+        $container = new Container();
+        $recorder = new DisposalRecorder();
+        $deferred = new Deferred();
+        $instance = null;
+        $container->scoped('late.scoped', static function () use (&$instance, $recorder, $deferred): Future {
+            $instance = new SyncDisposable($recorder, 'late');
+
+            return $deferred->getFuture();
+        });
+
+        $this->runInCoroutine(static function () use ($container, &$instance, $deferred): void {
+            $container->withScope(static function () use ($container): string {
+                $container->getAsync('late.scoped');
+
+                return 'done';
+            });
+
+            self::assertNotNull($instance);
+            $deferred->resolve($instance);
+        });
+
+        self::assertSame(['dispose:late'], $recorder->events);
+    }
+
+    #[Test]
+    public function itAwaitsAsyncDisposalForScopedServiceResolvedAfterScopeWasReleased(): void
+    {
+        $container = new Container();
+        $recorder = new DisposalRecorder();
+        $deferred = new Deferred();
+        $instance = null;
+        $container->scoped('late.async.scoped', static function () use (&$instance, $recorder, $deferred): Future {
+            $instance = new AsyncDisposableOnly($recorder, 'late', 0.001);
+
+            return $deferred->getFuture();
+        });
+
+        $this->runInCoroutine(static function () use ($container, &$instance, $deferred): void {
+            $container->withScope(static function () use ($container): string {
+                $container->getAsync('late.async.scoped');
+
+                return 'done';
+            });
+
+            self::assertNotNull($instance);
+            $deferred->resolve($instance);
+        });
+
+        self::assertSame(['async-start:late', 'async-done:late'], $recorder->events);
+    }
+
+    #[Test]
     public function itResolvesSettledAsyncScopedFactorySynchronouslyInsideCoroutine(): void
     {
         $container = new Container();

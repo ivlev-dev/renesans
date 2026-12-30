@@ -32,6 +32,10 @@ final readonly class Finished
             throw new QuicException('Expected Finished handshake message');
         }
 
-        return new self($message->body);
+        try {
+            return new self($message->body);
+        } catch (InvalidArgumentException $exception) {
+            throw new QuicException($exception->getMessage(), 0x132);
+        }
     }
 }

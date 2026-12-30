@@ -6,16 +6,22 @@ namespace Renesans\Quic\WebTransport;
 
 use Renesans\Quic\Http3\Http3Connection;
 use Renesans\Quic\Http3\Http3Exception;
+use Renesans\Quic\WebTransport\WebTransportCapsule;
 
 final class WebTransportStream
 {
+    private const int MAX_PENDING_EVENTS = 1024;
+    private const int MAX_PENDING_BYTES = 1_048_576;
+
     /** @var list<callable(string, bool): void> */
     private array $dataCallbacks = [];
 
     /** @var list<array{0: string, 1: bool}> */
     private array $pendingEvents = [];
 
-    /** @var list<callable(int, int): void> */
+    private int $pendingBytes = 0;
+
+    /** @var list<callable(?int, int): void> */
     private array $resetCallbacks = [];
 
     private bool $remoteFinished = false;
@@ -36,6 +42,7 @@ final class WebTransportStream
         private readonly bool $canWrite,
         private readonly ?WebTransportSession $session = null,
         private readonly int $headerLength = 0,
+        private ?string $pendingHeader = null,
     ) {
     }
 
@@ -75,20 +82,20 @@ final class WebTransportStream
     }
 
     /**
-     * @param callable(int, int): void $callback Receives error code and reliable size.
+     * @param callable(?int, int): void $callback Receives application error code and reliable size.
      */
     public function onReset(callable $callback): self
     {
         $this->resetCallbacks[] = $callback;
 
         if ($this->reset) {
-            $callback($this->resetErrorCode ?? 0, $this->resetReliableSize ?? 0);
+            $callback($this->resetErrorCode, $this->resetReliableSize ?? 0);
         }
 
         return $this;
     }
 
-    public function markReset(int $errorCode, int $reliableSize = 0): void
+    public function markReset(?int $errorCode, int $reliableSize = 0): void
     {
         if ($this->reset) {
             return;
@@ -106,6 +113,11 @@ final class WebTransportStream
         $this->resetCallbacks = [];
     }
 
+    public function reliableSize(): int
+    {
+        return $this->headerLength + $this->bytesWritten;
+    }
+
     /**
      * @param callable(string, bool): void $callback
      */
@@ -116,6 +128,7 @@ final class WebTransportStream
         if ($this->pendingEvents !== []) {
             $events = $this->pendingEvents;
             $this->pendingEvents = [];
+            $this->pendingBytes = 0;
 
             foreach ($events as [$data, $fin]) {
                 $callback($data, $fin);
@@ -131,6 +144,10 @@ final class WebTransportStream
             throw new Http3Exception('Cannot write to a peer-initiated unidirectional WebTransport stream');
         }
 
+        if ($this->session?->isClosed() === true) {
+            throw new Http3Exception('WebTransport session is closed');
+        }
+
         $length = \strlen($data);
 
         if ($length !== 0) {
@@ -138,6 +155,12 @@ final class WebTransportStream
         }
 
         $this->bytesWritten += $length;
+
+        if ($this->pendingHeader !== null) {
+            $data = $this->pendingHeader . $data;
+            $this->pendingHeader = null;
+        }
+
         $this->http3->writeStream($this->streamId, $data, $fin);
     }
 
@@ -152,7 +175,20 @@ final class WebTransportStream
             throw new Http3Exception('Cannot reset a read-only WebTransport stream');
         }
 
-        $reliableSize = $this->headerLength + $this->bytesWritten;
+        if ($errorCode < 0 || $errorCode > WebTransportCapsule::MAX_APPLICATION_ERROR) {
+            throw new Http3Exception('WebTransport application error code must be an unsigned 32-bit integer');
+        }
+
+        if ($this->session?->isClosed() === true) {
+            throw new Http3Exception('WebTransport session is closed');
+        }
+
+        $reliableSize = $this->reliableSize();
+
+        if ($this->pendingHeader !== null) {
+            $this->http3->writeStream($this->streamId, $this->pendingHeader, false);
+            $this->pendingHeader = null;
+        }
 
         if ($this->session !== null) {
             $this->session->resetStream($this->streamId, $errorCode, $reliableSize);
@@ -176,7 +212,16 @@ final class WebTransportStream
         }
 
         if ($this->dataCallbacks === []) {
+            $length = \strlen($data);
+
+            if (\count($this->pendingEvents) >= self::MAX_PENDING_EVENTS
+                || $this->pendingBytes + $length > self::MAX_PENDING_BYTES
+            ) {
+                throw new Http3Exception('WebTransport stream buffer limit exceeded', 0, null, WebTransportCapsule::WT_BUFFERED_STREAM_REJECTED);
+            }
+
             $this->pendingEvents[] = [$data, $fin];
+            $this->pendingBytes += $length;
 
             return;
         }

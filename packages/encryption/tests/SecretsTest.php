@@ -10,6 +10,7 @@ use Renesans\Encryption\ArraySecrets;
 use Renesans\Encryption\CachedSecrets;
 use Renesans\Encryption\CompositeSecrets;
 use Renesans\Encryption\Encrypter;
+use Renesans\Encryption\DecryptionException;
 use Renesans\Encryption\EnvSecrets;
 use Renesans\Encryption\JsonFileSecrets;
 use Renesans\Encryption\SecretsException;
@@ -195,5 +196,36 @@ final class SecretsTest extends TestCase
         file_put_contents($path, json_encode(['a' => 'enc:payload'], JSON_THROW_ON_ERROR));
         $this->expectException(SecretsException::class);
         (new JsonFileSecrets($path))->get('a');
+    }
+
+    #[Test]
+    public function itWrapsDecryptionFailuresInSecretsException(): void
+    {
+        $encrypter = Encrypter::fromSecret('file-secret', 'file');
+        $wrong = Encrypter::fromSecret('other-secret', 'file');
+        $path = $this->dir . '/wrong-key.json';
+        file_put_contents($path, json_encode([
+            'secret' => 'enc:' . $encrypter->encrypt('hidden'),
+        ], JSON_THROW_ON_ERROR));
+
+        try {
+            (new JsonFileSecrets($path, $wrong, 'enc:'))->get('secret');
+            self::fail('Expected SecretsException');
+        } catch (SecretsException $error) {
+            self::assertInstanceOf(DecryptionException::class, $error->getPrevious());
+            self::assertStringContainsString('secret', $error->getMessage());
+        }
+    }
+
+    #[Test]
+    public function itRejectsSymlinkedSecretsFile(): void
+    {
+        $target = $this->dir . '/target.json';
+        $link = $this->dir . '/link.json';
+        file_put_contents($target, '{"a":"value"}');
+        symlink($target, $link);
+
+        $this->expectException(SecretsException::class);
+        (new JsonFileSecrets($link))->get('a');
     }
 }

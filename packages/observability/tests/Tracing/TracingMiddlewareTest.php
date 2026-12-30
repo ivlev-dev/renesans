@@ -76,7 +76,7 @@ final class TracingMiddlewareTest extends TestCase
         self::assertNotNull($parent);
         self::assertSame($incomingSpanId, $parent->spanId);
         self::assertSame('GET', $span->getAttribute('http.method'));
-        self::assertSame('http://example.test/users/42?x=1', $span->getAttribute('http.url'));
+        self::assertSame('http://example.test/users/42', $span->getAttribute('http.url'));
         self::assertSame('/users/{id}', $span->getAttribute('http.route'));
         self::assertSame(200, $span->getAttribute('http.status_code'));
         self::assertSame(SpanStatus::Unset, $span->getStatus());
@@ -219,5 +219,23 @@ final class TracingMiddlewareTest extends TestCase
         $span = $processor->spans[0];
         self::assertSame('4bf92f3577b34da6a3ce929d0e0e4736', $span->getContext()->traceId);
         self::assertNull($span->getContext()->traceState);
+    }
+
+    #[Test]
+    public function stripsQueryUserInfoAndFragmentFromHttpUrlAttribute(): void
+    {
+        $processor = new RecordingSpanProcessor();
+        $middleware = new TracingMiddleware($this->provider($processor)->getTracer());
+        $handler = new RequestHandlerSpy(new Response(200));
+        $request = new ServerRequest('GET', 'https://user:pass@example.test/reset/secret?access_token=abc#frag');
+
+        $middleware->process($request, $handler);
+
+        $span = $processor->spans[0];
+        $url = $span->getAttribute('http.url');
+        self::assertSame('https://example.test/reset/secret', $url);
+        self::assertStringNotContainsString('access_token', (string) $url);
+        self::assertStringNotContainsString('password', (string) $url);
+        self::assertStringNotContainsString('user', (string) $url);
     }
 }

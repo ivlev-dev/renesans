@@ -12,6 +12,20 @@ use Renesans\Observability\Metrics\Internal\BoundedLabelSet;
 
 final class MetricsMiddleware implements MiddlewareInterface
 {
+    private const array ALLOWED_METHODS = [
+        'GET' => true,
+        'HEAD' => true,
+        'POST' => true,
+        'PUT' => true,
+        'PATCH' => true,
+        'DELETE' => true,
+        'OPTIONS' => true,
+        'TRACE' => true,
+        'CONNECT' => true,
+    ];
+
+    private const int MAX_HANDLES = 4096;
+
     private readonly MetricsMiddlewareOptions $options;
 
     private readonly Counter $requests;
@@ -67,7 +81,8 @@ final class MetricsMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        $method = strtoupper($request->getMethod());
+        $method = strtoupper(trim($request->getMethod()));
+        $method = isset(self::ALLOWED_METHODS[$method]) ? $method : 'OTHER';
         $route = $routeAttribute ?? $this->options->normalizePath($path) ?? $this->options->unmatchedRoute;
         $route = $this->routeLabels->label($route);
         $started = hrtime(true);
@@ -86,6 +101,10 @@ final class MetricsMiddleware implements MiddlewareInterface
             $counter = $this->requestHandles[$counterKey] ?? null;
 
             if ($counter === null) {
+                if (count($this->requestHandles) >= self::MAX_HANDLES) {
+                    $this->requestHandles = [];
+                }
+
                 $counter = $this->requests->withLabels([
                     'method' => $method,
                     'route' => $route,
@@ -100,6 +119,10 @@ final class MetricsMiddleware implements MiddlewareInterface
             $histogram = $this->durationHandles[$durationKey] ?? null;
 
             if ($histogram === null) {
+                if (count($this->durationHandles) >= self::MAX_HANDLES) {
+                    $this->durationHandles = [];
+                }
+
                 $histogram = $this->duration->withLabels([
                     'method' => $method,
                     'route' => $route,

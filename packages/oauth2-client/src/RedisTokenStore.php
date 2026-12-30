@@ -14,7 +14,7 @@ final class RedisTokenStore implements TokenStoreInterface
     private const int DECODED_CACHE_LIMIT = 128;
 
     /**
-     * @var \WeakMap<OAuth2Token, string>|null
+     * @var \WeakMap<OAuth2Token, array<string, string>>|null
      */
     private static ?\WeakMap $payloadCache = null;
 
@@ -24,6 +24,10 @@ final class RedisTokenStore implements TokenStoreInterface
     private array $decodedCache = [];
 
     private readonly string $prefix;
+
+    private readonly ?string $encryptionKey;
+
+    private readonly string $cacheTag;
 
     /**
      * @var Closure(): int
@@ -37,12 +41,22 @@ final class RedisTokenStore implements TokenStoreInterface
         private readonly RedisClient $redis,
         string $prefix = 'renesans:oauth2:token:',
         ?Closure $clock = null,
+        private readonly int $refreshTokenTtl = 2592000,
+        ?string $encryptionKey = null,
+        bool $allowPlaintext = false,
     ) {
         if (trim($prefix) === '') {
             throw new InvalidArgumentException('Redis token prefix must not be empty');
         }
 
+        if ($this->refreshTokenTtl < 1) {
+            throw new InvalidArgumentException('Refresh token TTL must be positive');
+        }
+
+        SensitivePayloadCipher::validateConfiguration($encryptionKey, $allowPlaintext, 'RedisTokenStore');
         $this->prefix = $prefix;
+        $this->encryptionKey = $encryptionKey;
+        $this->cacheTag = $encryptionKey === null ? '' : hash('sha256', $encryptionKey);
         $this->clock = $clock ?? static fn (): int => time();
     }
 
@@ -83,7 +97,9 @@ final class RedisTokenStore implements TokenStoreInterface
         $storageKey = $this->redisKey($key);
         $ttl = null;
 
-        if (!$token->hasRefreshToken() && $token->expiresAt !== null) {
+        if ($token->hasRefreshToken()) {
+            $ttl = $this->refreshTokenTtl;
+        } elseif ($token->expiresAt !== null) {
             $ttl = $token->expiresAt - $this->now();
 
             if ($ttl <= 0) {
@@ -123,12 +139,14 @@ final class RedisTokenStore implements TokenStoreInterface
         }
 
         $cached = self::$payloadCache[$token] ?? null;
+        $tag = $this->cacheTag;
+        $cachedPayload = is_array($cached) ? ($cached[$tag] ?? null) : null;
 
-        if (is_string($cached)) {
-            return $cached;
+        if (is_string($cachedPayload)) {
+            return $cachedPayload;
         }
 
-        $payload = json_encode([
+        $json = json_encode([
             'access_token' => $token->accessToken,
             'token_type' => $token->tokenType,
             'refresh_token' => $token->refreshToken,
@@ -136,8 +154,14 @@ final class RedisTokenStore implements TokenStoreInterface
             'scopes' => $token->scopes,
             'raw_response' => $token->rawResponse,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $payload = SensitivePayloadCipher::encode($json, $this->encryptionKey);
 
-        self::$payloadCache[$token] = $payload;
+        if (!is_array($cached)) {
+            $cached = [];
+        }
+
+        $cached[$tag] = $payload;
+        self::$payloadCache[$token] = $cached;
 
         return $payload;
     }
@@ -153,8 +177,14 @@ final class RedisTokenStore implements TokenStoreInterface
 
     private function decode(string $payload): ?OAuth2Token
     {
+        $plain = SensitivePayloadCipher::decode($payload, $this->encryptionKey);
+
+        if ($plain === null) {
+            return null;
+        }
+
         try {
-            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($plain, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return null;
         }

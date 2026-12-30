@@ -82,8 +82,22 @@ final class JwkSet
                 throw new InvalidTokenException('JWK entry must be an object');
             }
 
-            /** @var array<array-key, mixed> $entry */
-            $keys[] = self::parseKey($entry);
+            if (array_key_exists('use', $entry) && $entry['use'] !== null) {
+                if (!is_string($entry['use']) || $entry['use'] === '') {
+                    throw new InvalidTokenException('JWK member "use" must be a non-empty string');
+                }
+
+                if ($entry['use'] !== 'sig') {
+                    continue;
+                }
+            }
+
+            try {
+                /** @var array<array-key, mixed> $entry */
+                $keys[] = self::parseKey($entry);
+            } catch (UnsupportedAlgorithmException) {
+                continue;
+            }
         }
 
         return new self($keys);
@@ -157,6 +171,18 @@ final class JwkSet
         }
 
         $n = self::requiredBytes($jwk, 'n');
+        $trimmedN = ltrim($n, "\x00");
+
+        if ($trimmedN === '') {
+            throw new InvalidTokenException('RSA JWK modulus must not be zero');
+        }
+
+        $modulusBits = (strlen($trimmedN) - 1) * 8 + strlen(decbin(ord($trimmedN[0])));
+
+        if ($modulusBits < 2048) {
+            throw new InvalidTokenException('RSA JWK modulus must be at least 2048 bits');
+        }
+
         $e = self::requiredBytes($jwk, 'e');
         $d = self::optionalBytes($jwk, 'd');
 

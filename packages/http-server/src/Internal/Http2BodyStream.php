@@ -6,6 +6,7 @@ namespace Renesans\Http\Internal;
 
 use Psr\Http\Message\StreamInterface;
 use Renesans\Coroutine\Deferred;
+use Renesans\Coroutine\Exception\TimeoutException;
 use RuntimeException;
 use Throwable;
 
@@ -35,17 +36,24 @@ final class Http2BodyStream implements StreamInterface
     /** @var (\Closure(): void)|null */
     private readonly ?\Closure $onWait;
 
+    /** @var (\Closure(): void)|null */
+    private readonly ?\Closure $onTimeout;
+
     /**
      * @param (callable(int): void)|null $onConsume
      * @param (callable(): void)|null $onWait
+     * @param (callable(): void)|null $onTimeout
      */
     public function __construct(
         private readonly ?int $size = null,
         ?callable $onConsume = null,
         ?callable $onWait = null,
+        private readonly ?int $deadline = null,
+        ?callable $onTimeout = null,
     ) {
         $this->onConsume = $onConsume === null ? null : \Closure::fromCallable($onConsume);
         $this->onWait = $onWait === null ? null : \Closure::fromCallable($onWait);
+        $this->onTimeout = $onTimeout === null ? null : \Closure::fromCallable($onTimeout);
     }
 
     public function push(string $data): void
@@ -276,13 +284,40 @@ final class Http2BodyStream implements StreamInterface
         }
     }
 
+    private function notifyTimeout(): void
+    {
+        if ($this->onTimeout !== null) {
+            ($this->onTimeout)();
+        }
+    }
+
     private function wait(): void
     {
+        if ($this->deadline !== null) {
+            $remaining = ($this->deadline - \hrtime(true)) / 1_000_000_000.0;
+
+            if ($remaining <= 0.0) {
+                $this->notifyTimeout();
+                throw new HttpException(408, 'Request body timeout');
+            }
+        }
+
         $deferred = new Deferred();
         $this->waiter = $deferred;
 
         try {
-            $deferred->getFuture()->await();
+            $future = $deferred->getFuture();
+
+            if ($this->deadline !== null) {
+                try {
+                    \Renesans\Coroutine\timeout($future, \max($remaining, 0.000001))->await();
+                } catch (TimeoutException) {
+                    $this->notifyTimeout();
+                    throw new HttpException(408, 'Request body timeout');
+                }
+            } else {
+                $future->await();
+            }
         } finally {
             if ($this->waiter === $deferred) {
                 $this->waiter = null;

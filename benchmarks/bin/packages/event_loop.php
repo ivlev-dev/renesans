@@ -18,41 +18,20 @@ $emit = static function (array $record): void {
     echo json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 };
 
-$runBench = static function (string $name, string $notes, callable $operation, int $opsPerIteration) use ($budget, $warmup, $emit): void {
+$runBench = static function (string $name, string $notes, callable $operation, int $opsPerIteration) use ($budget, $warmup, $emit, $quick): void {
     try {
-        for ($i = 0; $i < $warmup; $i++) {
-            $operation();
-        }
-
-        $iterations = 0;
-        $elapsedNs = 0;
-        $chunk = 1;
-
-        while ($elapsedNs < (int) ($budget * 1_000_000_000)) {
-            $start = hrtime(true);
-
-            for ($i = 0; $i < $chunk; $i++) {
-                $operation();
-            }
-
-            $elapsedNs += hrtime(true) - $start;
-            $iterations += $chunk;
-            $chunk = min($chunk * 2, 64);
-        }
-
-        $seconds = $elapsedNs / 1_000_000_000;
-        $ops = $iterations * $opsPerIteration;
         $emit([
             'benchmark' => $name,
             'package' => 'event-loop',
-            'ops' => $ops,
-            'seconds' => $seconds,
-            'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-            'rtt_avg_ms' => null,
-            'rtt_p99_ms' => null,
-            'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
-        ]);
+        ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+            'mode' => $quick ? 'quick' : 'full',
+            'budget' => $budget,
+            'warmup' => $warmup,
+            'ops_per_iteration' => $opsPerIteration,
+            'chunk' => 1,
+            'max_chunk' => 64,
+        ]));
     } catch (Throwable $error) {
         $emit([
             'benchmark' => $name,

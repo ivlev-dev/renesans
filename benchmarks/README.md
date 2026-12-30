@@ -38,12 +38,20 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-all.p
 Опции `run-all.php` (полный список — `php bin/run-all.php --help`):
 
 ```bash
-php bin/run-all.php --quick                       # готовые маленькие параметры
+php bin/run-all.php --quick                       # quick: 3 повтора, warmup wrk 2s
+php bin/run-all.php --mode=quick --repeats=3      # явный режим (--quick — legacy alias)
 php bin/run-all.php --runtimes=revolt,openswoole  # только часть рантаймов
 php bin/run-all.php --duration=2s --connections=50 --defer-ops=100000 --skip-pingpong
-php bin/run-all.php --warmup=1s                   # прогревочный (отбрасываемый) проход wrk
-php bin/run-all.php --skip-wrk --timeout=120
+php bin/run-all.php --warmup=3s                   # прогревочный (отбрасываемый) проход wrk
+php bin/run-all.php --repeats=5 --require-quiet --skip-wrk --timeout=120
 ```
+
+По умолчанию `wrk` прогревается 2s в quick и 3s в full, затем выполняется 3 (quick) или 5
+(full) измеряемых раундов; в отчёт пишутся `rounds/repeats/stdev_percent/min_ops_per_sec/
+max_ops_per_sec/round_ops_per_sec`, `warmup_seconds` и `mode`. `timer`/`timer_cancel` публикуют
+отдельные `schedule_seconds/drain_seconds`, `schedule_ops_per_sec`, `drain_ops_per_sec` и
+`floor_adjusted_ops_per_sec`; `pingpong` — `rtt_avg_ms/rtt_p50_ms/rtt_p99_ms`; `defer` и
+`coroutine` — явные поля `mechanism`/`defer_equivalent`/`semantics_normalized`.
 
 Код возврата: `0` — хотя бы один замер получен; `1` — не получен ни один результат или остались висящие процессы серверов; `2` — неверные опции. Пропуск недоступного рантайма кода возврата не меняет.
 
@@ -67,9 +75,19 @@ wall-время через `hrtime()`, пиковая память):
 PHP_BENCH="php -d memory_limit=-1 -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=128M"
 $PHP_BENCH benchmarks/bin/run-micro.php --list
 $PHP_BENCH benchmarks/bin/run-micro.php collections --rounds=5
-$PHP_BENCH benchmarks/bin/run-micro.php all --rounds=5
+$PHP_BENCH benchmarks/bin/run-micro.php all --mode=full --rounds=5
+$PHP_BENCH benchmarks/bin/run-micro.php quic --mode=quick   # 3 раунда по умолчанию
 php benchmarks/bin/run-micro.php --self-test
 ```
+
+`run-micro.php` поддерживает `--mode=quick|full` (алиас `--quick`), по умолчанию делает 3 раунда
+в quick и 5 в full; `--rounds=N` по-прежнему переопределяет число раундов. В каждой записи есть
+`rounds/repeats/stdev_percent/min_ops_per_sec/max_ops_per_sec/round_ops_per_sec`,
+`warmup_iterations/warmup_seconds`, `mode/quick`, `total_cpu_ms/total_wall_ms`,
+`peak_mb/baseline_mb/peak_delta_mb/peak_delta_bytes`. `packages/quic.php` пробрасывает режим и
+сохраняет все поля `run-micro` (включая cpu/wall/rounds/память и статистику), а клиенты QUIC
+создаются через общий `QuicBench` helper с `insecure: true` для самоподписанных сертификатов
+(поддержка `serverName` сохранена в helper).
 
 `run-micro.php` запускается напрямую (без дочерних PHP-процессов), поэтому для паритета с
 Docker-профилем ему нужно передать `-d` флаги самому; остальные раннеры (`run-packages.php`,
@@ -122,14 +140,24 @@ php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=12
 # tracing on
 ```
 
-Отчёты (`packages-*-latest.json`, `http*-latest.json`, `servers-latest.json`, `latest.json`)
-содержат `environment.opcache_jit`, `opcache_jit_buffer_size`, `opcache_enable_cli`,
-`memory_limit`, `php_flags` и `load_average`; для пакетных/серверных раннеров это эффективный
-профиль дочерних benchmark-процессов (с учётом `BENCH_PHP_FLAGS`), для in-process HTTP-раннеров
-— фактический профиль родителя и `php_flags` для дочерних серверов. Если в отчёте
-`opcache_jit` равен `disable`, абсолютные значения нельзя сравнивать с порогами CI. Все
-пороги в `benchmarks/thresholds.json`, включая новые группы, сняты/проверены на профиле
-`tracing`/128M (как в Docker); без JIT pure-PHP пути могут быть в 1.5–3.5× медленнее.
+Все раннеры используют единый `Renesans\Benchmarks\Environment::capture()` и пишут в
+`environment`: `php_version`, `sapi`, фактический `zts` (`PHP_ZTS`), `cpu_count`, `cpu_model`,
+`kernel`, `host`, `load_average`/`load_average_start`/`load_average_end`, `load_per_cpu`,
+`noisy`/`noisy_reason`, фактический `opcache` (`opcache_get_status(false)['jit']['on']`,
+`buffer_size`, `enabled`) вместе с INI-значениями `opcache_jit`/`opcache_jit_buffer_size`,
+`php_flags`, `php_ini_loaded_file`, `memory_limit` и версии конкурентов/расширений
+(`competitors`: PHP, OpenSwoole, Revolt, Workerman, Amp, ReactPHP, RoadRunner, FrankenPHP, wrk,
+пакеты Composer). Отчёт дополнительно содержит `started_at`, `finished_at`, `mode`
+(`quick`/`full`), `config.mode`/`config.quick`, `run_id`, `git_commit`, `host` и пишется атомарно
+(tempnam + rename под `flock`, `*-latest.json` + манифест `*.manifest.json`) через `Report`.
+`noisy=true` (по умолчанию порог `load_average/cpu_count >= 0.3`, переопределяется
+`BENCH_MAX_LOAD_PER_CPU`) не блокирует запуск, но печатает предупреждение и даёт `WARN`
+`__report_noisy__` в гейте; `--require-quiet` превращает шумный хост в ошибку запуска.
+Если фактический `opcache_jit_on=false` или `opcache_jit=disable`, гейт даёт `FAIL`
+(`__report_jit__`). CPU-пиннинг серверов/клиентов (`taskset`, если доступен и разрешён;
+отключается `BENCH_DISABLE_PINNING=1`) разводит сервер и нагрузчик по разным CPU.
+Все пороги в `benchmarks/thresholds.json` сняты/проверены на профиле `tracing`/128M (как в
+Docker); без JIT pure-PHP пути могут быть в 1.5–3.5× медленнее.
 
 Кейсы: `router` (per-route pipeline cache), `cors` (actual/preflight), `hpack` (decode/память
 таблицы), `filestore`/`redisstore` (O(1)-эвикция кэшей, `globPattern`), `fakehttp` (`SplQueue`),
@@ -188,14 +216,17 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-client.php --h2c --quick
 ```
 
-`bin/run-http-client.php` поднимает локальный `Renesans\Http\HttpServer` (`bin/servers/http/renesans.php --mode=basic`) в отдельном процессе и гоняет `Renesans\Http\Client\HttpClient`:
+`bin/run-http-client.php` поднимает локальный `Renesans\Http\HttpServer` (`bin/servers/http/renesans.php --mode=basic`) в отдельном процессе (для TLS-сценариев — второй сервер на `port+1` с самоподписанным сертификатом `TlsFixture` и ALPN `h2,http/1.1`) и гоняет `Renesans\Http\Client\HttpClient` (при `--competitors` также `curl_multi` и OpenSwoole coroutine HTTP client при наличии). Каждый сценарий выполняется 3 (quick) или 5 (full) повторами с warmup; в запись пишутся `rounds/repeats/stdev_percent/min_ops_per_sec/max_ops_per_sec/round_ops_per_sec`, `attempts/successful/total/errors`, `rtt_avg_ms/rtt_p50_ms/rtt_p99_ms`, `protocol`, `transport`. `ops_per_sec` считается только по успешным запросам (HTTP 200 и ожидаемая версия протокола), а попытки и ошибки пишутся отдельно:
 
 - `http_client_sequential` — один keep-alive клиент, последовательные запросы внутри корутины;
 - `http_client_blocking` — синхронные PSR-18-вызовы вне корутины (клиент сам прокручивает event loop);
 - `http_client_concurrent` — `--concurrency` корутин с общим пулом соединений (по умолчанию 50);
-- `http_client_h2c_sequential` / `http_client_h2c_concurrent` — то же самое поверх HTTP/2 cleartext (prior knowledge) с проверкой версии протокола ответа `2.0` (добавляются при `--h2c`).
+- `http_client_h2c_sequential` / `http_client_h2c_concurrent` — HTTP/2 cleartext (prior knowledge) с проверкой протокола `2.0` (при `--h2c`);
+- `http_client_tls_sequential` / `http_client_tls_concurrent` — HTTPS HTTP/1.1 поверх TLS (при `--tls`/`--https`);
+- `http_client_h2_tls_sequential` / `http_client_h2_tls_concurrent` — HTTP/2 over TLS через ALPN `h2` (отдельная TLS-группа, при `--tls`);
+- `http_client_curl_multi_concurrent` / `http_client_curl_multi_tls_concurrent` / `http_client_openswoole_concurrent` — сравнение с альтернативными клиентами при `--competitors` (если доступны ext-curl/openswoole).
 
-Опции: `--quick`, `--h2c`, `--requests` (20000), `--concurrency` (50), `--warmup` (100), `--port` (9311). Отчёт пишется в `benchmarks/results/http-client-latest.json` и копию с меткой времени.
+Опции: `--quick`, `--mode=quick|full`, `--h2c`, `--tls`/`--https`, `--competitors`, `--requests` (20000; quick 5000), `--concurrency` (50; quick 20), `--warmup` (100; quick 50), `--repeats` (3 quick / 5 full), `--port` (9311), `--require-quiet`. Отчёт атомарно пишется в `benchmarks/results/http-client-latest.json` и `http-client-run-<run_id>.json`.
 
 Оптимизации клиента, давшие основной прирост на этом бенчмарке: постоянный read-watcher на соединение вместо регистрации/снятия watcher на каждый запрос, один общий `TimeoutManager` с единственным таймером на ближайший дедлайн вместо таймера и `CancellationSource` на каждый запрос, offset-буфер чтения без `substr` на каждой строке заголовка, быстрый разбор ответа без regex, предвалидированные дефолтные заголовки, пул с ленивой очисткой idle-соединений и лимитом 64 на origin, TCP_NODELAY на клиентском сокете и переиспользуемая корутина для синхронного пути вне корутины.
 
@@ -209,14 +240,14 @@ make bench-http2-quick
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http2.php --quick
 ```
 
-`bin/run-http2.php` поднимает реальный `Renesans\Http\HttpServer` в отдельном процессе (`bin/servers/http/renesans.php --mode=push`) и гоняет `Renesans\Http\Client\HttpClient` с `h2c: true` (prior knowledge). В каждом запросе проверяются статус `200` и версия протокола ответа `2.0`, ненулевые ошибки попадают в `warnings` и дают код возврата `1`.
+`bin/run-http2.php` поднимает реальный `Renesans\Http\HttpServer` в отдельном процессе (`bin/servers/http/renesans.php --mode=push`) и гоняет `Renesans\Http\Client\HttpClient` с `h2c: true` (prior knowledge). При `--tls` поднимается второй TLS-сервер на `port+1` с ALPN `h2` и выполняются отдельные TLS-сценарии. В каждом запросе проверяются статус `200`, версия протокола и (для TLS/ALPN) транспорт; успешные запросы считаются отдельно от попыток/ошибок, `ops_per_sec` — только по успешным; ошибки попадают в `warnings` и дают код возврата `1`. Каждый сценарий выполняется 3 (quick) или 5 (full) повторов с warmup.
 
-- `http2_sequential` — последовательные HTTP/2-запросы через один клиент;
-- `http2_concurrent` — `--concurrency` корутин-воркеров на общем HTTP/2-соединении (мультиплексирование потоков);
-- `http2_multiplex` — запросы к `/multiplex`: серверный handler намеренно уступает управление на 5 мс и возвращает `X-Streams-At-Start`; поле `max_streams_at_start` показывает, сколько потоков реально обрабатывалось одновременно, а предупреждение появляется, если конкурентность не наблюдалась;
-- `http2_push` — запросы к `/index`, сервер отдаёт `PUSH_PROMISE` для `/asset`, клиент работает с `http2Push: true` и `setPushHandler`; проверяются протокол/статус/тело каждого push-ответа, а поля `pushed_responses` и `expected_pushes` подтверждают доставку.
+- `http2_sequential`, `http2_concurrent` — h2c sequential/`--concurrency` multiplexed streams;
+- `http2_multiplex` — запросы к `/multiplex`: серверный handler уступает управление на 5 мс и возвращает `X-Streams-At-Start`; поле `max_streams_at_start` должно достигать хотя бы половины заданной конкурентности, иначе предупреждение;
+- `http2_push` — запросы к `/index`, сервер отдаёт `PUSH_PROMISE` для `/asset`; обработка и ожидание push-ответов **входит в измеряемое время** (`push_wait_seconds`, `push_timing_included=true`), проверяются протокол/статус/тело каждого push-ответа;
+- `http2_tls_sequential`, `http2_tls_concurrent`, `http2_multiplex_tls` — HTTP/2 over TLS (ALPN), отдельная TLS-группа с собственными порогами (при `--tls`).
 
-Опции: `--quick`, `--requests` (5000; quick — 500), `--concurrency` (50; quick — 10), `--warmup` (100; quick — 20), `--port` (9321). Отчёт пишется в `benchmarks/results/http2-latest.json` и копию `http2-run-<timestamp>.json`; сервер останавливается через `SIGTERM`/`SIGKILL` в `finally`.
+Опции: `--quick`, `--mode=quick|full`, `--requests` (5000; quick — 2000), `--concurrency` (50; quick — 10), `--warmup` (100; quick — 20), `--repeats` (3/5), `--tls`, `--port` (9321), `--require-quiet`. Отчёт атомарно пишется в `benchmarks/results/http2-latest.json` и `http2-run-<run_id>.json`; серверы останавливаются через `SIGTERM`/`SIGKILL` в `finally`.
 
 ## HTTP-функции: сжатие и response cache
 
@@ -233,7 +264,7 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-
 - Сжатие: `compression_identity` (эталон без `Accept-Encoding`), `compression_gzip`, `compression_zstd`, `compression_brotli` на JSON-ответе ~64 КБ. Сервер включает `ResponseCompressor` и согласует алгоритм по `Accept-Encoding`, клиент явно задаёт `acceptEncoding` и `decompress: true`. Перед замером выполняется preflight с `decompress: false`: проверяется `Content-Encoding`, тело декодируется и сверяется с эталоном, а в запись попадают `body_bytes`, `compressed_bytes` и `ratio`. Если расширение `zstd`/`brotli` недоступно, сценарий помечается `skipped` с предупреждением.
 - Response cache: `cache_miss` и `cache_hit` через `HttpServer` с `ResponseCacheMiddleware` и детерминированным CPU-дорогим handler'ом (цепочка `sha256` из `--cache-work` итераций, без `sleep`). `cache_miss` использует уникальный query string для каждого запроса (`X-Cache: MISS`, handler выполняется), `cache_hit` после прогрева повторяет один URL (`X-Cache: HIT`, handler пропускается). Методика также описана в секции `methodology` отчёта.
 
-Опции: `--quick`, `--requests` (3000; quick — 400), `--warmup` (100; quick — 20), `--cache-work` (1000; quick — 200), `--port` (9331). Отчёт пишется в `benchmarks/results/http-features-latest.json` и копию `http-features-run-<timestamp>.json`.
+Опции: `--quick`, `--mode=quick|full`, `--requests` (3000; quick — 400), `--warmup` (100; quick — 20), `--repeats` (3 quick / 5 full), `--cache-work` (1000; quick — 200), `--port` (9331), `--require-quiet`. Каждый сценарий выполняется 3/5 повторов с медианой/stdev/min/max и p50/p99; `ops_per_sec` считается только по успешным ответам. Отчёт атомарно пишется в `benchmarks/results/http-features-latest.json` и `http-features-run-<run_id>.json`.
 
 ## Бенчмарки пакетов
 
@@ -246,7 +277,7 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packa
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packages.php --only=database,orm --quick
 ```
 
-`bin/run-packages.php` по очереди запускает скрипты `bin/packages/*.php` (каждый поддерживает `--quick`), собирает JSON-строки замеров и пишет `benchmarks/results/packages-latest.json` и копию `packages-run-<timestamp>.json`. Полный отчёт обновляет только запуск без `--only`; частичный запуск `--only=a,b` пишет `packages-a-b-latest.json` и `packages-a-b-run-<timestamp>.json` (с `config.partial=true` и `config.only`) и никогда не затирает полный `packages-latest.json`. Дочерние скрипты запускаются через `PhpCommand` с Docker-профилем (`opcache.enable_cli=1`, `opcache.jit=tracing`, `jit_buffer_size=128M`, `memory_limit=-1`; переопределяется `BENCH_PHP_FLAGS`). Каждый пакетный скрипт работает в отдельном процессе со своим бюджетом (`--quick` 0.12 с на бенчмарк, full 0.4 с), прогревочными итерациями и изолированными временными каталогами/именами файлов (уникальный `temp`-каталог с очисткой в `register_shutdown_function`, уникальное имя файла на операцию в upload-бенчмарках, чтобы не накапливать коллизии `uniquePath`). Группы соответствуют файлам `bin/packages/*.php`:
+`bin/run-packages.php` по очереди запускает скрипты `bin/packages/*.php` (каждый поддерживает `--quick`), собирает JSON-строки замеров и пишет `benchmarks/results/packages-latest.json` и копию `packages-run-<run_id>.json` атомарно (tempnam+rename под lock). Полный отчёт обновляет только запуск без `--only`; частичный запуск `--only=a,b` пишет `packages-a-b-latest.json` и `packages-a-b-run-<run_id>.json` (с `config.partial=true` и `config.only`) и никогда не затирает полный `packages-latest.json`. Дочерние скрипты запускаются через `PhpCommand` с Docker-профилем (`opcache.enable_cli=1`, `opcache.jit=tracing`, `jit_buffer_size=128M`, `memory_limit=-1`; переопределяется `BENCH_PHP_FLAGS`); timeout 240s quick / 420s full. 29 скриптов (включая webhooks) используют общий `Renesans\Benchmarks\BenchmarkRunner` (warmup, 3 раунда quick / 5 full, медиана ops/sec, stdev/CV, min/max, суммарная длительность, per-case `peak_delta_bytes`), 8 особых (`search`, `quic`, `database`, `mongodb`, `orm`, `redis_cache`, `validation_serializer`, `webauthn_redis`) подключены через адаптеры/общий helper и также публикуют `rounds/repeats/stdev_percent/min_ops_per_sec/max_ops_per_sec/warmup_*/mode/quick` (и p99 там, где измеряются latency). Бюджет остаётся суммарным: 0.12 с quick / 0.4 с full на бенчмарк, разделённый между раундами. Особые adapter-скрипты (`database`, `mongodb`, `orm`, `redis_cache`), чьи замеры выполняются одним проходом внутри процесса, при запуске через `run-packages.php` автоматически перезапускаются как независимые процессы 3 раза (quick) или 5 раз (full); записи агрегируются реальной медианой/stdev/CV/min/max (`rounds/repeats`, `repeatable=true`, `synthetic_rounds=false`, `single_run=false`). При прямом запуске такого скрипта без повторов `BenchmarkRunner::adapterRecord()` не фабрикует одинаковые rounds: запись честно помечается `repeatable=false`, `single_run=true`, `rounds=repeats=1`, `stdev_percent=null`, `synthetic_rounds=false`; гейт считает это `WARN` (`__report_single_run__`), а `synthetic_rounds=true` или `rounds>1` без числового `stdev_percent` — `FAIL`. Каждый пакетный скрипт работает в отдельном процессе с изолированными временными каталогами/именами файлов. Группы соответствуют файлам `bin/packages/*.php`:
 
 - `core` — Reflection, DI, Config, Application, Console, Logger, StateMachine, HTTP/2/DNS/WebSocket кодеки, PSR-7, HTTP-парсер/сериализатор;
 - `database` — DBAL-пул + Postgres/MySQL/SQLite; `orm`; `mongodb` — драйвер + ODM;
@@ -270,9 +301,37 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packa
 - `queue` — InMemory/Redis/DB drivers, worker loop, serializer, QueueSchema;
 - `filesystem`, `encryption` — Local/S3/SigV4/UrlSigner/UploadManager, XChaCha20/KeyRing/Secrets;
 - `translation`, `features`, `openapi` — каталоги/плюрализация, feature flags/rollout, OpenAPI generation/validator;
-- `mailer`, `testing` — MIME/DKIM/SMTP, TestClient/response/FakeHttpClient/MailerTester.
+- `mailer`, `testing` — MIME/DKIM/SMTP, TestClient/response/FakeHttpClient/MailerTester;
+- `webhooks` — WebhookSigner sign/verify, WebhookDispatcher dispatch, JsonFileWebhookDeliveryStore find/save.
 
 Группы, которым нужны внешние сервисы (`redis`, `postgres`, `mysql`, `mongo`), подключаются к сети `renesans`; при недоступном сервисе записи помечаются `skipped` с причиной и не валят остальные группы.
+
+## Расширенные сценарии (`run-extended.php`)
+
+```bash
+php benchmarks/bin/run-extended.php --quick
+php benchmarks/bin/run-extended.php --mode=full --repeats=5
+```
+
+`bin/run-extended.php` пишет `benchmarks/results/extended-latest.json` атомарно (с теми же
+метаданными окружения/run_id) и покрывает:
+
+- `quic_udp_handshake` — реальный QUIC handshake через UDP loopback (`QuicServer`/`QuicClient`
+  с самоподписанным сертификатом), p50/p99;
+- `quic_udp_http3_request` — реальный HTTP/3 request/response через UDP loopback, p50/p99;
+- `ws_hub_broadcast` — `WebSocketHub::broadcastRaw` fan-out на 50/100 соединений (доставленные
+  сообщения/с, p50/p99; `HubOptions(allowAnonymous: true)`);
+- `http_streaming_chunked` — chunked HTTP streaming (2 MiB, 16 KiB чанки) с обработкой
+  partial-write/backpressure, байт/с и p50/p99 на чанк. Сервер:
+  `bin/servers/http/stream-server.php`.
+
+Пороги расширенной группы заданы в `thresholds.json` (`extended-latest.json`, с
+`allow_missing`/`allow_skipped` для локального запуска без расширенного прогона).
+Multi-worker и soak-режим: используйте `run-servers.php`/`run-all.php` с `--repeats=5` и
+увеличенным `--duration`/`--ws-duration` (soak), а для нескольких воркеров —
+конфигурацию `worker_num`/`count` в соответствующих серверных фикстурах (сравнение с
+one-worker Renesans помечается отдельной группой); длительные прогоны запускайте на тихом
+выделенном runner, результат — артефакт CI с `run_id` и `git_commit`.
 
 ## Пороговые проверки
 
@@ -287,42 +346,99 @@ php benchmarks/bin/check-thresholds.php --quick
 php benchmarks/bin/check-thresholds.php --file=packages-latest.json,http2-latest.json --json
 php benchmarks/bin/check-thresholds.php --file=benchmarks/results/packages-quic-latest.json --quick
 php benchmarks/bin/check-thresholds.php --self-test
+php benchmarks/bin/compare-benchmarks.php --self-test
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thresholds.php --quick
 ```
 
+Сравнение с baseline (медиана ops/sec, p99, CV/stdev, относительная деградация):
+
+```bash
+php benchmarks/bin/compare-benchmarks.php \
+  --baseline=benchmarks/baseline \
+  --current=benchmarks/results \
+  --degradation-percent=30 \
+  --p99-regression-percent=100 \
+  --cv-max-percent=50 \
+  --json
+```
+
+`compare-benchmarks.php` возвращает `SKIPPED` (exit 0), если baseline ещё не сформирован;
+`FAIL` (exit 1) — только при относительной деградации median ops/sec/p99 сверх порогов на
+нешумном отчёте; `WARN` — высокий CV/stdev, шумный хост, несовпадение режима отчётов или
+недоступные метрики. Baseline-каталог `benchmarks/baseline/` игнорируется git.
+
+Режим `quick`/`full` определяется по метаданным каждого отчёта (`config.mode`/`config.quick`),
+а не внешним `--quick`: флаг `--quick` оставлен только как legacy override для старых отчётов
+без метаданных (с предупреждением/`WARN`), на отчёты с метаданными он не влияет и выводит
+предупреждение. Параметры отчёта сверяются с заявленным режимом (`duration`/`requests`/
+`connections`/`warmup` и т.п.); несоответствие — `FAIL`. Старые отчёты без метаданных режима
+проверяются по full-порогам с `WARN`, чтобы не получить ложнозелёный результат.
+
 Проверяются отчёты `latest.json`, `packages-latest.json`, `http2-latest.json`,
-`http-features-latest.json`, `http-client-latest.json`, `servers-latest.json`; для каждого порога
-можно задать `min_ops_per_sec`/`quick_min_ops_per_sec`, `runtime`, `group`, `max_errors`,
-`max_memory_peak_bytes`, `allow_missing`, `allow_skipped`, `warn_only`. Статусы: `PASS`, `WARN`,
-`MISSING` (разрешённые отсутствующие/пропущенные записи), `FAIL`; код возврата `0` при отсутствии
-`FAIL`, иначе `1`.
+`http-features-latest.json`, `http-client-latest.json`, `servers-latest.json`; каждый порог
+обязан содержать `min_ops_per_sec` и `quick_min_ops_per_sec` (валидация конфигурации), а также
+может задавать `runtime`, `group`, `max_errors`, `max_memory_peak_bytes` (per-case лимит),
+`max_rtt_p99_ms` (алиасы `max_p99_ms`/`rtt_p99_ms`/`p99_ms`), `allow_missing`, `allow_skipped`,
+`warn_only`. Для memory-проверки при наличии используется per-case `peak_delta_bytes`, иначе
+`memory_peak_bytes`. Любой непустой `warnings` (верхнего уровня или записи), `non_2xx` и
+`socket_errors` даёт `FAIL`. Для записей, где ошибки возможны (`wrk`, HTTP/WS/HTTP-клиент),
+отсутствие или некорректность поля `errors` — `FAIL` (`ошибки неизвестны`), а не вакуумный `0`;
+`wrk`-раннеры пишут `errors` как сумму `non_2xx`, socket-ошибок и ошибок Lua-валидации
+статуса/тела ответа (`bin/wrk-validate.lua`). Методическая валидация: недостаточные `rounds`
+(<3 quick / <5 full), расхождение `mode/quick` записи и отчёта, `synthetic_rounds=true`,
+`rounds > 1` без числового `stdev_percent`, `opcache_jit_on=false`/`disable` — `FAIL`; шумный
+хост (`__report_noisy__`), высокий `stdev_percent > 25%`, явно размеченные одиночные замеры
+(`repeatable=false`/`single_run=true`, rounds=1, stdev=null), неполные legacy-метаданные/
+отсутствие `rounds` — `WARN`, не ломающие legacy-отчёты. Статусы: `PASS`, `WARN`,
+`MISSING` (разрешённые отсутствующие/пропущенные записи), `FAIL`; код возврата `0` при
+отсутствии `FAIL`, иначе `1`. `--require-services` (или `CI_REQUIRE_BENCH_SERVICES=1`) в CI
+запрещает `skipped`/`missing` для сервисных групп (Redis/БД/поиск), превращая недоступный
+сервис из `MISSING` в `FAIL`.
 
 Частичный отчёт `packages-<only>-latest.json` можно передать явно через `--file=...`: скрипт
 сопоставляет его с порогами `packages-latest.json`, но проверяет только группы из
 `config.only` (остальные группы не считаются отсутствующими). Полные прогоны по-прежнему
-требуют все обязательные записи. `--self-test` прогоняет встроенные сценарии (partial, quick,
-`allow_skipped`, `allow_missing`, failures) во временном каталоге.
+требуют все обязательные записи. `--self-test` прогоняет встроенные сценарии: режимы
+quick/full и параметры отчётов, legacy fallback, warnings/`non_2xx`/`socket_errors`,
+отсутствие `errors` у `wrk`, ошибки HTTP-клиента, partial, `allow_skipped`/`allow_missing`,
+failures, синтетическую деградацию −25%/−50%, p99-порог, недостаточные повторы, JIT off,
+шумный хост (WARN), обязательность `quick_min_ops_per_sec`.
 
-Покрытие порогов: все стабильные in-process группы (`core`, `csrf`, `event_loop`, `encryption`,
-`events`, `features`, `filesystem`, `mailer`, `observability`, `openapi`, `testing`,
-`translation`, `security`, `validation_serializer`, `webdav`, `auth`, `oauth2`, `webauthn`,
-`two_factor`, `rate_limit`, `dev_server`, `runtime_dev_server`, `scheduler` (in-process),
-`queue` (in-memory/SQLite), `auth_production` (без Redis-записей), `auth_storage` (SQLite),
-`database` (компилятор/SQLite), `orm` (SQLite/метаданные), `mongodb` (BSON), `redis_cache`
-(RESP/memory/file), `quic`, `oauth2_advanced` (in-process часть с `allow_missing`)) и
-HTTP/серверные/event-loop отчёты. Сервисные записи (PostgreSQL/MySQL/Mongo/Redis/Qdrant/
-Manticore) в `thresholds.json` помечены `allow_skipped`/`allow_missing` — при недоступном
-сервисе они дают `MISSING`, а не `FAIL`, но проверяются, когда сервис доступен. Чисто
-сервисные группы `oauth2_redis`, `webauthn_redis`, `two_factor_redis` (и Redis-записи
-смешанных групп) без доступного Redis не генерируют записей и в порогах не участвуют; это
-явно указано в `THRESHOLDS.md` и `docs/reference/benchmarks.md`.
+Покрытие порогов: все 612 записей `packages-latest.json` (включая `oauth2_redis`,
+`two_factor_redis`, `webauthn_redis`, `search`, `auth_storage`, `auth_production`,
+`oauth2_advanced`, `database`, `mongodb`, `queue`, `orm` и др.), каждый порог имеет
+`quick_min_ops_per_sec` и per-case `max_memory_peak_bytes` (64 MiB для `quic`, 128 MiB для
+детерминированных in-process групп, 256 MiB для шумных/сетевых); для записей с p99 заданы
+`max_rtt_p99_ms` (57 пакетных записей + HTTP/WS/HTTP2/event-loop). Сервисные записи в
+`thresholds.json` помечены `allow_skipped`/`allow_missing` — локально без сервисов они дают
+`MISSING`, но в CI с `--require-services` обязательны. Пороги откалиброваны от медианы
+тихих прогонов (`packages-1.json`, `packages-2.json` — актуальный код; `packages-run-20261223-*
+` — для сервисных групп; `run-all-1..3`, `servers-20261217-*`, `http*-20261217-*`) с запасом
+1.3–2.0× для детерминированных и 1.8–2.5× для шумных/сетевых метрик; `quick_min_ops_per_sec`
+= 0.85× full (для `latest`/`servers` quick понижен отдельно с учётом уменьшенных итераций и
+floor таймеров). Шумные прогоны (`packages-3.json`, load≈34) в калибровку не брались.
 
 В `.github/workflows/ci.yml` job `thresholds-check` на каждый push/PR (и `workflow_dispatch`)
-поднимает основной стек и benchmark-образ, выполняет quick-прогоны всех групп бенчмарков
-(`run-http2.php`, `run-http-features.php`, `run-http-client.php`, `run-servers.php`, `run-all.php`,
-`run-packages.php`) и затем `check-thresholds.php --quick` по свежим отчётам. Отчёты
-`benchmarks/results/*-latest.json` в git не хранятся и загружаются артефактом `benchmark-reports`;
-при падении любого прогона job падает.
+поднимает основной стек и benchmark-образ, прогоняет `run-micro.php --self-test`,
+`check-thresholds.php --self-test`, `run-extended.php --self-test`,
+`compare-benchmarks.php --self-test`, выполняет quick-прогоны всех групп бенчмарков
+(`run-http2.php --tls`, `run-http-features.php`, `run-http-client.php --h2c --tls --competitors`,
+`run-servers.php`, `run-all.php`, `run-extended.php`, `run-packages.php`) и затем
+`check-thresholds.php --require-services` по свежим отчётам. Отчёты
+`benchmarks/results/*-latest.json` и манифесты в git не хранятся и загружаются артефактом
+`benchmark-reports` вместе с `run_id`/`git_commit`; при падении любого прогона job падает.
+
+Отдельный workflow `.github/workflows/benchmarks-nightly.yml` (schedule `0 3 * * *` и
+`workflow_dispatch` с выбором `full`/`quick`) запускает full-прогоны на
+`vars.BENCHMARK_RUNNER || ubuntu-latest` (можно указать выделенный тихий self-hosted runner и
+`vars.BENCH_MAX_LOAD_PER_CPU`), поднимает сервисы с тестовыми `.env`-секретами, сохраняет
+отчёты артефактом `benchmark-nightly-reports`, восстанавливает/сохраняет baseline в
+`benchmarks/baseline/` через кэш и сравнивает `compare-benchmarks.php` median ops/sec
+(`--degradation-percent=30`), p99 (`--p99-regression-percent=100`) и CV/stdev
+(`--cv-max-percent=50`). Первый прогон без baseline завершается `SKIPPED` (exit 0); на шумном
+хосте (`noisy=true` по метаданным) деградация понижается до `WARN` (если не передан
+`--fail-on-noisy`), чтобы не давать ложный красный на общем runner; обычный CI quick не
+блокируется. Self-tests также доступны как `composer self-test` в `benchmarks/`.
 
 ## Как обеспечена сопоставимость
 
@@ -331,27 +447,28 @@ Manticore) в `thresholds.json` помечены `allow_skipped`/`allow_missing`
 - Колбэки создаются по одному на операцию внутри измеряемого цикла, так что стоимость замыкания входит в результат одинаково для всех.
 - Проверка `cancel` у Renesans вынесена до `hrtime(true)`, чтобы служебный `method_exists()` не оплачивался каждой операцией.
 - Все четыре TCP-сервера фреймят запрос одинаково: держат буфер на соединение, отвечают ровно один раз на каждый завершённый `\r\n\r\n`, не отвечают на неполный запрос и дописывают остаток ответа через `onWritable` (у Workerman и OpenSwoole это делает их собственный сокет-слой). Без этого сервер, отвечавший «один ответ на чанк», измерял бы другой протокол.
-- Серверы слушают только `127.0.0.1`, параметры `wrk` (`--threads`, `--connections`, `--duration`) одинаковы для всех, `Connection: keep-alive`, TCP_NODELAY включён и в PHP-потоках, и в OpenSwoole (`open_tcp_nodelay`).
-- `run-all.php` разбирает вывод `wrk` целиком: `requests_completed`, перцентили `latency_p*_ms`, `non_2xx` и `socket_errors`. Если `wrk` сообщил о потерянных соединениях или не-2xx ответах, результат помечается предупреждением в секции `warnings` и в таблице — такая цифра не сопоставима с чистой.
+- Серверы слушают только `127.0.0.1`, параметры `wrk` (`--threads`, `--connections`, `--duration`, `--warmup`, `--repeats`) одинаковы для всех, `Connection: keep-alive`. TCP_NODELAY включён у OpenSwoole/Workerman/ReactPHP/Amp HTTP; raw TCP-фикстуры Renesans/Revolt и pingpong используют PHP stream-сокеты без явного `tcp_nodelay` (это честно отражено в методике и не скрывается).
+- `run-all.php` и `run-servers.php` запускают `wrk` через общий `WrkBenchmark` с Lua-валидатором `bin/wrk-validate.lua` (статус 200, непустое тело и ожидаемое тело `OK`/JSON), default warmup 2s (quick) / 3s (full), 3/5 повторов, медианой/stdev/min/max ops/sec и p50/p99. Разбор вывода: `requests_completed`, перцентили `latency_p*_ms`, `non_2xx`, `socket_errors`, `validation_errors` и суммарное `errors`; любой сигнал ошибки даёт warning и `FAIL` в гейте.
 - После каждого сервера родитель ждёт его завершения и сравнивает список процессов в `/proc`: оставшийся сервер — это `WARN` и код возврата 1.
-- Все замеры используют `hrtime(true)`; цикл и таймеры прогреваются в рамках самого замера.
+- Все замеры используют `hrtime(true)`; цикл и таймеры прогреваются; в `run-all` каждый микробенчмарк выполняется 3/5 отдельными дочерними процессами с отдельным уменьшенным warmup, агрегируется медианой/stdev/min/max.
 
 ## Методология и честные оговорки
 
 - Все рантаймы работают на одном и том же PHP 8.6 (CLI NTS, официальный образ `php:8.6-cli`) в одном контейнере, opcache CLI включён, tracing JIT включён (128M) для всех рантаймов. Локальные раннеры применяют тот же профиль к дочерним процессам (`PhpCommand`), для прямых `run-micro.php`/in-process HTTP-раннеров передавайте `-d` флаги профиля (см. выше).
-- Пакетные бенчмарки измеряют wall-time (`hrtime`) на фиксированном бюджете (`--quick` 0.12 с, full 0.4 с) с прогревом; в `packages-latest.json` фиксируются `config.quick`, `config.partial`/`config.only`, `environment.opcache_jit`/`php_flags`/`load_average`. На нагруженном хосте (в замерах снятия порогов load average 5.6–9.0 на 8 vCPU) wall-time метрики плавали в 1.5–7×, поэтому новые пороги взяты консервативно: 15–30% от минимума двух быстрых прогонов с дополнительным запасом для «шумных» кейсов и `quick_min_ops_per_sec` ≈ 75% от `min_ops_per_sec`. Пороги существующих групп не пересматривались по шумному хосту.
-- `run-micro.php` измеряет CPU-время (`getrusage`) и медиану по раундам, поэтому устойчивее к фоновой нагрузке; для чётного числа раундов медиана — среднее двух центральных значений (проверяется `--self-test`). `packages/quic.php` в quick делает 3 раунда, в full — 5. Пиковая память `run-micro.php` сбрасывается на каждый кейс (`memory_reset_peak_usage`), поля `baseline_mb`/`peak_delta_mb` показывают вклад именно кейса.
-- Быстрые (`--quick`) прогоны уменьшают число операций/длительность (`run-all`, `run-servers`) и бюджет (`run-packages` 0.12 с против 0.4 с); для `latest.json`/`servers-latest.json` заданы отдельные `quick_min_ops_per_sec` (~50% full), для пакетных групп новые пороги имеют отдельный `quick_min_ops_per_sec` (~75% от консервативного минимума). Quick-режим ловит грубые регрессии/функциональные поломки, точные сравнения — на full-прогоне.
-- Сервисные группы (PostgreSQL/MySQL/MongoDB/Redis/Qdrant/Manticore) при недоступном сервисе помечают записи `skipped` с причиной; в порогах такие записи отмечены `allow_skipped`/`allow_missing` и дают `MISSING`, а не `FAIL`. Чисто сервисные `oauth2_redis`, `webauthn_redis`, `two_factor_redis` без Redis/`REDIS_PASSWORD` целиком пропускаются и порогами не покрыты; `oauth2_advanced` без Redis пропускает группу целиком (проверяются только 6 in-process записей с `allow_missing`). В локальном окружении без сервисов полный отчёт поэтому может содержать `MISSING`, но не обязан падать на отсутствии сервисных записей.
-- `run-micro.php`/`packages/quic.php` `peak_mb` после сброса включает базовую память процесса (данные предыдущих кейсов в режиме `all`); для абсолютных замеров памяти запускайте кейс отдельно. Пакетные записи содержат `memory_peak_bytes` процесса; в `thresholds.json` действует общий лимит по умолчанию 256 MiB и явный лимит 64 MiB для `quic`.
-- Пороги и отчёты не заменяют профилирование: на общем/нагруженном хосте возможны ложные FAIL; перед выводом о регрессии сверяйте `environment.load_average`, `opcache_jit`, повторяйте замер и используйте CPU-время микро/матричных замеров.
+- Пакетные бенчмарки используют общий `BenchmarkRunner`: warmup, 3 раунда в quick и 5 в full, суммарный бюджет 0.12/0.4 с, медиана ops/sec, stdev/CV, min/max, суммарная длительность, per-case `peak_delta_bytes`; в `packages-latest.json` фиксируются `config.quick`/`config.mode`, `config.partial`/`config.only`, полные метаданные окружения и `run_id`. Пороги откалиброваны от медиан тихих прогонов с запасом 1.3–2.0× (детерминированные) и 1.8–2.5× (шумные); `quick_min_ops_per_sec` = 0.85× full, кроме `latest`/`servers`, где quick понижен из-за меньших итераций/floor. Шумные прогоны в калибровку не включались (`packages-3.json` load≈34 исключён).
+- `run-micro.php` измеряет CPU-время (`getrusage`) и wall-время, медиану/stdev/min/max по 3/5 раундам; для чётного числа раундов медиана — среднее двух центральных значений (проверяется `--self-test`, там же проверяются helper `BenchmarkRunner`, `WrkBenchmark::parse`, `Environment::capture`, `QuicBench`). `packages/quic.php` пробрасывает `--mode` и сохраняет все поля `run-micro`. Пиковая память сбрасывается на каждый кейс (`memory_reset_peak_usage`), `baseline_mb`/`peak_delta_mb`/`peak_delta_bytes` показывают вклад именно кейса.
+- Быстрые (`--quick`) прогоны уменьшают число операций/длительность (`run-all`, `run-servers`, HTTP-раннеры), но всегда делают ≥3 повтора; full — ≥5. Quick-режим ловит грубые регрессии/функциональные поломки, точные сравнения — на full-прогоне.
+- Сервисные группы (PostgreSQL/MySQL/MongoDB/Redis/Qdrant/Manticore) при недоступном сервисе помечают записи `skipped` с причиной; локально такие записи в порогах отмечены `allow_skipped`/`allow_missing` и дают `MISSING`, а не `FAIL`. В CI с `--require-services` (и `CI_REQUIRE_BENCH_SERVICES=1`) пропуск/отсутствие сервисных записей — `FAIL`. Все группы, включая `oauth2_redis`, `webauthn_redis`, `two_factor_redis`, покрыты порогами.
+- `run-micro.php`/`packages/quic.php` `peak_mb` после сброса включает базовую память процесса (данные предыдущих кейсов в режиме `all`); для абсолютных замеров памяти запускайте кейс отдельно. Пакетные записи содержат `peak_delta_bytes` и `memory_peak_bytes`; в `thresholds.json` заданы per-case лимиты (64 MiB `quic`, 128/256 MiB для остальных групп).
+- Пороги и отчёты не заменяют профилирование: на шумном хосте возможны ложные FAIL; перед выводом о регрессии сверяйте `environment.load_average_start/end`, `load_per_cpu`, `noisy`, `opcache_jit_on`, `rounds/stdev_percent`, повторяйте замер и используйте CPU-время микро/матричных замеров. Шумный отчёт помечается `noisy=true` и WARN в гейте; `--require-quiet` запрещает запуск.
 - OpenSwoole — нативное C-расширение, Workerman — PHP-фреймворк поверх Revolt-цикла, Revolt — PHP event loop; это разные по природе реализации, и цифры отражают именно их.
-- `timer` целиком — это `время регистрации и диспатча + ~100 мс ожидания самой длинной задержки`. При `--timer-ops=2000` этот пол почти не даёт различий; для сравнения throughput используйте значения от 100 000 таймеров (дефолт) — при 2 000 операций разница рантаймов в основном показывает этот пол, а не скорость цикла.
+- `timer` публикует и raw `ops_per_sec` (включает ~100 мс idle floor), и раздельные `schedule_seconds`/`drain_seconds`, `schedule_ops_per_sec`, `drain_ops_per_sec`, `floor_adjusted_ops_per_sec`; при `--timer-ops=20000` floor доминирует, поэтому quick-порог учитывает это отдельно.
 - Замеры `timer` для OpenSwoole ограничены миллисекундной гранулярностью API: `0.001 с` и `1 мс` номинально равны, но дрейф внутри миллисекунды у PHP-циклов больше.
-- `Workerman\Timer::add(0.0, ...)` в `defer` — это таймер, а не очередь отложенных колбэков: он проходит через кучу таймеров Revolt, поэтому сравнивать его строку с `EventLoop::defer` нужно с поправкой на другую механику (см. `note`).
-- `tcp_echo` и `pingpong` измеряют связку «рантайм + PHP stream/socket I/O + loopback» в одном контейнере; `wrk` и серверы делят CPU и сетевой стек, поэтому абсолютные значения зависят от машины и фоновой нагрузки. Нагрузка идёт на `127.0.0.1` внутри контейнера, без внешних прокси и TLS.
+- `Workerman\Timer::add(0.0, ...)` в `defer` — это таймер, а не очередь отложенных колбэков (`mechanism=timer_zero_delay`, `defer_equivalent=false`).
+- `coroutine` использует разные механики (Revolt — ручной Fiber+defer baseline, Workerman — Fiber coroutine suspend/resume, OpenSwoole — native C coroutine sleep(0), Renesans — async()+delay(0) queue); поля `mechanism` и `semantics_normalized=false` явно размечают это.
+- `tcp_echo` и `pingpong` измеряют связку «рантайм + PHP stream/socket I/O + loopback» в одном контейнере; `wrk` и серверы пиннятся на разные CPU через `taskset` (если доступен), но абсолютные значения зависят от машины и фоновой нагрузки. Нагрузка идёт на `127.0.0.1` внутри контейнера, без внешних прокси; TLS проверяется отдельными сценариями HTTP-клиента/HTTP2.
 - Эхо-серверы намеренно не соблюдают `Connection: close` (соединение закрывает клиент) и не разбирают HTTP полностью: считается только диспетчизация цикла на фиксированном ответе.
-- `--warmup` (прогревочный проход `wrk` перед замером) по умолчанию выключен, чтобы не тратить время; после исправления watcher'а слушающего сокета прогрев работает для всех рантаймов, включая Renesans.
+- `--warmup` по умолчанию 2s (quick) / 3s (full); `--warmup=0` отключает прогревочный проход. Прогрев выполняется и в `run-all`, и в `run-servers`, и в HTTP-раннерах.
 - Пакеты `renesans/event-loop` и `renesans/coroutine` готовы; `renesans/http`, `renesans/websocket` и `renesans/server` используются в серверных бенчмарках.
 
 ## Серверные бенчмарки
@@ -367,11 +484,11 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-serve
 Что измеряется:
 
 - **HTTP/1.1 basic** — минимальный handler с фиксированным ответом `OK` (`text/plain`); участники: `renesans/http` (`HttpServer`), `OpenSwoole\Http\Server`, Workerman HTTP Worker, `amphp/http-server` (`SocketHttpServer`), `react/http` (`HttpServer`), RoadRunner (`PSR7Worker`, 1 PHP worker) и FrankenPHP worker mode (1 worker), а также raw HTTP-сервер на `Revolt\EventLoop` как ориентир без фреймворка. Нагрузка `wrk -t2 -c50/100 -d2s/10s` (keep-alive, loopback `127.0.0.1`).
-- **HTTP/1.1 framework** — `Router` + PSR-15 middleware + JSON-ответ `{"status":"ok","service":"renesans"}`; у конкурентов эквивалентная проверка пути и заголовок `X-Middleware: 1` (Amp использует свой Router и middleware, остальные — минимальную проверку пути; без сторонних роутеров).
-- **WebSocket echo** — серверы `renesans/websocket` (поверх `HttpServer` + `WebSocketServer`), `OpenSwoole\WebSocket\Server`, Workerman WebSocket Worker и `amphp/websocket-server` (`Rfc6455Acceptor`, rate limit и heartbeat отключены для чистого echo). Нагрузка двумя независимыми загрузчиками: `bin/ws-load-openswoole.php` (OpenSwoole Coroutine HTTP/WebSocket client) и `bin/ws-load-renesans.php` (наш `WebSocketClient` на корутинах). Параметры quick: 20 клиентов × 100 сообщений; полный: 50 × 1000. Считаются messages/s, RTT avg/p50/p99 и число ошибок. ReactPHP, RoadRunner и FrankenPHP помечаются `skipped` с причиной: у ReactPHP нет штатного WebSocket-сервера в рамках бенчмарка, RoadRunner HTTP plugin и FrankenPHP worker mode не предоставляют встроенный WebSocket echo.
-- **Raw TCP echo** — низкоуровневые серверы `bin/servers/{renesans,revolt,workerman,openswoole,amphp,reactphp}.php` под `wrk`, для базовой линии event-loop; RoadRunner и FrankenPHP (Go/Caddy HTTP-серверы) помечаются `skipped`.
+- **HTTP/1.1 framework** — две честные таблицы по полю `framework_stack`/`comparable_framework`: полный `Router` + PSR-15 middleware + JSON-ответ у Renesans и Amp (`comparable_framework=true`), и минимальная проверка пути + заголовок `X-Middleware: 1` у OpenSwoole/Workerman/Revolt/ReactPHP/RoadRunner/FrankenPHP (`comparable_framework=false`, `protocol_group=http_framework_minimal_competitors`). Не сравнивайте напрямую метрики разных таблиц.
+- **WebSocket echo** — серверы `renesans/websocket` (поверх `HttpServer` + `WebSocketServer`), `OpenSwoole\WebSocket\Server`, Workerman WebSocket Worker и `amphp/websocket-server` (`Rfc6455Acceptor`, rate limit и heartbeat отключены для чистого echo). Два загрузчика: `bin/ws-load-openswoole.php` (OpenSwoole Coroutine HTTP/WebSocket client, помечается `client_independent=true`) и `bin/ws-load-renesans.php` (собственный `WebSocketClient`, `client_independent=false`, отдельный сценарий `ws_echo_client_server_self`, а не «независимый»). По умолчанию quick: 50 клиентов × 5s на раунд × 3 раунда; full: 100 клиентов × 10s × 5 раундов (или legacy-режим фиксированных сообщений при `--ws-duration=0`). Считаются messages/s, RTT avg/p50/p99, `rounds/repeats/stdev_percent/min/max`, `warmup_iterations` и ошибки. ReactPHP, RoadRunner и FrankenPHP помечаются `skipped` с причиной.
+- **Raw TCP echo** — низкоуровневые серверы `bin/servers/{renesans,revolt,workerman,openswoole,amphp,reactphp}.php` под `wrk` (с warmup, 3/5 повторами и Lua-валидацией `OK`), для базовой линии event-loop; RoadRunner и FrankenPHP (Go/Caddy HTTP-серверы) помечаются `skipped`.
 
-Все серверы запускаются в одном benchmark-образе PHP 8.6 с tracing JIT, с одним PHP-процессом/воркером (`worker_num=1`, `count=1` у Workerman/OpenSwoole, `num_workers: 1` у RoadRunner, `num 1` у FrankenPHP), параметры `wrk` и число клиентов WebSocket одинаковы для всех участников. Отчёт пишется в `benchmarks/results/servers-latest.json` и `benchmarks/results/servers-<timestamp>.json`, runner проверяет отсутствие оставшихся процессов серверов.
+Все серверы запускаются в одном benchmark-образе PHP 8.6 с tracing JIT, с одним PHP-процессом/воркером (`worker_num=1`, `count=1` у Workerman/OpenSwoole, `num_workers: 1` у RoadRunner, `num 1` у FrankenPHP; RoadRunner worker запускается через `PhpCommand` с тем же PHP и флагами профиля), параметры `wrk` и число клиентов WebSocket одинаковы для всех участников. HTTP-серверы измеряются в группе `plaintext` (TLS — отдельная группа HTTP-клиента/HTTP2, см. выше); при несовместимом профиле/GLIBC FrankenPHP проверяется через `Runtime::frankenPhpWorks()` и исключается из сравнения с причиной, а не ломает отчёт. Отчёт атомарно пишется в `benchmarks/results/servers-latest.json` и `servers-<run_id>.json` с полными метаданными окружения, `run_id`, `git_commit` и `protocol_group_note`; runner проверяет отсутствие оставшихся процессов серверов.
 
 Честные оговорки:
 

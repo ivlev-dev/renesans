@@ -9,8 +9,10 @@
 .DS_Store
 /benchmarks/vendor/
 /benchmarks/results/
+/benchmarks/baseline/
 
 /.playwright-mcp/
 /coverage.xml
+/coverage-final.xml
 /.php-cs-fixer.cache
 /skeleton/.phpunit.cache/

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Tls\Internal;
 
+use Renesans\Coroutine\Coroutine;
+use Renesans\Dns\DnsClient;
+use Renesans\Dns\DnsClientOptions;
+use Renesans\Dns\RecordType;
 use Renesans\NetworkPolicy\IpAddressPolicy;
 
 /**
@@ -208,6 +212,10 @@ final class FetchUrlPolicy
             return \array_values(\array_unique($addresses));
         }
 
+        if (Coroutine::getCurrent() !== null) {
+            return self::resolveHostAsync($host);
+        }
+
         $addresses = [];
 
         // Unresolvable host is expected input; failure is reported via false/empty result.
@@ -233,6 +241,61 @@ final class FetchUrlPolicy
         }
 
         return \array_values(\array_unique($addresses));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function resolveHostAsync(string $host): array
+    {
+        $nameserver = self::systemNameserver();
+
+        if ($nameserver === null) {
+            return [];
+        }
+
+        $coroutine = Coroutine::getCurrent();
+
+        if ($coroutine === null) {
+            return [];
+        }
+
+        $client = new DnsClient($nameserver, new DnsClientOptions(timeout: 2.0), $coroutine->getLoop());
+
+        try {
+            $addresses = [];
+
+            foreach ([RecordType::A, RecordType::AAAA] as $type) {
+                try {
+                    foreach ($client->resolve($host, $type) as $address) {
+                        if ($address !== '') {
+                            $addresses[] = $address;
+                        }
+                    }
+                } catch (\Throwable) {
+                    continue;
+                }
+            }
+
+            return \array_values(\array_unique($addresses));
+        } finally {
+            $client->close();
+        }
+    }
+
+    private static function systemNameserver(): ?string
+    {
+        $contents = self::quietStringOrFalse(fn (): string|false => \file_get_contents('/etc/resolv.conf'));
+
+        if (!\is_string($contents) || $contents === '') {
+            return null;
+        }
+
+        if (\preg_match('/^\s*nameserver\s+(\S+)/m', $contents, $matches) === 1) {
+            return $matches[1];
+        }
+
+        return null;
     }
 
     private static function normalizeHost(string $host, bool $allowPrivateNetworks): ?string
@@ -283,5 +346,20 @@ final class FetchUrlPolicy
         }
 
         return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false ? $host : null;
+    }
+
+    private static function quietStringOrFalse(callable $operation): string|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_string($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

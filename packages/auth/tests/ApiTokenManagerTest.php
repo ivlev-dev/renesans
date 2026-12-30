@@ -57,6 +57,31 @@ final class ApiTokenManagerTest extends TestCase
     }
 
     #[Test]
+    public function defaultOptionsIssueExpiringTokensAndEmptyPermissionsRestrictAccess(): void
+    {
+        $now = 1000;
+        $store = new InMemoryApiTokenStore();
+        $options = new ApiTokenOptions();
+        self::assertNotNull($options->defaultTtl);
+        self::assertGreaterThan(0, $options->defaultTtl);
+
+        $manager = new ApiTokenManager($store, $options, $this->clock($now));
+        $issued = $manager->issue('u-1', 'Default TTL');
+
+        self::assertSame($now + ApiTokenOptions::DEFAULT_TTL, $issued->token->expiresAt);
+        self::assertTrue($issued->token->restrictsPermissions());
+        self::assertFalse($issued->token->hasPermission('posts.read'));
+
+        $wildcard = $manager->issue('u-1', 'Wildcard', ['*']);
+        self::assertFalse($wildcard->token->restrictsPermissions());
+        $scoped = $manager->issue('u-1', 'Scoped', ['posts.read']);
+        self::assertTrue($scoped->token->restrictsPermissions());
+
+        $unlimited = new ApiTokenManager($store, new ApiTokenOptions(defaultTtl: null), $this->clock($now));
+        self::assertNull($unlimited->issue('u-1', 'Unlimited')->token->expiresAt);
+    }
+
+    #[Test]
     public function itRejectsTamperedTokensAndExpiryAndRevocation(): void
     {
         $now = 1000;

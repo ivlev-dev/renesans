@@ -21,6 +21,8 @@ use function Renesans\Coroutine\delay;
 
 final class WebhookDispatcher
 {
+    private const int CLAIM_LEASE_SECONDS = 300;
+
     private readonly WebhookDeliveryPolicy $policy;
 
     private readonly WebhookSigner $signer;
@@ -227,6 +229,7 @@ final class WebhookDispatcher
 
         $attemptsAlready = $existing !== null ? $existing->attempts : 0;
         $maxAttempts = $existing !== null ? $existing->maxAttempts : $job->maxAttempts;
+        $createdAt = $existing !== null ? $existing->createdAt : $job->createdAt;
 
         if ($attemptsAlready >= $maxAttempts) {
             $error = $existing !== null && $existing->lastError !== null
@@ -263,6 +266,75 @@ final class WebhookDispatcher
             );
         }
 
+        if ($this->deliveryStore instanceof ClaimableWebhookDeliveryStoreInterface) {
+            $candidate = new WebhookDeliveryRecord(
+                deliveryId: $job->deliveryId,
+                webhookId: $job->webhookId,
+                endpointId: $job->endpointId,
+                event: $job->event,
+                payload: $job->payload,
+                attempts: 0,
+                maxAttempts: $maxAttempts,
+                nextAttemptAt: $now,
+                lastStatusCode: $existing?->lastStatusCode,
+                lastError: $existing?->lastError,
+                terminal: false,
+                createdAt: $createdAt,
+                updatedAt: $now,
+                lastResponseSnippet: $existing?->lastResponseSnippet,
+            );
+            $claimed = $this->deliveryStore->claim(
+                $job->deliveryId,
+                $candidate,
+                $now,
+                $now + self::CLAIM_LEASE_SECONDS,
+            );
+
+            if ($claimed === null) {
+                $fresh = $this->deliveryStore->find($job->deliveryId);
+
+                if ($fresh !== null && $fresh->terminal) {
+                    return new DeliveryResult(
+                        deliveryId: $job->deliveryId,
+                        webhookId: $job->webhookId,
+                        endpointId: $job->endpointId,
+                        event: $job->event,
+                        success: false,
+                        statusCode: $fresh->lastStatusCode,
+                        attempts: $fresh->attempts,
+                        maxAttempts: $fresh->maxAttempts,
+                        durationMs: 0.0,
+                        error: $fresh->lastError ?? 'Webhook delivery already marked terminal',
+                        responseSnippet: $fresh->lastResponseSnippet,
+                        retryable: false,
+                        terminal: true,
+                        nextAttemptAt: null,
+                    );
+                }
+
+                return new DeliveryResult(
+                    deliveryId: $job->deliveryId,
+                    webhookId: $job->webhookId,
+                    endpointId: $job->endpointId,
+                    event: $job->event,
+                    success: false,
+                    statusCode: $fresh?->lastStatusCode,
+                    attempts: $fresh !== null ? $fresh->attempts : $attemptsAlready,
+                    maxAttempts: $fresh !== null ? $fresh->maxAttempts : $maxAttempts,
+                    durationMs: 0.0,
+                    error: 'Webhook delivery is already in progress',
+                    responseSnippet: $fresh?->lastResponseSnippet,
+                    retryable: true,
+                    terminal: false,
+                    nextAttemptAt: $fresh?->nextAttemptAt,
+                );
+            }
+
+            $attemptsAlready = $claimed->attempts;
+            $maxAttempts = $claimed->maxAttempts;
+            $createdAt = $claimed->createdAt;
+        }
+
         return $this->deliverWithRetries(
             endpoint: $endpoint,
             webhookId: $job->webhookId,
@@ -270,7 +342,7 @@ final class WebhookDispatcher
             event: $job->event,
             payload: $job->payload,
             maxAttempts: $maxAttempts,
-            createdAt: $existing !== null ? $existing->createdAt : $job->createdAt,
+            createdAt: $createdAt,
             attemptsAlready: $attemptsAlready,
         );
     }
@@ -287,6 +359,21 @@ final class WebhookDispatcher
         $results = [];
 
         foreach ($records as $record) {
+            if ($this->deliveryStore instanceof ClaimableWebhookDeliveryStoreInterface) {
+                $claimed = $this->deliveryStore->claim(
+                    $record->deliveryId,
+                    null,
+                    $current,
+                    $current + self::CLAIM_LEASE_SECONDS,
+                );
+
+                if ($claimed === null) {
+                    continue;
+                }
+
+                $record = $claimed;
+            }
+
             $results[] = $this->retryRecord($record, $current);
         }
 

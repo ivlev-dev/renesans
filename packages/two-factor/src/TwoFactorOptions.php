@@ -28,6 +28,11 @@ final readonly class TwoFactorOptions
         public int $secretBytes = 20,
         ?Closure $clock = null,
         public bool $allowInMemoryReplayProtection = false,
+        public int $maxVerificationAttempts = 10,
+        public int $verificationDecaySeconds = 60,
+        public int $maxEnrollmentAttempts = 10,
+        public int $enrollmentDecaySeconds = 60,
+        public ?string $recoveryPepper = null,
     ) {
         if (trim($this->issuer) === '') {
             throw new InvalidArgumentException('Issuer must not be empty.');
@@ -45,7 +50,7 @@ final readonly class TwoFactorOptions
             throw new InvalidArgumentException('TOTP verification window must not be negative.');
         }
 
-        new RecoveryCodeOptions($this->recoveryCount, $this->recoveryLength, $this->recoverySegments);
+        new RecoveryCodeOptions($this->recoveryCount, $this->recoveryLength, $this->recoverySegments, $this->recoveryPepper);
 
         if ($this->challengeTtl < 1) {
             throw new InvalidArgumentException('Challenge TTL must be positive.');
@@ -59,6 +64,14 @@ final readonly class TwoFactorOptions
             throw new InvalidArgumentException('Secret size must be between 16 and 1024 bytes.');
         }
 
+        if ($this->maxVerificationAttempts < 1 || $this->maxEnrollmentAttempts < 1) {
+            throw new InvalidArgumentException('Maximum verification attempts must be positive.');
+        }
+
+        if ($this->verificationDecaySeconds < 1 || $this->enrollmentDecaySeconds < 1) {
+            throw new InvalidArgumentException('Verification throttling decay must be positive.');
+        }
+
         $this->clock = $clock;
     }
 
@@ -69,6 +82,6 @@ final readonly class TwoFactorOptions
 
     public function recoveryOptions(): RecoveryCodeOptions
     {
-        return new RecoveryCodeOptions($this->recoveryCount, $this->recoveryLength, $this->recoverySegments);
+        return new RecoveryCodeOptions($this->recoveryCount, $this->recoveryLength, $this->recoverySegments, $this->recoveryPepper);
     }
 }

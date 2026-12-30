@@ -309,3 +309,112 @@ final class FactoryCodeFactory extends Factory
         return FactoryCode::class;
     }
 }
+
+#[Entity(table: 'factory_invariants')]
+class FactoryInvariant
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    private ?int $id = null;
+
+    #[Column(type: 'string', length: 100)]
+    private string $label;
+
+    private string $invariant;
+
+    private string $auto;
+
+    public function __construct(string $label)
+    {
+        $this->label = $label;
+        $this->invariant = 'ctor:' . $label;
+    }
+
+    public function getLabel(): string
+    {
+        return $this->label;
+    }
+
+    public function getInvariant(): string
+    {
+        return $this->invariant;
+    }
+
+    public function getAuto(): string
+    {
+        return $this->auto;
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function setId(?int $id): void
+    {
+        $this->id = $id;
+    }
+
+    public function setAuto(string $auto): void
+    {
+        $this->auto = $auto;
+    }
+}
+
+/**
+ * @extends Factory<FactoryInvariant>
+ */
+final class FactoryInvariantFactory extends Factory
+{
+    protected function entityClass(): string
+    {
+        return FactoryInvariant::class;
+    }
+}
+
+#[Entity(table: 'factory_required_unmapped')]
+class FactoryRequiredUnmapped
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    private ?int $id = null;
+
+    #[Column(type: 'string', length: 100)]
+    private string $name = '';
+
+    private string $secret;
+
+    public function __construct(string $secret)
+    {
+        $this->secret = $secret;
+    }
+
+    public function getSecret(): string
+    {
+        return $this->secret;
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function setId(?int $id): void
+    {
+        $this->id = $id;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+}
+
+/**
+ * @extends Factory<FactoryRequiredUnmapped>
+ */
+final class FactoryRequiredUnmappedFactory extends Factory
+{
+    protected function entityClass(): string
+    {
+        return FactoryRequiredUnmapped::class;
+    }
+}

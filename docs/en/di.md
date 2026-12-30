@@ -107,4 +107,4 @@ not registered in `app.providers` and not requested from the container, they do 
 - There is no compiled container/AOT warm-up; reflection metadata can be cached with
   `Renesans\Reflection\ReflectionCache` where supported by packages.
 
-See also: [Configuration](../guides/config-di-console.md) (Russian), [Skeleton](../../skeleton/README.md).
+See also: [Configuration](../guides/config-di-console.md) (Russian), [Skeleton](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md).

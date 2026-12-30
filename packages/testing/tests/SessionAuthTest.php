@@ -83,6 +83,7 @@ final class SessionAuthTest extends TestCase
         $active = $helper->manager()->start($request);
         self::assertSame($session->id(), $active->id());
         self::assertSame('kept', $active->get('value'));
+        $helper->manager()->release($active);
 
         $clock->advance(2);
         $expired = $helper->manager()->start($request);

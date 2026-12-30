@@ -83,7 +83,16 @@ final class DocumentMapper
             }
         }
 
-        $id = $metadata->idIsString ? ObjectId::generate()->toHex() : ObjectId::generate();
+        $idType = $metadata->getIdType();
+
+        if ($idType === 'int') {
+            throw new OdmException(
+                'Cannot generate identifier for document "' . $metadata->entityClass
+                . '": int identifier must be assigned before persist',
+            );
+        }
+
+        $id = $idType === 'string' ? ObjectId::generate()->toHex() : ObjectId::generate();
         $this->assignProperty($document, $reflection, $metadata, $metadata->idProperty, $id);
 
         return $id;
@@ -190,12 +199,26 @@ final class DocumentMapper
             return null;
         }
 
-        if ($metadata->idIsString) {
+        $idType = $metadata->getIdType();
+
+        if ($idType === 'string') {
             if ($value instanceof ObjectId) {
                 return $value->toHex();
             }
 
             return is_scalar($value) ? (string) $value : $value;
+        }
+
+        if ($idType === 'int') {
+            if (is_int($value)) {
+                return $value;
+            }
+
+            if (is_string($value) && preg_match('/^-?[0-9]+$/', $value) === 1) {
+                return (int) $value;
+            }
+
+            return $value;
         }
 
         if ($value instanceof ObjectId) {
@@ -253,12 +276,18 @@ final class DocumentMapper
 
     public function normalizeIdForQuery(ClassMetadata $metadata, mixed $id): mixed
     {
+        $idType = $metadata->getIdType();
+
         if ($id instanceof ObjectId) {
-            return $metadata->idIsString ? $id->toHex() : $id;
+            return $idType === 'string' ? $id->toHex() : $id;
         }
 
         if (is_string($id)) {
-            if (!$metadata->idIsString && preg_match('/^[0-9a-fA-F]{24}$/', $id) === 1) {
+            if ($idType === 'int' && preg_match('/^-?[0-9]+$/', $id) === 1) {
+                return (int) $id;
+            }
+
+            if ($idType === 'object_id' && preg_match('/^[0-9a-fA-F]{24}$/', $id) === 1) {
                 try {
                     return ObjectId::fromHex($id);
                 } catch (\Throwable) {
@@ -404,7 +433,11 @@ final class DocumentMapper
             }
 
             if (isset($metadata->referenceMap[$key])) {
-                $result[$field] = $this->mapReferenceCriteriaValue($this->mapCriteriaValue($key, $value));
+                $targetMetadata = $this->factory->getMetadata($metadata->referenceMap[$key]->targetClass);
+                $result[$field] = $this->mapReferenceCriteriaValue(
+                    $this->mapCriteriaValue($key, $value),
+                    $targetMetadata,
+                );
                 continue;
             }
 
@@ -818,34 +851,34 @@ final class DocumentMapper
         return $this->normalizeIdForQuery($metadata, $value);
     }
 
-    private function mapReferenceCriteriaValue(mixed $value): mixed
+    private function mapReferenceCriteriaValue(mixed $value, ClassMetadata $targetMetadata): mixed
     {
         if (is_array($value)) {
             if ($this->isOperatorArray($value)) {
                 return $this->mapOperatorValues(
                     $value,
-                    fn (mixed $item): mixed => $this->mapReferenceCriteriaItem($item),
+                    fn (mixed $item): mixed => $this->mapReferenceCriteriaItem($item, $targetMetadata),
                 );
             }
 
             $items = [];
             foreach ($value as $key => $item) {
-                $items[$key] = $this->mapReferenceCriteriaItem($item);
+                $items[$key] = $this->mapReferenceCriteriaItem($item, $targetMetadata);
             }
 
             return $items;
         }
 
-        return $this->mapReferenceCriteriaItem($value);
+        return $this->mapReferenceCriteriaItem($value, $targetMetadata);
     }
 
-    private function mapReferenceCriteriaItem(mixed $item): mixed
+    private function mapReferenceCriteriaItem(mixed $item, ClassMetadata $targetMetadata): mixed
     {
         if (is_object($item) && !$item instanceof ObjectId) {
-            return $this->extractReferenceId($item);
+            $item = $this->extractReferenceId($item);
         }
 
-        return $item;
+        return $this->normalizeIdForQuery($targetMetadata, $item);
     }
 
     /**

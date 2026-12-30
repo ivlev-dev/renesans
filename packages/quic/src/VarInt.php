@@ -34,6 +34,27 @@ final class VarInt
         return \chr(0xC0 | ($value >> 56)) . \substr(\pack('J', $value), 1);
     }
 
+    public static function encodedLength(int $value): int
+    {
+        if ($value < 0 || $value > self::MAX) {
+            throw new InvalidArgumentException('QUIC varint must be between 0 and 2^62 - 1');
+        }
+
+        if ($value <= 0x3F) {
+            return 1;
+        }
+
+        if ($value <= 0x3FFF) {
+            return 2;
+        }
+
+        if ($value <= 0x3FFF_FFFF) {
+            return 4;
+        }
+
+        return 8;
+    }
+
     public static function decode(string $data, int &$offset = 0): int
     {
         $length = \strlen($data);

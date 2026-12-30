@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных типов: 37.
+Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных типов: 39.
 
 ## `Renesans\WebDav\AtomicDavBackendInterface`
 
@@ -40,6 +40,16 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 **Methods**
 
 - `public function transaction(callable $operation): mixed`
+
+## `Renesans\WebDav\AtomicPropertyStoreInterface`
+
+**interface** · namespace `Renesans\WebDav`
+
+- Расширяет интерфейсы: `Renesans\WebDav\PropertyStoreInterface`
+
+**Methods**
+
+- `public function update(string $path, callable $mutator): void`
 
 ## `Renesans\WebDav\DavBackendInterface`
 
@@ -116,7 +126,7 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 **Methods**
 
-- `public function __construct(Renesans\WebDav\DavBackendInterface|callable $backend, ?Renesans\WebDav\PropertyStoreInterface $properties = null, ?Renesans\WebDav\LockStoreInterface $locks = null, ?Renesans\WebDav\DavServerOptions $options = null)`
+- `public function __construct(Renesans\WebDav\DavBackendInterface|callable $backend, ?Renesans\WebDav\PropertyStoreInterface $properties = null, ?Renesans\WebDav\LockStoreInterface $locks = null, ?Renesans\WebDav\DavServerOptions $options = null, ?Renesans\WebDav\Internal\FileMutex $mutex = null)`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
 ## `Renesans\WebDav\DavServerOptions`
@@ -129,11 +139,12 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 - `public readonly bool $createLockNullResources`
 - `public readonly int $defaultLockTimeout`
 - `public readonly int $maxLockTimeout`
+- `public readonly int $maxUploadBytes`
 - `public readonly string $basePath`
 
 **Methods**
 
-- `public function __construct(string $basePath = '', bool $allowInfinitePropfind = false, bool $createLockNullResources = true, int $defaultLockTimeout = 3600, int $maxLockTimeout = 86400)`
+- `public function __construct(string $basePath = '', bool $allowInfinitePropfind = false, bool $createLockNullResources = true, int $defaultLockTimeout = 3600, int $maxLockTimeout = 86400, int $maxUploadBytes = 67108864)`
 
 ## `Renesans\WebDav\Exceptions\AccessDeniedException`
 
@@ -223,6 +234,17 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 - `public function __construct(string $message = 'Not Implemented')`
 
+## `Renesans\WebDav\Exceptions\PayloadTooLargeException`
+
+**final class** · namespace `Renesans\WebDav\Exceptions`
+
+- Наследует: `Renesans\WebDav\DavException`
+- Реализует: `Stringable`, `Throwable`
+
+**Methods**
+
+- `public function __construct(string $message = 'Payload Too Large')`
+
 ## `Renesans\WebDav\Exceptions\PreconditionFailedException`
 
 **final class** · namespace `Renesans\WebDav\Exceptions`
@@ -279,13 +301,14 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 **final class** · namespace `Renesans\WebDav`
 
-- Реализует: `Renesans\WebDav\PropertyStoreInterface`
+- Реализует: `Renesans\WebDav\AtomicPropertyStoreInterface`, `Renesans\WebDav\PropertyStoreInterface`
 
 **Methods**
 
 - `public function get(string $path): array`
 - `public function remove(string $path): void`
 - `public function set(string $path, array $properties): void`
+- `public function update(string $path, callable $mutator): void`
 
 ## `Renesans\WebDav\LocalDavBackend`
 
@@ -295,10 +318,11 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 **Methods**
 
-- `public function __construct(string $root, bool $createRoot = true)`
+- `public function __construct(string $root, bool $createRoot = true, ?int $maxUploadBytes = null)`
 - `public function copy(string $source, string $destination, bool $deep = true): void`
 - `public function createCollection(string $path): void`
 - `public function delete(string $path): void`
+- `public static function isReservedName(string $name): bool`
 - `public function list(string $path): array`
 - `public function move(string $source, string $destination): void`
 - `public function read(string $path): Psr\Http\Message\StreamInterface`
@@ -359,6 +383,7 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 - `public function create(string $path, Renesans\WebDav\LockScope $scope, int $depth, string $ownerXml, ?int $timeout = null, ?int $now = null): Renesans\WebDav\Lock`
 - `public function createUnchecked(string $path, Renesans\WebDav\LockScope $scope, int $depth, string $ownerXml, ?int $timeout = null, ?int $now = null): Renesans\WebDav\Lock`
 - `public function deleteUnderPath(string $path): void`
+- `public function exclusive(callable $operation): mixed`
 - `public function findConflicts(string $path, Renesans\WebDav\LockScope $scope, int $depth): array`
 - `public function get(string $token): ?Renesans\WebDav\Lock`
 - `public function getApplicableLocks(string $path): array`
@@ -402,6 +427,7 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 **Methods**
 
 - `public static function basename(string $path): string`
+- `public static function containsReservedSegment(string $path): bool`
 - `public static function fromUriPath(string $rawPath, string $basePath = ''): string`
 - `public static function isDescendant(string $path, string $ancestor): bool`
 - `public static function join(string $base, string $path): string`
@@ -422,6 +448,8 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 - `public function __construct(string $namespace, string $name)`
 - `public function equals(Renesans\WebDav\PropertyName $other): bool`
+- `public static function isValidLocalName(string $name): bool`
+- `public static function isValidNamespace(string $namespace): bool`
 - `public function key(): string`
 
 ## `Renesans\WebDav\PropertyResult`

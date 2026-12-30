@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Http\Internal\Server;
 
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Internal\ConnectionReader;
 use Renesans\Http\Internal\Http1BodyStream;
@@ -34,7 +35,13 @@ final class HttpConnectionHandler
         private readonly UpgradeHandlerRegistry $upgradeHandlers,
         private readonly UpgradeHandshakeProcessor $upgradeProcessor,
         private readonly RequestScopeRunner $scope,
+        private ?LoggerInterface $logger = null,
     ) {
+    }
+
+    public function setLogger(?LoggerInterface $logger): void
+    {
+        $this->logger = $logger;
     }
 
     public function handle(Connection $connection): void
@@ -132,7 +139,24 @@ final class HttpConnectionHandler
                 }
             } catch (ConnectionClosedException | TimeoutException | LimitExceededException) {
                 return;
-            } catch (Throwable) {
+            } catch (Throwable $error) {
+                $this->logger?->error('HTTP/1 request dispatch failed', ['exception' => $error]);
+
+                try {
+                    $response = $this->dispatcher->dispatchError($error, $request);
+                    ResponseSerializer::send(
+                        $response,
+                        $this->options,
+                        $connection,
+                        $request->getMethod(),
+                        $request->getProtocolVersion(),
+                        ['close'],
+                        $request,
+                    );
+                } catch (Throwable $error) {
+                    \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+                }
+
                 return;
             }
 
@@ -160,15 +184,21 @@ final class HttpConnectionHandler
     ): bool {
         $response = $this->dispatcher->dispatch($request);
 
-        return ResponseSerializer::send(
-            $response,
-            $this->options,
-            $connection,
-            $request->getMethod(),
-            $request->getProtocolVersion(),
-            $requestConnectionTokens,
-            $request,
-        );
+        try {
+            return ResponseSerializer::send(
+                $response,
+                $this->options,
+                $connection,
+                $request->getMethod(),
+                $request->getProtocolVersion(),
+                $requestConnectionTokens,
+                $request,
+            );
+        } catch (Throwable $error) {
+            $this->logger?->error('HTTP/1 response serialization failed', ['exception' => $error]);
+
+            return true;
+        }
     }
 
     private function handleTlsHttp2(Connection $connection, ConnectionReader $reader): void
@@ -230,14 +260,32 @@ final class HttpConnectionHandler
     private function sendParserError(Connection $connection, HttpException $error): void
     {
         try {
-            ResponseSerializer::sendError(
-                $error->getStatusCode(),
-                $error->getHeaders(),
-                $connection,
+            $response = $this->dispatcher->dispatchError($error, null);
+            $close = ResponseSerializer::send(
+                $response,
                 $this->options,
+                $connection,
+                'GET',
+                '1.1',
+                ['close'],
             );
-        } catch (Throwable) {
-            // Best-effort error response; the connection is closing anyway.
+
+            if ($close) {
+                $connection->close();
+            }
+        } catch (Throwable $sendError) {
+            $this->logger?->warning('Failed to send HTTP/1 parser error response', ['exception' => $sendError]);
+
+            try {
+                ResponseSerializer::sendError(
+                    $error->getStatusCode(),
+                    $error->getHeaders(),
+                    $connection,
+                    $this->options,
+                );
+            } catch (Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+            }
         }
     }
 }

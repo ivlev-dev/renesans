@@ -89,6 +89,89 @@ final class FrameCodec
         };
     }
 
+    public static function encodedSize(Frame $frame): int
+    {
+        return match (true) {
+            $frame instanceof CryptoFrame => 1
+                + VarInt::encodedLength($frame->offset)
+                + VarInt::encodedLength(\strlen($frame->data))
+                + \strlen($frame->data),
+            $frame instanceof StreamFrame => 1
+                + VarInt::encodedLength($frame->streamId)
+                + ($frame->offset > 0 ? VarInt::encodedLength($frame->offset) : 0)
+                + ($frame->lengthPresent ? VarInt::encodedLength(\strlen($frame->data)) : 0)
+                + \strlen($frame->data),
+            $frame instanceof AckFrame => self::ackEncodedSize($frame),
+            $frame instanceof PaddingFrame => $frame->length,
+            $frame instanceof DatagramFrame => 1
+                + ($frame->lengthPresent ? VarInt::encodedLength(\strlen($frame->data)) : 0)
+                + \strlen($frame->data),
+            $frame instanceof PingFrame => 1,
+            $frame instanceof MaxDataFrame => 1 + VarInt::encodedLength($frame->maxData),
+            $frame instanceof MaxStreamDataFrame => 1
+                + VarInt::encodedLength($frame->streamId)
+                + VarInt::encodedLength($frame->maxStreamData),
+            $frame instanceof MaxStreamsFrame => 1 + VarInt::encodedLength($frame->maxStreams),
+            $frame instanceof HandshakeDoneFrame => 1,
+            $frame instanceof ResetStreamFrame => 1
+                + VarInt::encodedLength($frame->streamId)
+                + VarInt::encodedLength($frame->errorCode)
+                + VarInt::encodedLength($frame->finalSize),
+            $frame instanceof ResetStreamAtFrame => 1
+                + VarInt::encodedLength($frame->streamId)
+                + VarInt::encodedLength($frame->errorCode)
+                + VarInt::encodedLength($frame->finalSize)
+                + VarInt::encodedLength($frame->reliableSize),
+            $frame instanceof StopSendingFrame => 1
+                + VarInt::encodedLength($frame->streamId)
+                + VarInt::encodedLength($frame->errorCode),
+            $frame instanceof NewTokenFrame => 1
+                + VarInt::encodedLength(\strlen($frame->token))
+                + \strlen($frame->token),
+            $frame instanceof DataBlockedFrame => 1 + VarInt::encodedLength($frame->limit),
+            $frame instanceof StreamDataBlockedFrame => 1
+                + VarInt::encodedLength($frame->streamId)
+                + VarInt::encodedLength($frame->limit),
+            $frame instanceof StreamsBlockedFrame => 1 + VarInt::encodedLength($frame->limit),
+            $frame instanceof NewConnectionIdFrame => 1
+                + VarInt::encodedLength($frame->sequenceNumber)
+                + VarInt::encodedLength($frame->retirePriorTo)
+                + 1
+                + $frame->connectionId->length()
+                + \strlen($frame->statelessResetToken),
+            $frame instanceof RetireConnectionIdFrame => 1 + VarInt::encodedLength($frame->sequenceNumber),
+            $frame instanceof PathChallengeFrame => 9,
+            $frame instanceof PathResponseFrame => 9,
+            $frame instanceof ConnectionCloseFrame => 1
+                + VarInt::encodedLength($frame->errorCode)
+                + ($frame->application ? 0 : VarInt::encodedLength($frame->frameType))
+                + VarInt::encodedLength(\strlen($frame->reason))
+                + \strlen($frame->reason),
+            default => throw new InvalidArgumentException('Unsupported QUIC frame type'),
+        };
+    }
+
+    private static function ackEncodedSize(AckFrame $frame): int
+    {
+        $size = 1
+            + VarInt::encodedLength($frame->largestAcknowledged)
+            + VarInt::encodedLength($frame->ackDelay)
+            + VarInt::encodedLength(\count($frame->ackRanges))
+            + VarInt::encodedLength($frame->firstAckRange);
+
+        foreach ($frame->ackRanges as $range) {
+            $size += VarInt::encodedLength($range['gap']) + VarInt::encodedLength($range['length']);
+        }
+
+        if ($frame->ecn !== null) {
+            $size += VarInt::encodedLength($frame->ecn->ect0)
+                + VarInt::encodedLength($frame->ecn->ect1)
+                + VarInt::encodedLength($frame->ecn->ce);
+        }
+
+        return $size;
+    }
+
     public static function encodePrefixed(Frame $frame, string $prefix): string
     {
         if ($frame instanceof StreamFrame) {
@@ -117,6 +200,15 @@ final class FrameCodec
     }
 
     public static function decode(string $payload, int &$offset = 0): Frame
+    {
+        try {
+            return self::decodeFrame($payload, $offset);
+        } catch (InvalidArgumentException $exception) {
+            throw new QuicException($exception->getMessage(), 0x07);
+        }
+    }
+
+    private static function decodeFrame(string $payload, int &$offset): Frame
     {
         $length = \strlen($payload);
 
@@ -206,8 +298,12 @@ final class FrameCodec
         $offset = 0;
         $length = \strlen($payload);
 
-        while ($offset < $length) {
-            $frames[] = self::decode($payload, $offset);
+        try {
+            while ($offset < $length) {
+                $frames[] = self::decodeFrame($payload, $offset);
+            }
+        } catch (InvalidArgumentException $exception) {
+            throw new QuicException($exception->getMessage(), 0x07);
         }
 
         return $frames;
@@ -298,7 +394,11 @@ final class FrameCodec
         $firstRange = VarInt::decode($payload, $offset);
 
         if ($rangeCount > 1_000_000) {
-            throw new QuicException('ACK range count is unreasonably large');
+            throw new QuicException('ACK range count is unreasonably large', 0x07);
+        }
+
+        if ($firstRange > $largest) {
+            throw new QuicException('ACK first range exceeds largest acknowledged', 0x07);
         }
 
         $ranges = [];
@@ -370,7 +470,7 @@ final class FrameCodec
             throw new QuicException('Truncated QUIC frame');
         }
 
-        $bytes = \substr($payload, $offset, $length);
+        $bytes = $length === 0 ? '' : \substr($payload, $offset, $length);
         $offset += $length;
 
         return $bytes;

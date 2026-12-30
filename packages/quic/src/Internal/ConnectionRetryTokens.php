@@ -53,9 +53,9 @@ final class ConnectionRetryTokens
         return $this->issuedToken !== null;
     }
 
-    public function issueToken(ConnectionId $originalDestination): string
+    public function issueToken(ConnectionId $originalDestination, ?ConnectionId $retrySource = null): string
     {
-        $token = $this->createToken($originalDestination);
+        $token = $this->createToken($originalDestination, $retrySource);
         $this->issuedToken = $token;
         $this->issuedOriginalDestinationId = $originalDestination;
 
@@ -82,17 +82,31 @@ final class ConnectionRetryTokens
             return null;
         }
 
+        if ($parsed['retrySource'] !== null && !$parsed['retrySource']->equals($destination)) {
+            return null;
+        }
+
         $this->retryValidated = true;
 
         return $this->issuedOriginalDestinationId ?? $parsed['originalDestination'];
     }
 
-    private function createToken(ConnectionId $originalDestination): string
+    private function createToken(ConnectionId $originalDestination, ?ConnectionId $retrySource = null): string
     {
-        $payload = "\x01"
-            . \pack('N', $this->currentTimestamp())
-            . \pack('C', $originalDestination->length())
-            . $originalDestination->bytes;
+        if ($retrySource === null) {
+            $payload = "\x01"
+                . \pack('N', $this->currentTimestamp())
+                . \pack('C', $originalDestination->length())
+                . $originalDestination->bytes;
+        } else {
+            $payload = "\x02"
+                . \pack('N', $this->currentTimestamp())
+                . \pack('C', $originalDestination->length())
+                . $originalDestination->bytes
+                . \pack('C', $retrySource->length())
+                . $retrySource->bytes;
+        }
+
         $mac = \hash_hmac(
             'sha256',
             $payload . "\x00" . $this->peerAddress,
@@ -104,11 +118,11 @@ final class ConnectionRetryTokens
     }
 
     /**
-     * @return array{timestamp: int, originalDestination: ConnectionId}|null
+     * @return array{timestamp: int, originalDestination: ConnectionId, retrySource: ?ConnectionId}|null
      */
     private function parseToken(string $token): ?array
     {
-        if (\strlen($token) < 1 + 4 + 1 + 32 || $token[0] !== "\x01") {
+        if (\strlen($token) < 1 + 4 + 1 + 32 || ($token[0] !== "\x01" && $token[0] !== "\x02")) {
             return null;
         }
 
@@ -127,6 +141,24 @@ final class ConnectionRetryTokens
         }
 
         $payloadLength = 1 + 4 + 1 + $destinationLength;
+        $retrySource = null;
+
+        if ($token[0] === "\x02") {
+            $sourceLength = \ord($token[$payloadLength]);
+
+            if ($sourceLength < 1 || $sourceLength > ConnectionId::MAX_LENGTH) {
+                return null;
+            }
+
+            $sourceStart = $payloadLength + 1;
+
+            if (\strlen($token) < $sourceStart + $sourceLength + 32) {
+                return null;
+            }
+
+            $retrySource = new ConnectionId(\substr($token, $sourceStart, $sourceLength));
+            $payloadLength = $sourceStart + $sourceLength;
+        }
 
         if (\strlen($token) !== $payloadLength + 32) {
             return null;
@@ -148,6 +180,7 @@ final class ConnectionRetryTokens
         return [
             'timestamp' => $timestamp,
             'originalDestination' => new ConnectionId(\substr($token, 6, $destinationLength)),
+            'retrySource' => $retrySource,
         ];
     }
 
@@ -160,7 +193,7 @@ final class ConnectionRetryTokens
 
     private function currentTimestamp(): int
     {
-        return $this->clock !== null ? ($this->clock)() : \time();
+        return (int) ($this->clock !== null ? ($this->clock)() : \time());
     }
 
     private function retrySecret(): string

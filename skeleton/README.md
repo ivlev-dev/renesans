@@ -176,7 +176,7 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 | `POST /auth/2fa/confirm` | `{"code"}` | `200 {"enabled":true,"recovery_codes":[...]}` (коды один раз) |
 | `POST /auth/2fa/disable` | `{"code"}` | `200 {"enabled":false}` |
 
-Секреты, pending-состояние, recovery-коды и защита от повторного использования TOTP-шага хранятся в SQL-таблицах `app_two_factor_*`. Активный и pending TOTP-секреты шифруются at rest через `Renesans\Encryption\Encrypter` (XChaCha20-Poly1305) с ключом из `APP_KEY` и AAD, привязанным к `userId` и полю; без `APP_KEY` (минимум 32 символа) операции с 2FA завершаются понятной ошибкой конфигурации, plaintext не записывается. Секреты и recovery-коды в ответе `enroll`/`confirm` используют сессию: plain recovery-коды временно лежат в сессии между `enroll` и `confirm`, поэтому подтверждать нужно в той же сессии.
+Секреты, pending-состояние, recovery-коды и защита от повторного использования TOTP-шага хранятся в SQL-таблицах `app_two_factor_*`. Активный и pending TOTP-секреты шифруются at rest через `Renesans\Encryption\Encrypter` (XChaCha20-Poly1305) с ключом из `APP_KEY` и AAD, привязанным к `userId` и полю; без `APP_KEY` (минимум 32 символа) операции с 2FA завершаются понятной ошибкой конфигурации, plaintext не записывается. Recovery-коды хешируются быстрым HMAC-SHA256 с солью и `APP_KEY` (legacy Argon2-хеши продолжают проверяться). Plain recovery-коды временно лежат в сессии между `enroll` и `confirm`; если сессия потеряна, `confirm` возвращает `409 pending_enrollment_session_required` и 2FA не включается — начните `enroll` заново.
 
 ### Passkeys (WebAuthn)
 
@@ -187,7 +187,7 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 | `POST /auth/passkeys/login/options` | `{"email"?}` или `{}` | `200 {"challenge","publicKey"}`; без email — discoverable, неизвестный email возвращает те же discoverable-опции с пустым `allowCredentials` (`404` не используется, чтобы не раскрывать существование аккаунта) |
 | `POST /auth/passkeys/login/verify` | `{"clientDataJSON","authenticatorData","signature","credentialId"\|"rawId","userHandle"?,"remember?":bool}` или `{"response":{...},"remember?":bool}` | `200 {"user":{...},"remember":bool}`; ошибка — `401` |
 
-RP ID, имя и разрешённые origin задаются `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGIN` (через запятую можно несколько). По умолчанию `WEBAUTHN_RP_ID=localhost`, а `WEBAUTHN_ORIGIN` берётся из `APP_URL` (`http://localhost:8080`). Для реального браузера WebAuthn требует HTTPS или localhost.
+RP ID, имя и разрешённые origin задаются `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGIN` (через запятую можно несколько). По умолчанию `WEBAUTHN_RP_ID=localhost`, а `WEBAUTHN_ORIGIN` берётся из `APP_URL` (`http://localhost:8080`). `WEBAUTHN_USER_VERIFICATION` по умолчанию `required`: passkey-вход без user verification отклоняется; registration привязан к текущему аутентифицированному пользователю (`userId` challenge сверяется, чужая регистрация удаляется), ошибки наружу обобщены (`Passkey registration failed.`). Для реального браузера WebAuthn требует HTTPS или localhost.
 
 ### API-токены
 
@@ -198,7 +198,7 @@ RP ID, имя и разрешённые origin задаются `WEBAUTHN_RP_ID`
 | `DELETE /api-tokens/{id}` | session + CSRF + ability `api-tokens.manage` | `204`; только свой токен, иначе `404`; только интерактивная сессия |
 | `GET /api/me` | API-токен (`Authorization: Bearer <token>` или `X-API-Key`) + ability `profile.view` | `200 {"user":{...},"token":{...}}`; гость/невалидный токен — `401`, недостаточно прав токена — `403` |
 
-Тело `POST /api-tokens`: `{"name":"...","permissions?":["profile.view"],"expires_in?":3600}`. `permissions` должны быть подмножеством permissions пользователя, а при запросе по API-токену — ещё и подмножеством permissions текущего токена. Пустой список `permissions` или отсутствие поля создают токен **без каких-либо прав** (это не wildcard); чтобы выдать токену все права пользователя, перечислите их явно или укажите `["*"]` для пользователя с wildcard-правами. Управление API-токенами (`GET/POST/DELETE /api-tokens`) по API-токену или remember-me запрещено (`403 session_required`) — требуется интерактивная сессия (повторная аутентификация). Права токена учитываются в `Gate`/`AuthContext` (`profile.view`, `api-tokens.manage`, `admin.access` по роли `admin`); для пользователя без API-токена (`apiTokenPermissions === null`) действует обычная семантика permissions пользователя. `GET /api/me` через обычную сессию возвращает `401 api_token_required`, для сессии используйте `/auth/me`.
+Тело `POST /api-tokens`: `{"name":"...","permissions?":["profile.view"],"expires_in?":3600}`. Если `expires_in` не передан, действует конечный `AUTH_API_TOKEN_TTL` (по умолчанию `2592000` — 30 дней), бессрочные токены по умолчанию не выдаются. `permissions` должны быть подмножеством permissions пользователя, а при запросе по API-токену — ещё и подмножеством permissions текущего токена. Пустой список `permissions` или отсутствие поля создают токен **без каких-либо прав** (это не wildcard); чтобы выдать токену все права пользователя, перечислите их явно или укажите `["*"]` для пользователя с wildcard-правами. Управление API-токенами (`GET/POST/DELETE /api-tokens`) по API-токену или remember-me запрещено (`403 session_required`) — требуется интерактивная сессия (повторная аутентификация). Права токена учитываются в `Gate`/`AuthContext` (`profile.view`, `api-tokens.manage`, `admin.access` по роли `admin`); для пользователя без API-токена (`apiTokenPermissions === null`) действует обычная семантика permissions пользователя. `GET /api/me` через обычную сессию возвращает `401 api_token_required`, для сессии используйте `/auth/me`.
 
 ### Rate limit
 
@@ -275,7 +275,7 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 | `DB_HOST`, `DB_PORT` | `127.0.0.1`, `5432`/`3306` | Хост и порт PostgreSQL/MySQL |
 | `DB_DATABASE` | `storage/database.sqlite` (SQLite), `renesans` (PG/MySQL) | Путь к SQLite или имя базы |
 | `DB_USERNAME`, `DB_PASSWORD` | `renesans`, пусто | Учётные данные PostgreSQL/MySQL |
-| `LOG_CHANNEL`, `LOG_LEVEL`, `LOG_STREAM` | `app`, `debug`, `stderr` | Логгер |
+| `LOG_CHANNEL`, `LOG_LEVEL`, `LOG_STREAM` | `app`, `info` в production / `debug` в dev, `stderr` | Логгер |
 | `MIGRATIONS_TABLE` | `migrations` | Таблица журнала миграций |
 | `MAIL_MAILER` | `smtp` в production, `memory` иначе | `memory`, `smtp`, `null` или `log` (только локальная отладка: логирует токены) |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `no-reply@example.com`, `APP_NAME` | Отправитель |
@@ -289,10 +289,11 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 | `AUTH_ARGON2_MEMORY`, `AUTH_ARGON2_TIME`, `AUTH_ARGON2_THREADS` | `65536`, `4`, `2` | Параметры Argon2id (в тестах снижены до `1024/1/1`) |
 | `AUTH_PASSWORD_*` | `MIN_LENGTH=8`, `MAX_LENGTH=128`, `REQUIRE_UPPERCASE=true`, `REQUIRE_LOWERCASE=true`, `REQUIRE_DIGIT=true`, `REQUIRE_SYMBOL=false`, `FORBID_WHITESPACE=false` | Политика паролей |
 | `AUTH_REMEMBER_COOKIE`, `AUTH_REMEMBER_LIFETIME` | `renesans_remember`, `2592000` | Remember-me |
-| `AUTH_API_TOKEN_PREFIX` | `rnsp_` | Префикс API-токенов |
+| `AUTH_API_TOKEN_PREFIX`, `AUTH_API_TOKEN_TTL` | `rnsp_`, `2592000` | Префикс API-токенов и default TTL (30 дней) |
 | `AUTH_PASSWORD_RESET_TTL`, `AUTH_EMAIL_VERIFICATION_TTL` | `3600`, `86400` | TTL токенов |
 | `AUTH_TWO_FACTOR_ISSUER`, `AUTH_TWO_FACTOR_WINDOW` | `APP_NAME`, `1` | TOTP issuer и окно шагов |
-| `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGIN` | `localhost`, `APP_NAME`, `APP_URL` | Параметры WebAuthn (`WEBAUTHN_ORIGIN` — список origin через запятую) |
+| `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGIN`, `WEBAUTHN_USER_VERIFICATION` | `localhost`, `APP_NAME`, `APP_URL`, `required` | Параметры WebAuthn (`WEBAUTHN_ORIGIN` — список origin через запятую) |
+| `RATE_LIMIT_STORE`, `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB` | `database` в production / `memory` в dev, `127.0.0.1`, `6379`, пусто, `0` | Хранилище rate limit (`memory`, `database`, `redis`) |
 
 Префикс таблиц auth-storage зафиксирован как `app_` в `config/auth.php` и в миграции.
 
@@ -300,7 +301,8 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 
 - В dev/тестах `SESSION_SECURE` можно оставить пустым — `Secure` выключается автоматически для `APP_ENV != production`; в production cookie сессии и remember-me получают `Secure`, `HttpOnly`, `SameSite=Lax`.
 - Для reverse-proxy rate limit по умолчанию доверяет только `REMOTE_ADDR`; добавьте адреса прокси в `auth.rate_limits.trusted_proxies` в `config/auth.php`.
-- Rate limit использует `InMemoryRateLimitStore` (состояние живёт в процессе; для multi-worker production замените на Redis-хранилище). Сессии файловые локальные — для нескольких инстансов используйте общее хранилище/Redis.
+- Rate limit в production по умолчанию использует `DatabaseRateLimitStore` (`app_rate_limit_buckets`, провайдер `RateLimitServiceProvider` из application-bindings), в dev/тестах — `InMemoryRateLimitStore`; для multi-instance можно задать `RATE_LIMIT_STORE=redis`. Сессии файловые локальные — для нескольких инстансов используйте общее хранилище/Redis.
+- `X-Request-Id` принимается только в формате `[A-Za-z0-9._-]{1,128}`; невалидный/слишком длинный ID заменяется новым.
 - `SmtpTransport` требует корутинный контекст (HTTP-запросы и тесты работают в корутинах).
 - Пароль Argon2id по умолчанию — `65536 KiB / 4 / 2`; не снижайте production-значения, тесты переопределяют их через env.
 - `migrate` создаёт `users` и таблицы auth-storage для SQLite, PostgreSQL и MySQL (DDL выбирается по `ConnectionInterface::getDriverName()`); для PG/MySQL задайте `DB_CONNECTION` и параметры подключения.
@@ -318,7 +320,7 @@ docker compose exec -T php php skeleton/bin/console serve --no-watch --address=1
 
 - `about` — версия PHP/Renesans, окружение, установленные `renesans/*` пакеты, провайдеры, расширения PHP, ключевые настройки без секретов и статус кэша конфигурации;
 - `route:list` (`--method=GET`, `--path=/auth`, `--name=...`) — таблица маршрутов из `Router` (для `Closure` выводится файл и строка);
-- `config:cache` / `config:clear` (`--path=FILE`) — сборка/удаление `storage/cache/config.php` (путь задаётся `console.config_cache.path`); `bootstrap.php` подхватывает свежий кэш и игнорирует устаревший, если изменились `config/*.php`; замыкания в конфигурации кэшировать нельзя — команда вернёт понятную ошибку;
+- `config:cache` / `config:clear` (`--path=FILE`) — сборка/удаление `storage/cache/config.json` (путь задаётся `console.config_cache.path` или `ConfigCache::defaultPath()`); кэш хранится как неисполняемый JSON (`format: 2`, права `0600`, проверка владельца/симлинков), `bootstrap.php` подхватывает свежий кэш и игнорирует устаревший, если изменились `config/*.php`/`.env`; старый PHP-кэш `storage/cache/config.php` не читается и удаляется вручную; замыкания и объекты в конфигурации кэшировать нельзя — команда вернёт понятную ошибку;
 - `make:controller`, `make:provider`, `make:middleware`, `make:test`, `make:request`, `make:command` — генерация в `src/...` (namespace и пути задаются в `config/console.php` → `console.generators`), с опциями `--path=`, `--namespace=`, `--force`, `--dry-run` и вложенными namespace (`Admin/UserController`).
 
 ```bash
@@ -352,6 +354,6 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ## Ограничения примера
 
 - Вход не требует подтверждённого email — флаг `email_verified` доступен в профиле; при необходимости добавьте проверку в `AuthController::login`.
-- Plain recovery-коды 2FA возвращаются в `confirm` только если сессия между `enroll` и `confirm` сохранена; при потере сессии коды сгенерируются заново только при повторном enrollment.
+- Plain recovery-коды 2FA возвращаются в `confirm` только если сессия между `enroll` и `confirm` сохранена; при потере сессии `confirm` отклоняется (`409 pending_enrollment_session_required`), 2FA остаётся выключенной до повторного `enroll`.
 - Отозванные API-токены остаются в списке с `revoked_at` (не удаляются физически).
 - Для PostgreSQL/MySQL миграции используют драйвер-специфичный DDL (`SERIAL`/`AUTO_INCREMENT`, `JSON`, `TIMESTAMP`/`DATETIME`, inline индексы MySQL); реальные интеграционные тесты с этими серверами автоматически пропускаются при их недоступности.

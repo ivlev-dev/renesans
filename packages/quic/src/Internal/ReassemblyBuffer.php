@@ -18,14 +18,33 @@ use Renesans\Quic\QuicException;
 final class ReassemblyBuffer
 {
     public const string CONFLICT_MESSAGE = 'Overlapping QUIC stream data conflicts with previously received bytes';
+    public const int DEFAULT_MAX_BYTES = 1_048_576;
+    public const int DEFAULT_MAX_PENDING_CHUNKS = 1024;
+    private const int ERROR_CRYPTO_BUFFER_EXCEEDED = 0x0D;
 
     /**
      * @param array<int, string> $pending
      */
-    public static function append(string &$buffer, array &$pending, int $offset, string $data): string
-    {
+    public static function append(
+        string &$buffer,
+        array &$pending,
+        int $offset,
+        string $data,
+        int $maxBytes = self::DEFAULT_MAX_BYTES,
+        int $maxPendingChunks = self::DEFAULT_MAX_PENDING_CHUNKS,
+    ): string {
         if ($data === '') {
             return '';
+        }
+
+        $dataLength = \strlen($data);
+
+        if ($offset < 0 || $offset > \PHP_INT_MAX - $dataLength || $offset + $dataLength > $maxBytes) {
+            throw new QuicException('QUIC receive buffer limit exceeded', self::ERROR_CRYPTO_BUFFER_EXCEEDED);
+        }
+
+        if (\count($pending) >= $maxPendingChunks) {
+            throw new QuicException('Too many pending QUIC receive fragments', self::ERROR_CRYPTO_BUFFER_EXCEEDED);
         }
 
         $currentLength = \strlen($buffer);

@@ -6,7 +6,10 @@ use_directory_urls: false
 
 validation:
   links:
-    not_found: ignore
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
 
 theme:
   name: material
@@ -85,6 +88,8 @@ nav:
       - Console and CLI: en/console.md
   - Архитектура:
       - Обзор: architecture/overview.md
+      - Границы пакетов и декомпозиция: architecture/package-decomposition.md
+      - Контракт исключений и ошибок: architecture/exception-contract.md
       - HTTP/1.1 и HTTP/2: architecture/http-lifecycle.md
       - Event loop и корутины: architecture/event-loop.md
       - Application и DI: architecture/application-di.md

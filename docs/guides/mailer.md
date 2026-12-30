@@ -1,6 +1,6 @@
 # Почта: MIME, SMTP, DKIM и тестовые транспорты
 
-Пакет: [`renesans/mailer`](../../packages/mailer/README.md). Пространство имён `Renesans\Mailer`.
+Пакет: [`renesans/mailer`](https://github.com/ivlev-dev/renesans/blob/main/packages/mailer/README.md). Пространство имён `Renesans\Mailer`.
 
 ## Быстрый старт
 

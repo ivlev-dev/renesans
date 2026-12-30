@@ -1,5 +1,7 @@
 # renesans/auth-storage
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Базовый пакет SQL-хранилищ долгоживущих auth-сущностей поверх `renesans/database` (`ConnectionInterface`): схема таблиц (`AuthSchema`), `TableNames`, `Dialect` и `AbstractDatabaseStore`. Доменные адаптеры вынесены в отдельные пакеты `renesans/auth-storage-*`, поэтому установка ядра не тянет OAuth2/OIDC/WebAuthn/2FA/rate-limit/auth. Пакет не привязан к конкретному драйверу и работает с SQLite, PostgreSQL и MySQL; совместим с подключением `renesans/orm` (достаточно передать `ConnectionInterface`, включая `EntityManager::getConnection()` или `ConnectionPool`).
 
 ## Установка
@@ -26,7 +28,7 @@ composer require renesans/auth-storage
 
 ## Схема и миграции
 
-`AuthSchema` создаёт и удаляет таблицы идемпотентно (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`; для MySQL индексы объявляются внутри `CREATE TABLE`). Поддерживаются SQLite, PostgreSQL (`pgsql`/`postgres`/`postgresql`) и MySQL (`mysql`/`mariadb`).
+`AuthSchema` создаёт и удаляет таблицы идемпотентно (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`; для MySQL индексы объявляются внутри `CREATE TABLE`). Поддерживаются SQLite, PostgreSQL (`pgsql`/`postgres`/`postgresql`) и MySQL (`mysql`/`mariadb`). `create()` создаёт отсутствующие таблицы/индексы и затем вызывает `upgrade()`; `upgrade()` можно вызывать отдельно на существующей БД.
 
 ```php
 <?php
@@ -38,12 +40,36 @@ use Renesans\Database\ConnectionInterface;
 
 $schema = new AuthSchema('app_'); // префикс необязателен, по умолчанию ''
 $schema->create($connection);     // идемпотентно создаёт таблицы и индексы
+$schema->upgrade($connection);    // идемпотентно добавляет новые таблицы/колонки/индексы в существующую БД
 // $schema->drop($connection);    // идемпотентно удаляет таблицы
 
 // SQL для миграций или ручного выполнения:
 $sqliteStatements = $schema->toSql('sqlite');
 $pgsqlStatements = $schema->statements('pgsql');
 $migrationDown = $schema->dropSql('mysql');
+```
+
+### Upgrade существующей БД (BC/миграция)
+
+Новые объекты схемы (`dpop_jkt` в authorization/access/refresh tokens, `require_pushed_authorization_requests`/`jwks` у клиентов, `email` у email verification, `validator_hash` у `auth_remember_token_consumed`, таблица `auth_remember_token_consumed`, уникальные индексы `auth_password_reset_tokens_user_id_uidx`/`auth_email_verification_tokens_user_id_uidx` и обычные индексы) создаются/добавляются только после `AuthSchema::create()` или `AuthSchema::upgrade()` на существующей БД. **До миграции** OAuth2-клиенты/коды/токены и email-токены читаются fail-closed (отсутствующая обязательная колонка даёт `null`/удаление строки или исключение store); после `upgrade()` legacy-строки читаются со значениями по умолчанию (`null`/`false`/`[]`).
+
+Поведение `upgrade()` при дублях в уникальных индексах:
+
+- по умолчанию (`$deduplicateUniqueIndexes = false`) данные **не удаляются**: при наличии дублей `(user_id)` уникальный индекс не создаётся, а в `onWarning` (или `error_log`) отправляется предупреждение с именем таблицы/индекса; повторите `upgrade()` после ручного разрешения дублей;
+- явный opt-in `upgrade($connection, deduplicateUniqueIndexes: true, onWarning: fn (string $m) => $logger->warning($m))` удаляет старые дубли, оставляя по одной строке на значение (самая поздняя по `expires_at DESC, created_at DESC`), и создаёт уникальный индекс; количество удалённых строк сообщается в `onWarning`/`error_log`.
+- `upgrade()` идемпотентен: повторный вызов не падает и не меняет уже созданные объекты; отсутствующие таблицы создаются как в `create()`.
+
+Рекомендуемая миграция существующей БД:
+
+```php
+$schema = new AuthSchema('app_');
+$schema->upgrade(
+    $connection,
+    deduplicateUniqueIndexes: false,
+    onWarning: static function (string $message) use ($logger): void {
+        $logger->warning($message);
+    },
+);
 ```
 
 Правила префикса: пустая строка либо `[A-Za-z_][A-Za-z0-9_]*`, не длиннее 16 символов, чтобы имена индексов укладывались в лимиты PostgreSQL (63) и MySQL (64). Все store-классы принимают тот же `$tablePrefix` вторым аргументом конструктора и не смешивают данные разных префиксов.
@@ -76,6 +102,7 @@ final class AuthStorageMigration extends AbstractMigration
     public function up(ConnectionInterface $connection): void
     {
         $this->schema->create($connection);
+        $this->schema->upgrade($connection);
     }
 
     public function down(ConnectionInterface $connection): void
@@ -93,6 +120,8 @@ final class AuthStorageMigration extends AbstractMigration
 | `oauth2_authorization_codes` | Коды авторизации | PK `code_hash`; индексы `client_id`, `expires_at` |
 | `oauth2_access_tokens` | Access tokens | PK `token_hash`; индексы `client_id`, `user_id`, `family_id`, `expires_at` |
 | `oauth2_refresh_tokens` | Refresh tokens и семейства | PK `token_hash`; индексы `client_id`, `user_id`, `family_id`, `parent_token_hash`, `expires_at` |
+| — новые колонки | `oauth2_clients.require_pushed_authorization_requests` (nullable `SMALLINT`), `oauth2_clients.jwks` (nullable `TEXT`), `oauth2_authorization_codes/oauth2_access_tokens/oauth2_refresh_tokens.dpop_jkt` (nullable `VARCHAR(255)`) | добавляются через `upgrade()` |
+| — новые/уникальные индексы | `auth_password_reset_tokens_user_id_uidx`, `auth_email_verification_tokens_user_id_uidx` (UNIQUE по `user_id`) | создаются через `upgrade()` с проверкой дублей |
 | `webauthn_credentials` | Passkey/WebAuthn credentials | PK `credential_id`; индекс `user_id` |
 | `webauthn_challenges` | WebAuthn challenges | PK `challenge_hash`; индексы `expires_at`, `user_id` |
 | `two_factor_users` | 2FA секреты, pending-секреты/коды, флаг enabled | PK `user_id` |
@@ -100,10 +129,10 @@ final class AuthStorageMigration extends AbstractMigration
 | `two_factor_time_steps` | Зарезервированные TOTP/HOTP шаги | PK `(time_key, step)`; индекс `expires_at` |
 | `two_factor_time_step_state` | Последний использованный шаг по ключу | PK `time_key` |
 | `auth_remember_tokens` | Remember-me токены | PK `selector`; индексы `user_id`, `expires_at` |
-| `auth_remember_token_consumed` | Tombstone использованных remember-me selector для reuse detection | PK `selector`; индексы `user_id`, `expires_at` |
+| `auth_remember_token_consumed` | Tombstone использованных remember-me selector для reuse detection | PK `selector`; индексы `user_id`, `expires_at`; nullable `validator_hash` (`VARCHAR(255)`) |
 | `auth_api_tokens` | API-токены | PK `id`; индексы `user_id`, `token_hash`, `expires_at` |
 | `auth_password_reset_tokens` | Токены сброса пароля | PK `token_hash`; индексы `user_id`, `expires_at` |
-| `auth_email_verification_tokens` | Токены подтверждения email | PK `token_hash`; индексы `user_id`, `expires_at` |
+| `auth_email_verification_tokens` | Токены подтверждения email | PK `token_hash`; индексы `user_id`, `expires_at`, nullable-колонка `email` (`VARCHAR(255)`), UNIQUE-индекс по `user_id` |
 | `oauth2_client_states` | OAuth2 client authorization state | PK `state_hash` (SHA-256 состояния); индекс `expires_at` |
 | `oauth2_client_tokens` | OAuth2 client tokens по ключу | PK `token_key`; индекс `expires_at` (nullable) |
 | `oidc_client_states` | OIDC authorization state | PK `state_hash`; индекс `expires_at` |

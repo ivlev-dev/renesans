@@ -16,6 +16,7 @@ use Renesans\Server\Exception\ServerException;
 use Renesans\Server\Internal\AcceptFailureClassifier;
 use Renesans\Server\Internal\AcceptFailureKind;
 use Renesans\Server\Internal\AcceptFailurePolicy;
+use Renesans\Server\Internal\BufferBudget;
 use Renesans\Server\Internal\TlsHandshake;
 
 use function Renesans\Coroutine\await;
@@ -66,6 +67,8 @@ final class TcpServer
     private string $host = '';
 
     private int $port = 0;
+
+    private ?BufferBudget $bufferBudget = null;
 
     public function __construct(string $address = '127.0.0.1:0', ?ServerOptions $options = null, ?EventLoop $loop = null)
     {
@@ -169,9 +172,12 @@ final class TcpServer
         $this->boundAddress = $bound;
         [$this->host, $this->port] = self::parseBoundAddress($bound);
         $this->running = true;
+        $this->forceCloseTimer?->cancel();
+        $this->forceCloseTimer = null;
         $this->acceptBackoffTimer?->cancel();
         $this->acceptBackoffTimer = null;
         $this->acceptFailurePolicy->recordSuccess();
+        $this->bufferBudget = new BufferBudget($this->options->maxTotalReadBufferBytes);
         $this->acceptWatcher = $this->loop->onReadable($server, $this->accept(...));
     }
 
@@ -297,7 +303,9 @@ final class TcpServer
 
     public function reloadTlsCertificates(?TlsOptions $tls = null): void
     {
-        if (!$this->running || !\is_resource($this->server)) {
+        $server = $this->server;
+
+        if (!$this->running || !\is_resource($server)) {
             throw new ServerException('Server is not running');
         }
 
@@ -308,8 +316,14 @@ final class TcpServer
         }
 
         $this->validateTlsFiles($next);
-        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
-        $result = @\stream_context_set_option($this->server, ['ssl' => self::buildSslOptions($next)]);
+        $sslOptions = ['ssl' => self::buildSslOptions($next)];
+
+        if (\function_exists('stream_context_set_options')) {
+            $result = self::quietBool(fn (): bool => \stream_context_set_options($server, $sslOptions));
+        } else {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
+            $result = @\stream_context_set_option($server, $sslOptions);
+        }
 
         if (!$result) {
             throw new ServerException('Failed to reload TLS certificates');
@@ -404,6 +418,7 @@ final class TcpServer
                 \is_string($localName) ? $localName : '',
                 $this->options,
                 $this->loop,
+                bufferBudget: $this->bufferBudget,
             );
             $this->connections[$id] = $connection;
             $this->spawnConnectionHandler($connection, $id);
@@ -465,7 +480,11 @@ final class TcpServer
         $handler = $this->acceptErrorHandler;
 
         if ($handler !== null) {
-            $handler($error);
+            try {
+                $handler($error);
+            } catch (\Throwable $handlerError) {
+                \error_log('Accept error handler failed: ' . $handlerError->getMessage());
+            }
 
             return;
         }
@@ -507,9 +526,10 @@ final class TcpServer
             });
         }
 
-        $handshake->watcher = $this->loop->onReadable($stream, function () use ($id): void {
+        $continue = function () use ($id): void {
             $this->continueTlsHandshake($id);
-        });
+        };
+        $handshake->watcher = $this->loop->onStream($stream, $continue, $continue);
     }
 
     private function continueTlsHandshake(int $id): void
@@ -570,6 +590,7 @@ final class TcpServer
             $protocol,
             $alpn,
             $cipher,
+            $this->bufferBudget,
         );
         $this->connections[$id] = $connection;
         $this->spawnConnectionHandler($connection, $id);
@@ -683,6 +704,65 @@ final class TcpServer
 
         if (!\is_file($key) || !\is_readable($key)) {
             throw new ServerException('TLS key file is not readable: ' . $key);
+        }
+
+        if (!\extension_loaded('openssl') || !\function_exists('openssl_x509_read')) {
+            throw new ServerException('TLS requires the OpenSSL extension');
+        }
+
+        $certPem = self::quietStringOrFalse(fn (): string|false => \file_get_contents($tls->localCert));
+        if (!\is_string($certPem)) {
+            throw new ServerException('TLS certificate file is not readable: ' . $tls->localCert);
+        }
+
+        $keyPem = $tls->localKey !== null ? self::quietStringOrFalse(fn (): string|false => \file_get_contents($key)) : $certPem;
+        if (!\is_string($keyPem)) {
+            throw new ServerException('TLS key file is not readable: ' . $key);
+        }
+
+        while (\openssl_error_string() !== false) {
+        }
+
+        $certificate = self::quietOpenSslCertificate(fn (): \OpenSSLCertificate|false => \openssl_x509_read($certPem));
+        if ($certificate === false) {
+            $this->clearOpenSslErrors();
+            throw new ServerException('TLS certificate is invalid: ' . $tls->localCert);
+        }
+
+        $privateKey = self::quietOpenSslPrivateKey(fn (): \OpenSSLAsymmetricKey|false => \openssl_pkey_get_private($keyPem, $tls->passphrase));
+
+        if ($privateKey === false && $tls->localKey === null) {
+            $block = self::extractPrivateKeyBlock($keyPem);
+            if ($block !== null) {
+                $privateKey = self::quietOpenSslPrivateKey(fn (): \OpenSSLAsymmetricKey|false => \openssl_pkey_get_private($block, $tls->passphrase));
+            }
+        }
+
+        if ($privateKey === false) {
+            $this->clearOpenSslErrors();
+            throw new ServerException('TLS key is invalid or passphrase is wrong: ' . $key);
+        }
+
+        if (!self::quietBool(fn (): bool => \openssl_x509_check_private_key($certificate, $privateKey))) {
+            $this->clearOpenSslErrors();
+            throw new ServerException('TLS certificate and private key do not match');
+        }
+
+        $this->clearOpenSslErrors();
+    }
+
+    private static function extractPrivateKeyBlock(string $pem): ?string
+    {
+        if (\preg_match('/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----/s', $pem, $matches) !== 1) {
+            return null;
+        }
+
+        return $matches[0];
+    }
+
+    private function clearOpenSslErrors(): void
+    {
+        while (\openssl_error_string() !== false) {
         }
     }
 
@@ -818,5 +898,63 @@ final class TcpServer
         }
 
         return [\substr($bound, 0, $separator), (int) \substr($bound, $separator + 1)];
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietOpenSslCertificate(callable $operation): \OpenSSLCertificate|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return $result instanceof \OpenSSLCertificate ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietOpenSslPrivateKey(callable $operation): \OpenSSLAsymmetricKey|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return $result instanceof \OpenSSLAsymmetricKey ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietStringOrFalse(callable $operation): string|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_string($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

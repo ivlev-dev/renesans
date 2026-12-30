@@ -144,15 +144,18 @@ final class TransferTransaction
         string $destination,
         array $sourceTree,
     ): void {
-        try {
-            $this->backend->delete($source);
-        } catch (Throwable $exception) {
-            if (!$this->restoreSourceFromStaging($source, $staging, $sourceTree)) {
+        $backup = null;
+
+        if ($this->backend->stat($destination) !== null) {
+            $backup = $this->temporaryPath($destination);
+
+            try {
+                $this->backend->copy($destination, $backup, true);
+            } catch (Throwable $exception) {
+                $this->cleanup($backup);
+                $this->cleanup($staging);
                 throw $exception;
             }
-
-            $this->cleanup($staging);
-            throw $exception;
         }
 
         try {
@@ -162,13 +165,34 @@ final class TransferTransaction
                 throw new RuntimeException('Destination commit verification failed');
             }
         } catch (Throwable $exception) {
-            if (!$this->restoreSourceFromStaging($source, $staging, $sourceTree)) {
-                throw $exception;
-            }
-
             $this->cleanup($staging);
+            $this->cleanup($backup);
+            $this->restoreSource($source, $destination, $sourceTree);
             throw $exception;
         }
+
+        try {
+            $this->backend->delete($source);
+        } catch (Throwable $exception) {
+            try {
+                $this->backend->copy($destination, $source, true);
+            } catch (Throwable) {
+                \error_clear_last();
+            }
+
+            if ($backup !== null && $this->backend->stat($backup) !== null) {
+                try {
+                    $this->atomicBackend()->replace($backup, $destination);
+                } catch (Throwable) {
+                    \error_clear_last();
+                }
+            }
+
+            $this->cleanup($backup);
+            throw $exception;
+        }
+
+        $this->cleanup($backup);
     }
 
     /**
@@ -202,38 +226,6 @@ final class TransferTransaction
         }
 
         $this->rollbackDestination($backup, $destination);
-    }
-
-    /**
-     * @param list<DavResource> $sourceTree
-     */
-    private function restoreSourceFromStaging(string $source, string $staging, array $sourceTree): bool
-    {
-        if ($this->sourceIntact($sourceTree)) {
-            return true;
-        }
-
-        try {
-            if ($this->backend->stat($source) !== null) {
-                $this->backend->delete($source);
-            }
-        } catch (Throwable) {
-            if ($this->backend->stat($source) !== null) {
-                return false;
-            }
-        }
-
-        if ($this->backend->stat($staging) === null) {
-            return $this->backend->stat($source) !== null;
-        }
-
-        try {
-            $this->backend->copy($staging, $source, true);
-        } catch (Throwable) {
-            return $this->backend->stat($source) !== null;
-        }
-
-        return $this->backend->stat($source) !== null;
     }
 
     /**
@@ -299,6 +291,7 @@ final class TransferTransaction
                 $this->backend->delete($destination);
             }
         } catch (Throwable) {
+            \error_clear_last();
         }
 
         if ($backup === null) {
@@ -310,6 +303,7 @@ final class TransferTransaction
                 $this->backend->move($backup, $destination);
             }
         } catch (Throwable) {
+            \error_clear_last();
         }
     }
 
@@ -335,13 +329,18 @@ final class TransferTransaction
         throw new RuntimeException('Unable to allocate temporary transfer path');
     }
 
-    private function cleanup(string $path): void
+    private function cleanup(?string $path): void
     {
+        if ($path === null) {
+            return;
+        }
+
         try {
             if ($this->backend->stat($path) !== null) {
                 $this->backend->delete($path);
             }
         } catch (Throwable) {
+            \error_clear_last();
         }
     }
 }

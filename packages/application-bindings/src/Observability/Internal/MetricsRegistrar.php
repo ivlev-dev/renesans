@@ -12,6 +12,7 @@ use Renesans\Observability\Metrics\MetricsMiddlewareOptions;
 use Renesans\Observability\Metrics\MetricsRegistry;
 use Renesans\Observability\Metrics\PathNormalizer;
 use Renesans\Observability\Metrics\PrometheusHandler;
+use Renesans\Observability\Security\EndpointAccessPolicy;
 use Throwable;
 
 /**
@@ -23,10 +24,16 @@ final class MetricsRegistrar
     {
         ContainerHelper::registerSingleton($app, MetricsRegistry::class, static fn (): MetricsRegistry => new MetricsRegistry());
         ContainerHelper::registerSingleton($app, MetricsHandler::class, static function () use ($app): MetricsHandler {
-            return new MetricsHandler(ContainerHelper::resolve($app, MetricsRegistry::class, MetricsRegistry::class));
+            $registry = ContainerHelper::resolve($app, MetricsRegistry::class, MetricsRegistry::class);
+            $policy = ContainerHelper::resolve($app, EndpointAccessPolicy::class, EndpointAccessPolicy::class);
+
+            return new MetricsHandler($registry, $policy);
         });
         ContainerHelper::registerSingleton($app, PrometheusHandler::class, static function () use ($app): PrometheusHandler {
-            return new PrometheusHandler(ContainerHelper::resolve($app, MetricsRegistry::class, MetricsRegistry::class));
+            $registry = ContainerHelper::resolve($app, MetricsRegistry::class, MetricsRegistry::class);
+            $policy = ContainerHelper::resolve($app, EndpointAccessPolicy::class, EndpointAccessPolicy::class);
+
+            return new PrometheusHandler($registry, $policy);
         });
         ContainerHelper::registerSingleton(
             $app,

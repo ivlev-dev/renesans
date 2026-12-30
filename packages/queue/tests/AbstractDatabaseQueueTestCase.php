@@ -209,6 +209,7 @@ abstract class AbstractDatabaseQueueTestCase extends QueueTestCase
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
                     'application_name' => 'renesans-queue-tests',
+                    'sslmode' => 'disable',
                 ],
             );
         }
@@ -223,6 +224,8 @@ abstract class AbstractDatabaseQueueTestCase extends QueueTestCase
             [
                 'connect_timeout' => 2.0,
                 'request_timeout' => 5.0,
+                'sslmode' => 'disable',
+                'allow_public_key_retrieval' => true,
             ],
         );
     }

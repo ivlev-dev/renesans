@@ -77,8 +77,8 @@ final class RecoveryCodeTest extends TestCase
         foreach ($result->hashedCodes as $index => $hash) {
             self::assertNotSame($result->plainCodes[$index], $hash);
             self::assertNotSame($manager->normalize($result->plainCodes[$index]), $hash);
-            self::assertStringStartsWith('$argon2id$', $hash);
-            self::assertTrue($hasher->verify($manager->normalize($result->plainCodes[$index]), $hash));
+            self::assertStringStartsWith('r1$', $hash);
+            self::assertSame($index, $manager->verify($result->plainCodes[$index], $result->hashedCodes));
         }
     }
 

@@ -16,6 +16,12 @@
         "renesans/oauth2-client": "^0.1.0",
         "renesans/oauth2-server": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Oidc\\": "src/"

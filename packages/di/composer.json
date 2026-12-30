@@ -10,6 +10,9 @@
         "renesans/event-loop": "^0.1.0",
         "renesans/reflection": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\DI\\": "src/"

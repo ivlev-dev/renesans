@@ -217,7 +217,7 @@ final class RefreshAndClientCredentialsTest extends OAuthTestCase
             'grant_type' => 'client_credentials',
         ], 'service', 'service-secret'));
         self::assertSame(200, $defaultScope->getStatusCode());
-        self::assertSame('read write admin', $this->decodeJson($defaultScope)['scope']);
+        self::assertSame('', $this->decodeJson($defaultScope)['scope']);
 
         $exceeds = $token->handle($this->tokenRequest([
             'grant_type' => 'client_credentials',

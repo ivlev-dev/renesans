@@ -242,12 +242,16 @@ final class MetricValidator
 
     public static function escapeHelp(string $help): string
     {
-        return strtr($help, ['\\' => '\\\\', "\n" => '\\n']);
+        $escaped = strtr($help, ['\\' => '\\\\', "\n" => '\\n']);
+
+        return preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', ' ', $escaped) ?? $escaped;
     }
 
     public static function escapeLabelValue(string $value): string
     {
-        return strtr($value, ['\\' => '\\\\', '"' => '\\"', "\n" => '\\n']);
+        $escaped = strtr($value, ['\\' => '\\\\', '"' => '\\"', "\n" => '\\n']);
+
+        return preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', ' ', $escaped) ?? $escaped;
     }
 
     /**

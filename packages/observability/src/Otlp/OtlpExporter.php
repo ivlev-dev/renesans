@@ -54,10 +54,10 @@ final class OtlpExporter
         ?OtlpExporterOptions $options = null,
     ) {
         $this->options = $options ?? new OtlpExporterOptions();
-        $this->client = $client ?? new HttpClient(new HttpClientOptions(
+        $this->client = $client ?? new HttpClient((new HttpClientOptions(
             connectTimeout: $this->options->timeout,
             requestTimeout: $this->options->timeout,
-        ));
+        ))->withRedirectsDisabled());
     }
 
     public function getOptions(): OtlpExporterOptions

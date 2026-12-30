@@ -27,6 +27,8 @@ final class OidcIdTokenProvider implements IdTokenProviderInterface
             $extraClaims['cnf'] = ['jkt' => $dpopJkt];
         }
 
+        $rawCode = $context['code'] ?? null;
+
         return $this->issuer->issue(
             subject: $code->userId,
             clientId: $code->clientId,
@@ -35,6 +37,7 @@ final class OidcIdTokenProvider implements IdTokenProviderInterface
             accessToken: $accessToken,
             authTime: $code->authTime,
             extraClaims: $extraClaims,
+            code: is_string($rawCode) ? $rawCode : null,
         );
     }
 
@@ -55,6 +58,7 @@ final class OidcIdTokenProvider implements IdTokenProviderInterface
             clientId: $refreshToken->clientId,
             scopes: $refreshToken->scopes->toArray(),
             accessToken: $accessToken,
+            authTime: $refreshToken->authTime ?? $refreshToken->createdAt,
             extraClaims: $extraClaims,
         );
     }

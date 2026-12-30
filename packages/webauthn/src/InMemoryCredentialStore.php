@@ -7,7 +7,7 @@ namespace Renesans\WebAuthn;
 use Closure;
 use InvalidArgumentException;
 
-final class InMemoryCredentialStore implements CredentialStoreInterface
+final class InMemoryCredentialStore implements AtomicCredentialStoreInterface
 {
     /**
      * @var array<string, Credential>
@@ -53,6 +53,17 @@ final class InMemoryCredentialStore implements CredentialStoreInterface
 
         $this->credentials[$credentialId] = $credential;
         $this->credentialsByUser[$credential->userId][$credentialId] = true;
+    }
+
+    public function saveIfAbsent(Credential $credential): bool
+    {
+        if (isset($this->credentials[$credential->credentialId])) {
+            return false;
+        }
+
+        $this->save($credential);
+
+        return true;
     }
 
     public function findByCredentialId(string $credentialId): ?Credential

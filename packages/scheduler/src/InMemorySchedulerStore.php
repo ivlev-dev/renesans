@@ -7,7 +7,7 @@ namespace Renesans\Scheduler;
 use Renesans\Scheduler\Exception\InvalidSchedulerException;
 use Renesans\Scheduler\Exception\SchedulerStoreException;
 
-final class InMemorySchedulerStore implements SchedulerStoreInterface
+final class InMemorySchedulerStore implements SchedulerStoreInterface, SchedulerLockRenewalInterface
 {
     /** @var array<string, int> */
     private array $lastRuns = [];
@@ -66,6 +66,26 @@ final class InMemorySchedulerStore implements SchedulerStoreInterface
         }
 
         $this->lockOwners[$taskName] = $owner;
+        $this->lockExpirations[$taskName] = $now + $ttlSeconds;
+
+        return true;
+    }
+
+    public function renewLock(string $taskName, string $owner, int $ttlSeconds): bool
+    {
+        $this->assertTaskName($taskName);
+        $this->assertOwner($owner);
+        $this->assertTtl($ttlSeconds);
+        $now = $this->now();
+
+        if (isset($this->lockExpirations[$taskName])) {
+            $this->purgeExpiredLock($taskName, $now);
+        }
+
+        if (($this->lockOwners[$taskName] ?? null) !== $owner) {
+            return false;
+        }
+
         $this->lockExpirations[$taskName] = $now + $ttlSeconds;
 
         return true;

@@ -21,10 +21,20 @@ final class RecoveryCodeManager
         '-' => '',
     ];
 
+    private const string HASH_PREFIX = 'r1$';
+
+    private readonly ?string $pepper;
+
     public function __construct(
         private readonly PasswordHasher $hasher,
         private readonly RecoveryCodeOptions $options = new RecoveryCodeOptions(),
+        ?string $pepper = null,
     ) {
+        $this->pepper = $pepper ?? $options->pepper;
+
+        if ($this->pepper !== null && trim($this->pepper) === '') {
+            throw new InvalidArgumentException('Recovery code pepper must not be empty.');
+        }
     }
 
     public function options(): RecoveryCodeOptions
@@ -55,7 +65,7 @@ final class RecoveryCodeManager
 
             $plain = implode('-', str_split($characters, $chunkLength));
             $plainCodes[] = $plain;
-            $hashedCodes[] = $this->hasher->hash($characters);
+            $hashedCodes[] = $this->hashCode($characters);
         }
 
         return new RecoveryCodesResult($plainCodes, $hashedCodes);
@@ -81,17 +91,13 @@ final class RecoveryCodeManager
             return null;
         }
 
-        $matchedIndex = null;
-
         foreach ($hashedCodes as $index => $hash) {
-            $matched = $this->hasher->verify($normalized, $hash);
-
-            if ($matched && $matchedIndex === null) {
-                $matchedIndex = $index;
+            if ($this->verifyHash($normalized, $hash)) {
+                return $index;
             }
         }
 
-        return $matchedIndex;
+        return null;
     }
 
     /**
@@ -112,5 +118,38 @@ final class RecoveryCodeManager
         array_splice($remaining, $matchedIndex, 1);
 
         return $remaining;
+    }
+
+    private function hashCode(string $normalized): string
+    {
+        $salt = random_bytes(16);
+
+        return self::HASH_PREFIX . bin2hex($salt) . '$' . $this->digest($normalized, $salt);
+    }
+
+    private function verifyHash(string $normalized, string $hash): bool
+    {
+        if (str_starts_with($hash, self::HASH_PREFIX)) {
+            $parts = explode('$', $hash, 3);
+
+            if (count($parts) !== 3 || strlen($parts[1]) !== 32) {
+                return false;
+            }
+
+            $salt = hex2bin($parts[1]);
+
+            if ($salt === false) {
+                return false;
+            }
+
+            return hash_equals($this->digest($normalized, $salt), $parts[2]);
+        }
+
+        return $this->hasher->verify($normalized, $hash);
+    }
+
+    private function digest(string $normalized, string $salt): string
+    {
+        return hash_hmac('sha256', $salt . ':' . $normalized, $this->pepper ?? 'renesans-recovery-code-v1');
     }
 }

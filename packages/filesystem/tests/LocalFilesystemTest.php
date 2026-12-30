@@ -90,6 +90,19 @@ final class LocalFilesystemTest extends TestCase
         self::assertSame(0640, fileperms($this->root . '/custom.txt') & 0777);
     }
 
+    public function testWriteStreamExclusiveNeverOverwritesExistingFilesOrDirectories(): void
+    {
+        $filesystem = new LocalFilesystem($this->root);
+
+        self::assertTrue($filesystem->writeStreamExclusive('exclusive.txt', new Stream('first')));
+        self::assertFalse($filesystem->writeStreamExclusive('exclusive.txt', new Stream('second')));
+        self::assertSame('first', $filesystem->get('exclusive.txt'));
+
+        $filesystem->makeDirectory('exclusive-dir.txt');
+        self::assertFalse($filesystem->writeStreamExclusive('exclusive-dir.txt', new Stream('x')));
+        self::assertTrue($filesystem->exists('exclusive-dir.txt'));
+    }
+
     public function testDirectoriesAndListing(): void
     {
         $filesystem = new LocalFilesystem($this->root);

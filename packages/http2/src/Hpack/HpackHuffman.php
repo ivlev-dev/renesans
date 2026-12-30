@@ -91,7 +91,7 @@ final class HpackHuffman
 
     private const int DECODE_CACHE_LIMIT = 1024;
 
-    private const int DECODE_CACHE_MAX_INPUT = 4096;
+    public const int DECODE_CACHE_MAX_INPUT = 4096;
 
     private const int DECODE_CACHE_MAX_BYTES = 524288;
 
@@ -147,22 +147,73 @@ final class HpackHuffman
         }
 
         $cacheable = $dataLength <= self::DECODE_CACHE_MAX_INPUT;
-        $cacheKey = $cacheable ? "\0" . $data : '';
 
         if ($cacheable) {
-            $cached = self::$decodeCache[$cacheKey] ?? null;
+            $cached = self::$decodeCache[$data] ?? null;
             if ($cached !== null) {
                 return $cached;
             }
         }
 
+        $output = self::decodeBytes($data, 0, $dataLength);
+
+        if ($cacheable) {
+            $entryBytes = $dataLength + \strlen($output);
+
+            if ($entryBytes <= self::DECODE_CACHE_MAX_BYTES) {
+                while (
+                    self::$decodeCache !== []
+                    && (
+                        \count(self::$decodeCache) >= self::DECODE_CACHE_LIMIT
+                        || self::$decodeCacheBytes + $entryBytes > self::DECODE_CACHE_MAX_BYTES
+                    )
+                ) {
+                    foreach (self::$decodeCache as $oldKey => $oldValue) {
+                        self::$decodeCacheBytes -= \strlen((string) $oldKey) + \strlen($oldValue);
+                        unset(self::$decodeCache[$oldKey]);
+
+                        break;
+                    }
+                }
+
+                if (self::$decodeCacheBytes < 0) {
+                    self::$decodeCacheBytes = 0;
+                }
+
+                self::$decodeCache[$data] = $output;
+                self::$decodeCacheBytes += $entryBytes;
+            }
+        }
+
+        return $output;
+    }
+
+    public static function decodeSlice(string $data, int $offset, int $length): string
+    {
+        if ($length === 0) {
+            return '';
+        }
+        if ($offset < 0 || $length < 0 || $offset + $length > \strlen($data)) {
+            throw new \InvalidArgumentException('Huffman slice is out of range');
+        }
+
+        if ($length <= self::DECODE_CACHE_MAX_INPUT) {
+            return self::decode(\substr($data, $offset, $length));
+        }
+
+        return self::decodeBytes($data, $offset, $length);
+    }
+
+    private static function decodeBytes(string $data, int $offset, int $length): string
+    {
         $table = self::$byteTable ?? self::init();
         $emitList = self::$emitList;
         $node = 0;
         $output = '';
+        $end = $offset + $length;
 
-        for ($i = 0; $i < $dataLength; $i++) {
-            $entry = $table[($node << 8) | ord($data[$i])];
+        for ($i = $offset; $i < $end; $i++) {
+            $entry = $table[($node << 8) | \ord($data[$i])];
             $node = $entry & 0x3FF;
 
             if ($node > 512) {
@@ -178,34 +229,6 @@ final class HpackHuffman
 
         if ($node !== 0 && !isset(self::$paddingNodes[$node])) {
             throw new CompressionException('Invalid Huffman padding');
-        }
-
-        if ($cacheable) {
-            $entryBytes = $dataLength + \strlen($output);
-
-            if ($entryBytes <= self::DECODE_CACHE_MAX_BYTES) {
-                while (
-                    self::$decodeCache !== []
-                    && (
-                        \count(self::$decodeCache) >= self::DECODE_CACHE_LIMIT
-                        || self::$decodeCacheBytes + $entryBytes > self::DECODE_CACHE_MAX_BYTES
-                    )
-                ) {
-                    foreach (self::$decodeCache as $oldKey => $oldValue) {
-                        self::$decodeCacheBytes -= (\strlen($oldKey) - 1) + \strlen($oldValue);
-                        unset(self::$decodeCache[$oldKey]);
-
-                        break;
-                    }
-                }
-
-                if (self::$decodeCacheBytes < 0) {
-                    self::$decodeCacheBytes = 0;
-                }
-
-                self::$decodeCache[$cacheKey] = $output;
-                self::$decodeCacheBytes += $entryBytes;
-            }
         }
 
         return $output;

@@ -12,23 +12,32 @@ use Renesans\MongoDb\MongoClient;
 use Renesans\MongoDb\Odm\Exception\OdmException;
 use Renesans\MongoDb\Odm\Internal\DocumentMapper;
 use Renesans\MongoDb\Odm\Internal\ManagedState;
+use WeakMap;
+use WeakReference;
 
 final class DocumentManager
 {
+    private const IDENTITY_MAP_MIN_PRUNE = 64;
+
     private readonly MetadataFactory $factory;
 
     private readonly DocumentMapper $mapper;
 
     private readonly Database $database;
 
-    /** @var array<string, object> */
+    /** @var array<string, WeakReference<object>> */
     private array $identity = [];
+
+    private int $identityPruneThreshold = self::IDENTITY_MAP_MIN_PRUNE;
 
     /** @var \WeakMap<object, string> */
     private \WeakMap $documentKeys;
 
-    /** @var array<int, ManagedState> */
-    private array $states = [];
+    /** @var \WeakMap<object, ManagedState> */
+    private \WeakMap $states;
+
+    /** @var array<int, object> */
+    private array $pendingDocuments = [];
 
     /** @var array<string, ReflectionClass<object>> */
     private array $reflections = [];
@@ -38,6 +47,9 @@ final class DocumentManager
 
     /** @var array<string, Collection> */
     private array $collections = [];
+
+    /** @var array<string, array{ids: array<string, mixed>, slots: list<array{document: object, metadata: ClassMetadata, property: string, many: bool, keys: list<string>}>}> */
+    private array $pendingReferences = [];
 
     public function __construct(
         private readonly MongoClient $client,
@@ -51,7 +63,8 @@ final class DocumentManager
         $this->factory = $factory ?? new MetadataFactory();
         $this->mapper = new DocumentMapper($this->factory);
         $this->database = $client->selectDatabase($databaseName);
-        $this->documentKeys = new \WeakMap();
+        $this->documentKeys = new WeakMap();
+        $this->states = new WeakMap();
     }
 
     public function getClient(): MongoClient
@@ -81,16 +94,21 @@ final class DocumentManager
             ? $id
             : $this->mapper->normalizeIdForQuery($metadata, $id);
         $identityKey = $this->identityKey($metadata, $queryId);
-        if ($identityKey !== null && isset($this->identity[$identityKey])) {
-            return $this->identity[$identityKey];
+        $existing = $identityKey !== null ? $this->lookupIdentity($identityKey) : null;
+
+        if ($existing !== null) {
+            return $existing;
         }
 
         $raw = $this->collection($metadata)->findOne(['_id' => $queryId]);
+
         if ($raw === null) {
             return null;
         }
 
-        return $this->hydrate($metadata, $raw);
+        $documents = $this->hydrateMany($metadata, [$raw]);
+
+        return $documents[0] ?? null;
     }
 
     /**
@@ -100,13 +118,8 @@ final class DocumentManager
     {
         $metadata = $this->factory->getMetadata($class);
         $cursor = $this->collection($metadata)->find([], []);
-        $documents = [];
 
-        foreach ($cursor->toArray() as $raw) {
-            $documents[] = $this->hydrate($metadata, $raw);
-        }
-
-        return $documents;
+        return $this->hydrateMany($metadata, $cursor->toArray());
     }
 
     /**
@@ -138,13 +151,8 @@ final class DocumentManager
         }
 
         $cursor = $this->collection($metadata)->find($filter, $options);
-        $documents = [];
 
-        foreach ($cursor->toArray() as $raw) {
-            $documents[] = $this->hydrate($metadata, $raw);
-        }
-
-        return $documents;
+        return $this->hydrateMany($metadata, $cursor->toArray());
     }
 
     /**
@@ -160,7 +168,9 @@ final class DocumentManager
             return null;
         }
 
-        return $this->hydrate($metadata, $raw);
+        $documents = $this->hydrateMany($metadata, [$raw]);
+
+        return $documents[0] ?? null;
     }
 
     /**
@@ -177,14 +187,15 @@ final class DocumentManager
     public function persist(object $document): void
     {
         $metadata = $this->factory->getMetadata($document::class);
-        $objectId = spl_object_id($document);
+        $state = $this->states[$document] ?? null;
 
-        if (isset($this->states[$objectId]) && $this->states[$objectId]->document === $document) {
-            $state = $this->states[$objectId];
+        if ($state !== null) {
             if ($state->removed) {
                 $state->removed = false;
+
                 if (!$state->isNew) {
                     $id = $this->mapper->readProperty($document, $metadata, $metadata->idProperty);
+
                     if ($id['initialized'] && $id['value'] !== null) {
                         $this->registerIdentity($metadata, $document, $id['value']);
                     }
@@ -195,16 +206,26 @@ final class DocumentManager
         }
 
         $this->mapper->ensureId($document, $metadata);
-        $this->states[$objectId] = new ManagedState($document, $metadata, true, false, []);
+        $id = $this->mapper->readProperty($document, $metadata, $metadata->idProperty);
+        $this->states[$document] = new ManagedState(
+            $document,
+            $metadata,
+            true,
+            false,
+            [],
+            $id['initialized'] ? $id['value'] : null,
+        );
+        $this->pendingDocuments[\spl_object_id($document)] = $document;
     }
 
     public function remove(object $document): void
     {
         $metadata = $this->factory->getMetadata($document::class);
-        $objectId = spl_object_id($document);
+        $state = $this->states[$document] ?? null;
 
-        if (isset($this->states[$objectId]) && $this->states[$objectId]->document === $document) {
-            $this->states[$objectId]->removed = true;
+        if ($state !== null) {
+            $state->removed = true;
+            $this->pendingDocuments[\spl_object_id($document)] = $document;
             $this->unregisterDocument($document);
 
             return;
@@ -212,22 +233,41 @@ final class DocumentManager
 
         $id = $this->mapper->readProperty($document, $metadata, $metadata->idProperty);
         $isNew = !$id['initialized'] || $id['value'] === null;
-        $this->states[$objectId] = new ManagedState($document, $metadata, $isNew, true, []);
+        $this->states[$document] = new ManagedState(
+            $document,
+            $metadata,
+            $isNew,
+            true,
+            [],
+            $id['initialized'] ? $id['value'] : null,
+        );
+        $this->pendingDocuments[\spl_object_id($document)] = $document;
     }
 
     public function flush(): void
     {
-        foreach (array_keys($this->states) as $objectId) {
-            $state = $this->states[$objectId];
+        $documents = [];
+
+        foreach ($this->states as $document => $state) {
+            $documents[] = $document;
+        }
+
+        foreach ($documents as $document) {
+            $state = $this->states[$document] ?? null;
+
+            if ($state === null) {
+                continue;
+            }
 
             if ($state->removed) {
                 $this->flushRemoval($state);
-                unset($this->states[$objectId]);
+                unset($this->states[$document], $this->pendingDocuments[\spl_object_id($document)]);
                 continue;
             }
 
             if ($state->isNew) {
                 $this->flushInsert($state);
+                unset($this->pendingDocuments[\spl_object_id($document)]);
                 continue;
             }
 
@@ -238,17 +278,18 @@ final class DocumentManager
     public function clear(): void
     {
         $this->identity = [];
-        $this->documentKeys = new \WeakMap();
-        $this->states = [];
+        $this->identityPruneThreshold = self::IDENTITY_MAP_MIN_PRUNE;
+        $this->documentKeys = new WeakMap();
+        $this->states = new WeakMap();
+        $this->pendingDocuments = [];
+        $this->pendingReferences = [];
     }
 
     public function contains(object $document): bool
     {
-        $objectId = spl_object_id($document);
+        $state = $this->states[$document] ?? null;
 
-        return isset($this->states[$objectId])
-            && $this->states[$objectId]->document === $document
-            && !$this->states[$objectId]->removed;
+        return $state !== null && !$state->removed;
     }
 
     public function getRepository(string $class): DocumentRepository
@@ -260,9 +301,15 @@ final class DocumentManager
 
     private function flushRemoval(ManagedState $state): void
     {
+        $document = $state->document();
+
+        if ($document === null) {
+            return;
+        }
+
         if (!$state->isNew) {
             $id = $this->mapper->readProperty(
-                $state->document,
+                $document,
                 $state->metadata,
                 $state->metadata->idProperty,
             );
@@ -273,25 +320,33 @@ final class DocumentManager
             }
         }
 
-        $this->unregisterDocument($state->document);
+        $this->unregisterDocument($document);
     }
 
     private function flushInsert(ManagedState $state): void
     {
-        $data = $this->mapper->extract($state->document, $state->metadata, true);
+        $document = $state->document();
+
+        if ($document === null) {
+            return;
+        }
+
+        $data = $this->mapper->extract($document, $state->metadata, true);
         $this->collection($state->metadata)->insertOne($data);
         $state->isNew = false;
 
         $id = $this->mapper->readProperty(
-            $state->document,
+            $document,
             $state->metadata,
             $state->metadata->idProperty,
         );
 
         if ($id['initialized'] && $id['value'] !== null) {
-            $this->registerIdentity($state->metadata, $state->document, $id['value']);
+            $this->registerIdentity($state->metadata, $document, $id['value']);
+            $state->originalId = $id['value'];
         } elseif (isset($data['_id'])) {
-            $this->registerIdentity($state->metadata, $state->document, $data['_id']);
+            $this->registerIdentity($state->metadata, $document, $data['_id']);
+            $state->originalId = $data['_id'];
         }
 
         $state->snapshot = $this->mapper->snapshot($data);
@@ -299,13 +354,33 @@ final class DocumentManager
 
     private function flushUpdate(ManagedState $state): void
     {
-        $data = $this->mapper->extract($state->document, $state->metadata, false);
+        $document = $state->document();
+
+        if ($document === null) {
+            return;
+        }
+
+        $data = $this->mapper->extract($document, $state->metadata, false);
         $id = $data['_id'] ?? null;
 
         if ($id === null) {
             throw new OdmException(
                 'Cannot update document "' . $state->metadata->entityClass . '" without an identifier',
             );
+        }
+
+        $currentIdCanonical = $this->mapper->canonicalId($this->mapper->convertIdForProperty($state->metadata, $id));
+
+        if ($state->originalId !== null) {
+            $originalCanonical = $this->mapper->canonicalId(
+                $this->mapper->convertIdForProperty($state->metadata, $state->originalId),
+            );
+
+            if ($originalCanonical !== null && $currentIdCanonical !== $originalCanonical) {
+                throw new OdmException(
+                    'Cannot change identifier of managed document "' . $state->metadata->entityClass . '"',
+                );
+            }
         }
 
         $changes = [];
@@ -339,7 +414,13 @@ final class DocumentManager
         }
 
         $queryId = $this->mapper->normalizeIdForQuery($state->metadata, $id);
-        $this->collection($state->metadata)->updateOne(['_id' => $queryId], ['$set' => $changes]);
+        $result = $this->collection($state->metadata)->updateOne(['_id' => $queryId], ['$set' => $changes]);
+
+        if ($result->matchedCount === 0) {
+            throw new OdmException(
+                'Managed document "' . $state->metadata->entityClass . '" was not found during update',
+            );
+        }
 
         if ($allPresent && $fieldCount === count($snapshot)) {
             foreach ($canonicals as $field => $canonical) {
@@ -355,74 +436,101 @@ final class DocumentManager
     }
 
     /**
+     * @param list<array<string, mixed>> $rawDocuments
+     * @return list<object>
+     */
+    private function hydrateMany(ClassMetadata $metadata, array $rawDocuments): array
+    {
+        if ($rawDocuments === []) {
+            return [];
+        }
+
+        $this->pendingReferences = [];
+        $documents = [];
+
+        try {
+            foreach ($rawDocuments as $raw) {
+                $documents[] = $this->hydrateRaw($metadata, $raw);
+            }
+
+            $this->flushPendingReferences();
+        } catch (\Throwable $exception) {
+            $this->pendingReferences = [];
+
+            throw $exception;
+        }
+
+        return $documents;
+    }
+
+    /**
      * @param array<string, mixed> $raw
      */
-    private function hydrate(ClassMetadata $metadata, array $raw): object
+    private function hydrateRaw(ClassMetadata $metadata, array $raw): object
     {
         $rawId = $raw['_id'] ?? null;
         $identityKey = $rawId !== null
             ? $this->identityKey($metadata, $this->mapper->convertIdForProperty($metadata, $rawId))
             : null;
 
-        if ($identityKey !== null && isset($this->identity[$identityKey])) {
-            return $this->identity[$identityKey];
+        if ($identityKey !== null) {
+            $existing = $this->lookupIdentity($identityKey);
+
+            if ($existing !== null) {
+                return $existing;
+            }
         }
 
         $reflection = $this->reflections[$metadata->entityClass]
             ??= new ReflectionClass($metadata->entityClass);
         $document = $reflection->newInstanceWithoutConstructor();
+        $idValue = $rawId !== null ? $this->mapper->convertIdForProperty($metadata, $rawId) : null;
 
         if ($identityKey !== null) {
-            $this->identity[$identityKey] = $document;
-            $this->documentKeys[$document] = $identityKey;
+            $this->registerIdentity($metadata, $document, $idValue);
         }
 
         try {
             $this->mapper->hydrateFields($document, $metadata, $raw);
+            $snapshotSource = [];
 
-            foreach ($metadata->referenceMap as $property => $reference) {
-                if (!array_key_exists($reference->name, $raw)) {
-                    continue;
+            foreach ($metadata->fieldMap as $fieldName) {
+                if (array_key_exists($fieldName, $raw)) {
+                    $snapshotSource[$fieldName] = $raw[$fieldName];
                 }
-
-                $value = $raw[$reference->name];
-
-                if ($reference->many) {
-                    if ($value instanceof \Traversable) {
-                        $value = iterator_to_array($value, false);
-                    }
-
-                    if ($value === null) {
-                        $value = [];
-                    } elseif (!is_array($value)) {
-                        $value = [$value];
-                    }
-
-                    $related = [];
-                    foreach ($value as $relatedId) {
-                        $resolved = $this->resolveReference($reference, $relatedId);
-                        if ($resolved !== null) {
-                            $related[] = $resolved;
-                        }
-                    }
-
-                    $this->mapper->setProperty($document, $metadata, $property, $related);
-                    continue;
-                }
-
-                $resolved = $value === null ? null : $this->resolveReference($reference, $value);
-                $this->mapper->setProperty($document, $metadata, $property, $resolved);
             }
 
-            $snapshotData = $this->mapper->extract($document, $metadata, false);
-            $state = new ManagedState($document, $metadata, false, false, $this->mapper->snapshot($snapshotData));
-            $this->states[spl_object_id($document)] = $state;
+            foreach ($metadata->referenceMap as $reference) {
+                if (array_key_exists($reference->name, $raw)) {
+                    $snapshotSource[$reference->name] = $raw[$reference->name];
+                }
+            }
+
+            $state = new ManagedState(
+                $document,
+                $metadata,
+                false,
+                false,
+                $this->mapper->snapshot($snapshotSource),
+                $idValue,
+            );
+            $this->states[$document] = $state;
+            $this->queueDocumentReferences($document, $metadata, $raw);
         } catch (\Throwable $exception) {
             if ($identityKey !== null) {
-                if (($this->identity[$identityKey] ?? null) === $document) {
+                $existing = $this->lookupIdentity($identityKey);
+
+                if ($existing === $document) {
                     unset($this->identity[$identityKey]);
                 }
+
                 unset($this->documentKeys[$document]);
+            }
+
+            $state = $this->states[$document] ?? null;
+
+            if ($state !== null && $state->document() === $document) {
+                unset($this->states[$document]);
             }
 
             throw $exception;
@@ -431,17 +539,167 @@ final class DocumentManager
         return $document;
     }
 
-    private function resolveReference(ReferenceMetadata $reference, mixed $id): ?object
+    /**
+     * @param array<string, mixed> $raw
+     */
+    private function queueDocumentReferences(object $document, ClassMetadata $metadata, array $raw): void
     {
-        if ($id === null) {
-            return null;
+        foreach ($metadata->referenceMap as $property => $reference) {
+            if (!array_key_exists($reference->name, $raw)) {
+                continue;
+            }
+
+            $value = $raw[$reference->name];
+            $targetMetadata = $this->factory->getMetadata($reference->targetClass);
+            $this->pendingReferences[$reference->targetClass] ??= ['ids' => [], 'slots' => []];
+
+            if ($reference->many) {
+                if ($value instanceof \Traversable) {
+                    $value = iterator_to_array($value, false);
+                }
+
+                if ($value === null) {
+                    $value = [];
+                } elseif (!is_array($value)) {
+                    $value = [$value];
+                }
+
+                $keys = [];
+
+                foreach ($value as $relatedId) {
+                    if ($relatedId === null) {
+                        continue;
+                    }
+
+                    $queryId = $this->mapper->normalizeIdForQuery($targetMetadata, $relatedId);
+
+                    if (!($queryId instanceof ObjectId) && !is_string($queryId) && !is_int($queryId)) {
+                        continue;
+                    }
+
+                    $key = $this->mapper->canonicalId($queryId);
+
+                    if ($key === null) {
+                        continue;
+                    }
+
+                    $this->pendingReferences[$reference->targetClass]['ids'][$key] = $queryId;
+                    $keys[] = $key;
+                }
+
+                $this->pendingReferences[$reference->targetClass]['slots'][] = [
+                    'document' => $document,
+                    'metadata' => $metadata,
+                    'property' => $property,
+                    'many' => true,
+                    'keys' => $keys,
+                ];
+                continue;
+            }
+
+            if ($value === null) {
+                $this->mapper->setProperty($document, $metadata, $property, null);
+                continue;
+            }
+
+            $queryId = $this->mapper->normalizeIdForQuery($targetMetadata, $value);
+
+            if (!($queryId instanceof ObjectId) && !is_string($queryId) && !is_int($queryId)) {
+                $this->mapper->setProperty($document, $metadata, $property, null);
+                continue;
+            }
+
+            $key = $this->mapper->canonicalId($queryId);
+
+            if ($key === null) {
+                $this->mapper->setProperty($document, $metadata, $property, null);
+                continue;
+            }
+
+            $targetIdentityKey = $this->identityKey($targetMetadata, $queryId);
+            $existing = $targetIdentityKey !== null ? $this->lookupIdentity($targetIdentityKey) : null;
+
+            if ($existing !== null) {
+                $this->mapper->setProperty($document, $metadata, $property, $existing);
+                continue;
+            }
+
+            $this->pendingReferences[$reference->targetClass]['ids'][$key] = $queryId;
+            $this->pendingReferences[$reference->targetClass]['slots'][] = [
+                'document' => $document,
+                'metadata' => $metadata,
+                'property' => $property,
+                'many' => false,
+                'keys' => [$key],
+            ];
+        }
+    }
+
+    private function flushPendingReferences(): void
+    {
+        while ($this->pendingReferences !== []) {
+            $groups = $this->pendingReferences;
+            $this->pendingReferences = [];
+
+            foreach ($groups as $targetClass => $group) {
+                $this->resolveReferenceGroup($targetClass, $group);
+            }
+        }
+    }
+
+    /**
+     * @param array{ids: array<string, mixed>, slots: list<array{document: object, metadata: ClassMetadata, property: string, many: bool, keys: list<string>}>} $group
+     */
+    private function resolveReferenceGroup(string $targetClass, array $group): void
+    {
+        $targetMetadata = $this->factory->getMetadata($targetClass);
+        $resolved = [];
+
+        if ($group['ids'] !== []) {
+            $cursor = $this->collection($targetMetadata)->find(['_id' => ['$in' => array_values($group['ids'])]]);
+            $rawDocuments = $cursor->toArray();
+
+            foreach ($rawDocuments as $raw) {
+                $document = $this->hydrateRaw($targetMetadata, $raw);
+                $rawId = $raw['_id'] ?? null;
+
+                if ($rawId === null) {
+                    continue;
+                }
+
+                $converted = $this->mapper->convertIdForProperty($targetMetadata, $rawId);
+                $key = $this->mapper->canonicalId($converted);
+
+                if ($key !== null) {
+                    $resolved[$key] = $document;
+                }
+            }
         }
 
-        if ($id instanceof ObjectId || is_string($id) || is_int($id)) {
-            return $this->find($reference->targetClass, $id);
-        }
+        foreach ($group['slots'] as $slot) {
+            $document = $slot['document'];
 
-        return null;
+            if (!isset($this->states[$document])) {
+                continue;
+            }
+
+            if ($slot['many']) {
+                $related = [];
+
+                foreach ($slot['keys'] as $key) {
+                    if (isset($resolved[$key])) {
+                        $related[] = $resolved[$key];
+                    }
+                }
+
+                $this->mapper->setProperty($document, $slot['metadata'], $slot['property'], $related);
+                continue;
+            }
+
+            $key = $slot['keys'][0] ?? null;
+            $related = $key !== null ? ($resolved[$key] ?? null) : null;
+            $this->mapper->setProperty($document, $slot['metadata'], $slot['property'], $related);
+        }
     }
 
     private function identityKey(ClassMetadata $metadata, mixed $id): ?string
@@ -454,6 +712,7 @@ final class DocumentManager
         }
 
         $canonical = $this->mapper->canonicalId($id);
+
         if ($canonical === null) {
             return null;
         }
@@ -464,15 +723,58 @@ final class DocumentManager
         return $prefix . $canonical;
     }
 
+    private function lookupIdentity(string $key): ?object
+    {
+        $reference = $this->identity[$key] ?? null;
+
+        if ($reference === null) {
+            return null;
+        }
+
+        $document = $reference->get();
+
+        if ($document === null) {
+            unset($this->identity[$key]);
+
+            return null;
+        }
+
+        return $document;
+    }
+
     private function registerIdentity(ClassMetadata $metadata, object $document, mixed $id): void
     {
         $key = $this->identityKey($metadata, $id);
+
         if ($key === null) {
             return;
         }
 
-        $this->identity[$key] = $document;
+        $this->identity[$key] = WeakReference::create($document);
         $this->documentKeys[$document] = $key;
+        $this->pruneIdentityIfNeeded();
+    }
+
+    private function pruneIdentityIfNeeded(): void
+    {
+        if (count($this->identity) < $this->identityPruneThreshold) {
+            return;
+        }
+
+        $alive = 0;
+
+        foreach ($this->identity as $key => $reference) {
+            $document = $reference->get();
+
+            if ($document === null || !isset($this->states[$document])) {
+                unset($this->identity[$key]);
+                continue;
+            }
+
+            $alive++;
+        }
+
+        $this->identityPruneThreshold = max(self::IDENTITY_MAP_MIN_PRUNE, $alive * 2);
     }
 
     private function unregisterDocument(object $document): void
@@ -482,7 +784,9 @@ final class DocumentManager
         }
 
         $key = $this->documentKeys[$document];
-        if (($this->identity[$key] ?? null) === $document) {
+        $reference = $this->identity[$key] ?? null;
+
+        if ($reference !== null && $reference->get() === $document) {
             unset($this->identity[$key]);
         }
 

@@ -131,6 +131,12 @@ final class StreamFlowControlTest extends TestCase
         self::assertSame(Frame::MAX_STREAM_ID - 1, $exhausted->allocateLocalStreamId());
         self::assertNull($exhausted->allocateLocalStreamId());
         self::assertNull($exhausted->nextServerStreamId());
+
+        $clientBoundary = new StreamRegistry(Role::Client);
+        $clientBoundary->markLocalStreamId(Frame::MAX_STREAM_ID - 2);
+        self::assertSame(Frame::MAX_STREAM_ID, $clientBoundary->allocateLocalStreamId());
+        self::assertNull($clientBoundary->allocateLocalStreamId());
+        self::assertNull($clientBoundary->peekNextLocalStreamId());
     }
 
     #[Test]

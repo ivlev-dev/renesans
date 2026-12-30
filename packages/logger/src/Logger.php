@@ -120,7 +120,11 @@ final class Logger implements LoggerInterface
         );
 
         foreach ($this->handlers as $handler) {
-            $handler->handle($record);
+            try {
+                $handler->handle($record);
+            } catch (Throwable) {
+                continue;
+            }
         }
     }
 

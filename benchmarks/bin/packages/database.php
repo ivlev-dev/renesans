@@ -62,7 +62,7 @@ final class BenchmarkEmitter
     ): void {
         $seconds = max($seconds, PHP_FLOAT_EPSILON);
         $this->emitted[$name] = true;
-        $payload = [
+        $payload = \Renesans\Benchmarks\BenchmarkRunner::adapterRecord([
             'benchmark' => $name,
             'package' => $this->package,
             'ops' => $ops,
@@ -72,7 +72,7 @@ final class BenchmarkEmitter
             'rtt_p99_ms' => $rttP99Ms === null ? null : round($rttP99Ms, 6),
             'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
-        ];
+        ], !empty($GLOBALS['benchQuick']) ? 'quick' : 'full');
 
         echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), PHP_EOL;
     }
@@ -534,6 +534,7 @@ function cleanupTable(
 
 $options = parseBenchmarkOptions($argv);
 $quick = isset($options['quick']);
+$GLOBALS['benchQuick'] = $quick;
 
 $compilerEmitter = new BenchmarkEmitter(
     'database',

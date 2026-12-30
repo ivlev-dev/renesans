@@ -1,6 +1,6 @@
 # Redis-клиент
 
-Пакет: [`renesans/redis`](../../packages/redis/README.md). Пространство имён `Renesans\Redis`.
+Пакет: [`renesans/redis`](https://github.com/ivlev-dev/renesans/blob/main/packages/redis/README.md). Пространство имён `Renesans\Redis`.
 Корутиновый клиент с RESP3 (fallback на RESP2), пулом соединений, pipeline, `MULTI/EXEC`, pub/sub и
 Lua. Все операции выполняются внутри корутины; вне корутины бросается
 `CoroutineRequiredException`. См. также [кэш](cache.md) и [Redis и кэш](redis-cache.md).

@@ -1,8 +1,8 @@
 # Сессии, cookies и CSRF
 
-Пакеты: [`renesans/cookie`](../../packages/cookie/README.md),
-[`renesans/session`](../../packages/session/README.md),
-[`renesans/csrf`](../../packages/csrf/README.md).
+Пакеты: [`renesans/cookie`](https://github.com/ivlev-dev/renesans/blob/main/packages/cookie/README.md),
+[`renesans/session`](https://github.com/ivlev-dev/renesans/blob/main/packages/session/README.md),
+[`renesans/csrf`](https://github.com/ivlev-dev/renesans/blob/main/packages/csrf/README.md).
 
 ## Cookies
 
@@ -48,6 +48,17 @@ $value = $signer->verifyCookie($signed);
 handler и применяет jar к ответу (`CookieMiddleware::jarFromRequest($request)`). `CookieSigner`
 использует HMAC-SHA256 и поддерживает ротацию ключей (первый — для подписи, остальные — для проверки).
 `SameSite=None` и префиксы `__Host-`/`__Secure-` валидируются в `Cookie`.
+
+**BC-дефолты и v2-подпись:** `Cookie::$secure` по умолчанию `true` (для HTTP-разработки передавайте
+`secure: false` явно); `partitioned: true` требует `secure: true` (`InvalidCookieException`).
+`CookieSigner::signCookie()` всегда выпускает v2-токен с контекстом (`name`/`path`/`domain`/`purpose`),
+а `verifyCookie()` по умолчанию принимает только v2. Для миграции старых v1-cookie явно включите
+`allowLegacyV1: true` (при необходимости с `legacyV1Until`) — fallback отключён для непустого
+`purpose`, логируется и должен быть снят после перевыпуска cookie; raw `sign()`/`verify()` без
+`context` остаются v1. При rolling-деплое старые ноды не проверят v2-cookies — обновляйте все ноды
+согласованно или допускайте перелогин. `SessionGuard::login()`/`logout()` теперь автоматически вызывают
+`Session::regenerateCsrfToken()`, поэтому клиент должен получить новый CSRF-токен (`/auth/csrf` или
+из ответа/страницы) перед следующим небезопасным запросом.
 
 ## Сессии
 
@@ -143,7 +154,8 @@ $dispatcher = (new MiddlewareDispatcher($router))->withMiddleware(
 становится доступен в атрибуте `CsrfToken::class` и через `CsrfMiddleware::tokenFromRequest($request)`.
 При ошибке возвращается `403` (`Invalid CSRF token`), можно задать кастомный обработчик.
 
-После успешного логина/2FA/смены привилегий ротируйте сессию и CSRF-токен:
+`SessionGuard`/`AuthManager` уже ротируют CSRF-токен при `login()`/`logout()`; для собственных
+flow (2FA/passkey/смена привилегий без `SessionGuard::login()`) ротируйте сессию и CSRF-токен явно:
 
 ```php
 $session->regenerate();
@@ -152,5 +164,5 @@ $newToken = CsrfMiddleware::rotate($request);
 
 `CsrfMiddleware::rotate()` вызывает `Session::regenerateCsrfToken()` и возвращает новый токен.
 
-См. также [`packages/session/README.md`](../../packages/session/README.md) и
-[`packages/csrf/README.md`](../../packages/csrf/README.md).
+См. также [`packages/session/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/session/README.md) и
+[`packages/csrf/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/csrf/README.md).

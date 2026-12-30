@@ -1,6 +1,6 @@
 # OpenAPI 3.1 и документация API
 
-Пакет: [`renesans/openapi`](../../packages/openapi/README.md). Пространство имён `Renesans\OpenApi`.
+Пакет: [`renesans/openapi`](https://github.com/ivlev-dev/renesans/blob/main/packages/openapi/README.md). Пространство имён `Renesans\OpenApi`.
 Генерация OpenAPI 3.1 из маршрутов `Renesans\Http\Router`, DTO, атрибутов `renesans/serializer` и
 `renesans/validation`, а также отдача JSON и Swagger UI.
 
@@ -168,10 +168,14 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   бинарные и non-seekable streaming-ответы пропускаются без чтения.
 - `OpenApiValidationMiddleware` (PSR-15) + `OpenApiValidationOptions`: `mode` `enforce`/`log`,
   `validateResponse`, `ignorePaths` (glob `*`), `ignoreMethods`, `statusCode`, `failureHandler`,
-  `compiledCacheDirectory`. В enforce-режиме ошибка запроса → `400`/`422` `application/problem+json`
-  (существующий `ProblemDetails`), невалидный ответ → обобщённый `500` Problem Details без
-  внутренних подробностей (детали ошибок пишутся в логгер); в `log` — пишет предупреждение и
-  пропускает.
+  `compiledCacheDirectory`, `allowUndocumentedRoutes` (по умолчанию `false` — маршрут/метод без
+  операции в спецификации в `enforce` отклоняется `400`/`422` Problem Details; `true` отключает
+  проверку недокументированных маршрутов). В enforce-режиме ошибка запроса → `400`/`422`
+  `application/problem+json` (существующий `ProblemDetails`), невалидный ответ → обобщённый `500`
+  Problem Details без внутренних подробностей (детали ошибок пишутся в логгер); в `log` — пишет
+  предупреждение и пропускает. **BC:** старые приложения в `enforce` теперь получают ошибки на
+  маршрутах, отсутствующих в OpenAPI; добавьте операции в документ или явно
+  `allowUndocumentedRoutes: true`.
 - Ограничения: `deepObject` query-объекты и non-JSON тела (multipart/form-urlencoded) не
   валидируются; `OpenApiGenerator`/`RouteRegistry` по-прежнему читают приватный `Router::$routes`
   через рефлексию (публичного `Router::routes()` нет).

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Http\Multipart;
 
 use InvalidArgumentException;
+use Psr\Http\Message\StreamInterface;
 use Renesans\Http\Message\Stream;
 use Renesans\Http\Message\UploadedFile;
 
@@ -71,6 +72,11 @@ final class MultipartParser
 
     public function parse(string $contentType, string $body): MultipartResult
     {
+        return $this->parseFromStream($contentType, new Stream($body));
+    }
+
+    public function parseFromStream(string $contentType, StreamInterface $body): MultipartResult
+    {
         $boundary = self::extractBoundary($contentType);
 
         if ($boundary === null || $boundary === '') {
@@ -80,13 +86,14 @@ final class MultipartParser
         $this->validateBoundary($boundary);
 
         $delimiter = '--' . $boundary;
-        $length = \strlen($body);
+        $body = $this->ensureSeekable($body);
+        $length = $body->getSize();
 
-        if ($length === 0) {
+        if ($length === null || $length === 0) {
             throw new MalformedMultipartException('Multipart body must not be empty');
         }
 
-        $position = $this->findFirstBoundary($body, $delimiter);
+        $position = $this->findFirstBoundaryStream($body, $delimiter, $length);
 
         if ($position === null) {
             throw new MalformedMultipartException('Multipart boundary not found');
@@ -99,15 +106,21 @@ final class MultipartParser
         while (true) {
             $cursor = $position + \strlen($delimiter);
 
-            if (\substr($body, $cursor, 2) === '--') {
+            if ($this->readRange($body, $cursor, 2) === '--') {
                 return new MultipartResult($fields, $files);
             }
 
-            while ($cursor < $length && ($body[$cursor] === ' ' || $body[$cursor] === "\t")) {
+            while ($cursor < $length) {
+                $char = $this->readRange($body, $cursor, 1);
+
+                if ($char !== ' ' && $char !== "\t") {
+                    break;
+                }
+
                 $cursor++;
             }
 
-            if (\substr($body, $cursor, 2) !== "\r\n") {
+            if ($this->readRange($body, $cursor, 2) !== "\r\n") {
                 throw new MalformedMultipartException('Invalid multipart boundary delimiter');
             }
 
@@ -118,30 +131,135 @@ final class MultipartParser
                 throw new MultipartLimitExceededException('Too many multipart parts');
             }
 
-            $headerEnd = \strpos($body, "\r\n\r\n", $cursor);
+            $availableHeaderBytes = \min($length - $cursor, $this->maxPartHeaderBytes + 4);
+            $headerBlock = $this->readRange($body, $cursor, \max(0, $availableHeaderBytes));
+            $headerEnd = \strpos($headerBlock, "\r\n\r\n");
 
             if ($headerEnd === false) {
+                if ($length - $cursor > $this->maxPartHeaderBytes) {
+                    throw new MultipartLimitExceededException('Multipart part headers exceed limit');
+                }
+
                 throw new MalformedMultipartException('Truncated multipart part headers');
             }
 
-            $headerLength = $headerEnd - $cursor;
-
-            if ($headerLength > $this->maxPartHeaderBytes) {
+            if ($headerEnd > $this->maxPartHeaderBytes) {
                 throw new MultipartLimitExceededException('Multipart part headers exceed limit');
             }
 
-            if ($headerLength === 0) {
+            if ($headerEnd === 0) {
                 throw new MalformedMultipartException('Multipart part headers are missing');
             }
 
-            $headers = $this->parsePartHeaders(\substr($body, $cursor, $headerLength));
-            $contentStart = $headerEnd + 4;
-            $delimiterPosition = $this->findNextBoundary($body, $delimiter, $contentStart);
-            $content = \substr($body, $contentStart, $delimiterPosition - $contentStart);
+            $headers = $this->parsePartHeaders(\substr($headerBlock, 0, $headerEnd));
+            $contentStart = $cursor + $headerEnd + 4;
+            $delimiterPosition = $this->findNextBoundaryStream($body, $delimiter, $contentStart, $length);
 
-            $this->processPart($headers, $content, $fields, $files);
+            $this->processPartStream(
+                $headers,
+                $body,
+                $contentStart,
+                $delimiterPosition - $contentStart,
+                $fields,
+                $files,
+            );
             $position = $delimiterPosition + 2;
         }
+    }
+
+    private function ensureSeekable(StreamInterface $body): StreamInterface
+    {
+        if ($body->isSeekable() && $body->getSize() !== null) {
+            $body->rewind();
+
+            return $body;
+        }
+
+        $resource = \fopen('php://temp/maxmemory:1048576', 'w+b');
+
+        if ($resource === false) {
+            throw new MalformedMultipartException('Unable to buffer multipart body');
+        }
+
+        while (!$body->eof()) {
+            $chunk = $body->read(65536);
+
+            if ($chunk === '') {
+                break;
+            }
+
+            \fwrite($resource, $chunk);
+        }
+
+        \rewind($resource);
+
+        return new Stream($resource);
+    }
+
+    private function readRange(StreamInterface $stream, int $offset, int $length): string
+    {
+        if ($length <= 0) {
+            return '';
+        }
+
+        $stream->seek($offset);
+        $result = '';
+
+        while (\strlen($result) < $length) {
+            $chunk = $stream->read($length - \strlen($result));
+
+            if ($chunk === '') {
+                break;
+            }
+
+            $result .= $chunk;
+        }
+
+        return $result;
+    }
+
+    private function findNeedleStream(
+        StreamInterface $stream,
+        string $needle,
+        int $offset,
+        int $length,
+    ): ?int {
+        $needleLength = \strlen($needle);
+
+        if ($needleLength === 0 || $offset >= $length) {
+            return null;
+        }
+
+        $readPosition = $offset;
+        $bufferStart = $offset;
+        $buffer = '';
+
+        while ($readPosition < $length) {
+            $stream->seek($readPosition);
+            $chunk = $stream->read(\min(65536, $length - $readPosition));
+
+            if ($chunk === '') {
+                break;
+            }
+
+            $readPosition += \strlen($chunk);
+            $searchStart = \max(0, \strlen($buffer) - $needleLength + 1);
+            $buffer .= $chunk;
+            $found = \strpos($buffer, $needle, $searchStart);
+
+            if ($found !== false) {
+                return $bufferStart + $found;
+            }
+
+            $drop = \strlen($buffer) - ($needleLength - 1);
+
+            if ($drop > 0) {
+                $buffer = \substr($buffer, $drop);
+                $bufferStart += $drop;
+            }
+        }
+
+        return null;
     }
 
     private function validateBoundary(string $boundary): void
@@ -165,28 +283,31 @@ final class MultipartParser
         }
     }
 
-    private function findFirstBoundary(string $body, string $delimiter): ?int
+    private function findFirstBoundaryStream(StreamInterface $body, string $delimiter, int $length): ?int
     {
-        if (\str_starts_with($body, $delimiter)) {
+        if (\str_starts_with($this->readRange($body, 0, \strlen($delimiter)), $delimiter)) {
             return 0;
         }
 
-        $found = \strpos($body, "\r\n" . $delimiter);
+        $found = $this->findNeedleStream($body, "\r\n" . $delimiter, 0, $length);
 
-        return $found === false ? null : $found + 2;
+        return $found === null ? null : $found + 2;
     }
 
-    private function findNextBoundary(string $body, string $delimiter, int $offset): int
-    {
-        $length = \strlen($body);
+    private function findNextBoundaryStream(
+        StreamInterface $body,
+        string $delimiter,
+        int $offset,
+        int $length,
+    ): int {
         $needle = "\r\n" . $delimiter;
         $needleLength = \strlen($needle);
         $search = $offset;
 
         while (true) {
-            $found = \strpos($body, $needle, $search);
+            $found = $this->findNeedleStream($body, $needle, $search, $length);
 
-            if ($found === false) {
+            if ($found === null) {
                 throw new MalformedMultipartException('Missing closing multipart boundary');
             }
 
@@ -196,20 +317,26 @@ final class MultipartParser
                 throw new MalformedMultipartException('Truncated multipart boundary');
             }
 
-            $next = \substr($body, $after, 2);
+            $next = $this->readRange($body, $after, 2);
 
             if ($next === '--' || $next === "\r\n") {
                 return $found;
             }
 
-            if ($next[0] === ' ' || $next[0] === "\t") {
+            if ($next !== '' && ($next[0] === ' ' || $next[0] === "\t")) {
                 $cursor = $after;
 
-                while ($cursor < $length && ($body[$cursor] === ' ' || $body[$cursor] === "\t")) {
+                while ($cursor < $length) {
+                    $char = $this->readRange($body, $cursor, 1);
+
+                    if ($char !== ' ' && $char !== "\t") {
+                        break;
+                    }
+
                     $cursor++;
                 }
 
-                if (\substr($body, $cursor, 2) === "\r\n") {
+                if ($this->readRange($body, $cursor, 2) === "\r\n") {
                     return $found;
                 }
             }
@@ -265,8 +392,14 @@ final class MultipartParser
      * @param array<array-key, mixed> $fields
      * @param array<array-key, mixed> $files
      */
-    private function processPart(array $headers, string $content, array &$fields, array &$files): void
-    {
+    private function processPartStream(
+        array $headers,
+        StreamInterface $body,
+        int $contentStart,
+        int $size,
+        array &$fields,
+        array &$files,
+    ): void {
         $disposition = $headers['content-disposition'] ?? null;
 
         if ($disposition === null || $disposition === '') {
@@ -297,17 +430,17 @@ final class MultipartParser
         $hasFile = \array_key_exists('filename', $parameters) || \array_key_exists('filename*', $parameters);
 
         if (!$hasFile) {
-            if ($this->maxFieldBytes !== null && \strlen($content) > $this->maxFieldBytes) {
+            if ($this->maxFieldBytes !== null && $size > $this->maxFieldBytes) {
                 throw new MultipartLimitExceededException('Multipart field exceeds size limit');
             }
 
+            $content = $this->readRange($body, $contentStart, $size);
             $this->assignNestedValue($fields, $name, $content);
 
             return;
         }
 
         $filename = $this->resolveFilename($parameters);
-        $size = \strlen($content);
 
         if ($this->maxFileBytes !== null && $size > $this->maxFileBytes) {
             throw new MultipartLimitExceededException('Uploaded file exceeds size limit');
@@ -320,9 +453,43 @@ final class MultipartParser
         }
 
         $error = $filename === '' ? \UPLOAD_ERR_NO_FILE : \UPLOAD_ERR_OK;
+        $resource = \fopen('php://temp/maxmemory:1048576', 'w+b');
 
+        if ($resource === false) {
+            throw new MalformedMultipartException('Unable to buffer uploaded file');
+        }
+
+        $remaining = $size;
+        $offset = $contentStart;
+
+        while ($remaining > 0) {
+            $chunk = $this->readRange($body, $offset, \min(65536, $remaining));
+            $chunkLength = \strlen($chunk);
+
+            if ($chunkLength === 0) {
+                break;
+            }
+
+            $written = 0;
+
+            while ($written < $chunkLength) {
+                $result = \fwrite($resource, $written === 0 ? $chunk : \substr($chunk, $written));
+
+                if ($result === false || $result === 0) {
+                    \fclose($resource);
+                    throw new MalformedMultipartException('Unable to buffer uploaded file');
+                }
+
+                $written += $result;
+            }
+
+            $offset += $chunkLength;
+            $remaining -= $chunkLength;
+        }
+
+        \rewind($resource);
         $file = new UploadedFile(
-            new Stream($content),
+            new Stream($resource),
             $size,
             $error,
             $filename,

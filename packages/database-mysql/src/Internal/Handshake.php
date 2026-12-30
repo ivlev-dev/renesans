@@ -180,6 +180,7 @@ final class Handshake
         bool $useSsl,
     ): int {
         $desired = Protocol::CLIENT_LONG_PASSWORD
+            | Protocol::CLIENT_FOUND_ROWS
             | Protocol::CLIENT_LONG_FLAG
             | Protocol::CLIENT_PROTOCOL_41
             | Protocol::CLIENT_TRANSACTIONS

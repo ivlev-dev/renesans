@@ -100,7 +100,7 @@ final class SimpleCacheTest extends TestCase
         self::assertNull($cache->get('missing'));
         self::assertSame('default', $cache->get('missing', 'default'));
         self::assertFalse($cache->has('missing'));
-        self::assertFalse($cache->delete('missing'));
+        self::assertTrue($cache->delete('missing'));
 
         self::assertTrue($cache->set('key', 'value'));
         self::assertTrue($cache->has('key'));
@@ -244,7 +244,7 @@ final class SimpleCacheTest extends TestCase
             yield 'missing';
         })();
 
-        self::assertFalse($cache->deleteMultiple($keys));
+        self::assertTrue($cache->deleteMultiple($keys));
         self::assertFalse($cache->has('one'));
         self::assertFalse($cache->has('two'));
         self::assertTrue($cache->has('three'));

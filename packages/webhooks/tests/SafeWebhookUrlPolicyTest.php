@@ -4,12 +4,24 @@ declare(strict_types=1);
 
 namespace Renesans\Webhooks\Tests;
 
+require_once __DIR__ . '/Support/LocalUdpDnsServer.php';
+
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Renesans\Coroutine\Coroutine;
+use Renesans\Dns\DnsCodec;
+use Renesans\Dns\Message;
+use Renesans\Dns\Rcode;
+use Renesans\Dns\RecordType;
+use Renesans\Dns\ResourceRecord;
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
 use Renesans\Webhooks\Exception\WebhookUrlBlockedException;
 use Renesans\Webhooks\SafeWebhookUrlPolicy;
+use Renesans\Webhooks\Tests\Support\LocalUdpDnsServer;
+use Time\Duration;
 
 final class SafeWebhookUrlPolicyTest extends TestCase
 {
@@ -280,5 +292,62 @@ final class SafeWebhookUrlPolicyTest extends TestCase
 
         $policy = new SafeWebhookUrlPolicy(allowedHosts: ['[::1]'], allowPrivate: true);
         self::assertTrue($policy->isAllowed('http://[::1]/hook'));
+    }
+
+    #[Test]
+    public function coroutineResolutionUsesAsyncDnsWithoutBlockingEventLoop(): void
+    {
+        $loop = new EventLoop();
+        Loop::set($loop);
+        $queryCount = 0;
+        $timerFired = false;
+        $server = null;
+        $server = LocalUdpDnsServer::start($loop, static function (string $packet, string $peer) use ($loop, &$server, &$queryCount): ?string {
+            $query = DnsCodec::decode($packet);
+            $queryCount++;
+            $type = $query->questions[0]->type ?? RecordType::A->value;
+            $response = Message::responseTo($query, Rcode::NOERROR, aa: true, ra: true);
+
+            if ($type === RecordType::A->value) {
+                $response->answers[] = new ResourceRecord('async.example.test', RecordType::A, 60, '93.184.216.34');
+            } elseif ($type === RecordType::AAAA->value) {
+                $response->answers[] = new ResourceRecord('async.example.test', RecordType::AAAA, 60, '2606:4700:4700::1111');
+            }
+
+            $wire = DnsCodec::encode($response);
+            $loop->delay(0.05, static function () use (&$server, $wire, $peer): void {
+                $server?->send($wire, $peer);
+            });
+
+            return null;
+        });
+        $policy = new SafeWebhookUrlPolicy(dnsNameserver: '127.0.0.1:' . $server->port());
+        $loop->delay(0.01, static function () use (&$timerFired): void {
+            $timerFired = true;
+        });
+
+        try {
+            $future = Coroutine::createOn($loop, static function () use ($policy): bool {
+                $policy->assertAllowed('https://async.example.test/hook');
+
+                return true;
+            })->getFuture();
+            $deadline = hrtime(true) + 2_000_000_000;
+
+            while ($future->isPending()) {
+                if (hrtime(true) >= $deadline) {
+                    self::fail('Async DNS coroutine did not finish in time');
+                }
+
+                $loop->runOnce(Duration::fromMilliseconds(5));
+            }
+
+            self::assertSame(true, $future->await());
+            self::assertTrue($timerFired);
+            self::assertSame(2, $queryCount);
+        } finally {
+            $server->close();
+            Loop::reset();
+        }
     }
 }

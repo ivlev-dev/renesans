@@ -12,6 +12,7 @@ use Renesans\Encryption\InvalidKeyException;
 use Renesans\Encryption\Key;
 use Renesans\Encryption\KeyNotFoundException;
 use Renesans\Encryption\KeyRing;
+use Renesans\Encryption\KeyRingMigrator;
 
 final class KeyRingTest extends TestCase
 {
@@ -166,6 +167,50 @@ final class KeyRingTest extends TestCase
         self::assertSame(['a', 'b'], $ring->kids());
         self::assertSame('b', $ring->currentKid());
         self::assertSame('value', $ring->decrypt($ring->encrypt('value')));
+    }
+
+    #[Test]
+    public function itReadsLegacyDerivedRingPayloadsAndReencryptsThem(): void
+    {
+        $secrets = ['a' => 'one', 'b' => 'two'];
+        $legacy = KeyRing::fromLegacySecrets($secrets, 'b', 'salt');
+        $oldPayload = $legacy->encrypt('legacy value', 'ctx');
+
+        $current = KeyRing::fromSecrets($secrets, 'b', 'salt');
+
+        try {
+            $current->decrypt($oldPayload, 'ctx');
+            self::fail('Current key derivation must not decrypt legacy payload');
+        } catch (DecryptionException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $migrator = KeyRingMigrator::fromSecrets($secrets, 'b', 'salt');
+
+        self::assertSame('legacy value', $migrator->decrypt($oldPayload, 'ctx'));
+        self::assertSame('legacy value', $migrator->legacy()->decrypt($oldPayload, 'ctx'));
+
+        $reencrypted = $migrator->reencrypt($oldPayload, 'ctx');
+
+        self::assertNotSame($oldPayload, $reencrypted);
+        self::assertSame('legacy value', $current->decrypt($reencrypted, 'ctx'));
+        self::assertSame('legacy value', $migrator->decrypt($reencrypted, 'ctx'));
+        self::assertSame('legacy value', $migrator->current()->decrypt($reencrypted, 'ctx'));
+
+        $legacyWithoutSalt = KeyRing::fromLegacySecrets(['k1' => 'secret'], 'k1');
+        $currentWithoutSalt = KeyRing::fromSecrets(['k1' => 'secret'], 'k1');
+        $payload = $legacyWithoutSalt->encrypt('no explicit salt');
+
+        try {
+            $currentWithoutSalt->decrypt($payload);
+            self::fail('Key ring derivation changed even with empty explicit salt');
+        } catch (DecryptionException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $migratorWithoutSalt = KeyRingMigrator::fromSecrets(['k1' => 'secret'], 'k1');
+
+        self::assertSame('no explicit salt', $migratorWithoutSalt->decrypt($payload));
     }
 
     #[Test]

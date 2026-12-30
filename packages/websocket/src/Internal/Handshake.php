@@ -155,7 +155,7 @@ final class Handshake
         $scheme = \strtolower((string) $parts['scheme']);
         $host = \strtolower((string) $parts['host']);
 
-        if (!\in_array($scheme, ['http', 'https', 'ws', 'wss'], true) || $host === '') {
+        if (!\in_array($scheme, ['http', 'https'], true) || $host === '') {
             return null;
         }
 
@@ -174,7 +174,7 @@ final class Handshake
                 return null;
             }
 
-            $defaultPort = ($scheme === 'http' || $scheme === 'ws') ? 80 : 443;
+            $defaultPort = $scheme === 'http' ? 80 : 443;
 
             if ($port === $defaultPort) {
                 $port = null;
@@ -184,8 +184,11 @@ final class Handshake
         return $scheme . '://' . $host . ($port !== null ? ':' . $port : '');
     }
 
-    public static function originMatchesHost(string $normalizedOrigin, string $hostHeader): bool
-    {
+    public static function originMatchesHost(
+        string $normalizedOrigin,
+        string $hostHeader,
+        ?string $requestScheme = null,
+    ): bool {
         $hostHeader = \trim($hostHeader);
 
         if ($hostHeader === '' || \strcspn($hostHeader, ' \t\r\n\/?#@') !== \strlen($hostHeader)) {
@@ -201,6 +204,12 @@ final class Handshake
         $originParts = \parse_url($normalizedOrigin);
 
         if (!\is_array($originParts) || !isset($originParts['scheme'], $originParts['host'])) {
+            return false;
+        }
+
+        $originScheme = \strtolower((string) $originParts['scheme']);
+
+        if ($requestScheme !== null && $originScheme !== \strtolower($requestScheme)) {
             return false;
         }
 
@@ -222,8 +231,7 @@ final class Handshake
         }
 
         if ($originPort === null) {
-            $scheme = \strtolower((string) $originParts['scheme']);
-            $originPort = ($scheme === 'http' || $scheme === 'ws') ? 80 : 443;
+            $originPort = $originScheme === 'http' ? 80 : 443;
         }
 
         return $hostPort === $originPort;

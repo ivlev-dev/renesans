@@ -16,12 +16,16 @@ use Renesans\Http\HttpServer;
 use Renesans\Http\Message\Response;
 use Renesans\Http\PushRequest;
 use Renesans\Http\Router;
+use Renesans\Server\ServerOptions;
+use Renesans\Server\TlsOptions;
 use function Renesans\Coroutine\sleep;
 
 $options = Result::parseOptions($argv);
 $port = Result::intOption($options, 'port', 9101);
 $mode = Result::stringOption($options, 'mode', 'basic');
 $work = Result::intOption($options, 'work', 200);
+$tlsCert = Result::stringOption($options, 'tls-cert', '');
+$tlsKey = Result::stringOption($options, 'tls-key', '');
 
 if (!in_array($mode, ['basic', 'framework', 'push', 'payload', 'cache'], true)) {
     fwrite(STDERR, "Unknown --mode={$mode}, expected basic, framework, push, payload or cache\n");
@@ -39,7 +43,20 @@ if (!is_string($json)) {
     exit(2);
 }
 
-$http = new HttpServer('127.0.0.1:' . $port);
+$serverOptions = null;
+if ($tlsCert !== '') {
+    if (!is_file($tlsCert)) {
+        fwrite(STDERR, "TLS certificate not found: {$tlsCert}\n");
+        exit(2);
+    }
+    $serverOptions = new ServerOptions(tls: new TlsOptions(
+        localCert: $tlsCert,
+        localKey: $tlsKey !== '' ? $tlsKey : null,
+        alpnProtocols: ['h2', 'http/1.1'],
+    ));
+}
+
+$http = new HttpServer('127.0.0.1:' . $port, $serverOptions);
 
 if ($mode === 'basic') {
     $http->setHandler(
@@ -143,6 +160,7 @@ if ($mode === 'basic') {
         defaultTtl: 60,
         maxEntries: 100000,
         maxBodyBytes: 1048576,
+        requireExplicitCacheability: false,
     )));
     $http->setHandler(
         static function (ServerRequestInterface $request) use ($work): ResponseInterface {

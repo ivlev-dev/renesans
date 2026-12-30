@@ -1,8 +1,8 @@
 # Queues and scheduler
 
-Packages: [`renesans/queue`](../../packages/queue/README.md) and
-[`renesans/scheduler`](../../packages/scheduler/README.md); service providers, console commands
-and `ConsoleKernel` live in [`renesans/application-bindings`](../../packages/application-bindings/README.md)
+Packages: [`renesans/queue`](https://github.com/ivlev-dev/renesans/blob/main/packages/queue/README.md) and
+[`renesans/scheduler`](https://github.com/ivlev-dev/renesans/blob/main/packages/scheduler/README.md); service providers, console commands
+and `ConsoleKernel` live in [`renesans/application-bindings`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/README.md)
 (`Renesans\Bindings\<Domain>`). Providers are lazy: not registering them in `app.providers` and
 not requesting their services leaves the application unaffected. Workers and scheduler stores must
 run inside coroutines/EventLoop. `ext-pcntl` is optional (`suggest`): without it `queue:work`/
@@ -60,7 +60,9 @@ Register providers in `config/app.php`:
 ],
 ```
 
-`Renesans\Bindings\Queue\QueueServiceProvider` registers `HandlerRegistry`, `JobHandlerResolverInterface`, `WorkerOptions`,
+`Renesans\Bindings\Queue\QueueServiceProvider` registers `HandlerRegistry` (with automatic class
+instantiation disabled: `new HandlerRegistry()`; use explicit `new HandlerRegistry(true)` or register
+handlers for class-name jobs), `JobHandlerResolverInterface`, `WorkerOptions`,
 `QueueManager`, `Queue`, `Worker`, and adds console commands `queue:work`, `queue:failed`,
 `queue:retry`, `queue:flush`. Register handlers in `HandlerRegistry` from the container:
 
@@ -80,8 +82,9 @@ visibility timeout via `QueueLeaseRenewalInterface::renew()` (implemented by InM
 Database drivers with reservation-token checks) from a coroutine and stops it before
 `ack`/`release`/`fail`; renewal errors are logged without aborting the job. Drivers:
 `InMemoryQueueDriver`, `RedisQueueDriver` (atomic Lua operations), `DatabaseQueueDriver`
-(SQLite/PostgreSQL/MySQL via `QueueSchema`). Queue tables for the database driver are created
-with `QueueSchema` (`toSql('sqlite'|'pgsql'|'mysql')` or as a migration).
+(SQLite/PostgreSQL/MySQL via `QueueSchema`). Queue tables for the database driver are created or
+updated with `QueueSchema::create()/upgrade()` (`toSql('sqlite'|'pgsql'|'mysql')` or as a migration);
+existing tables need `upgrade()`/`create()` to add `metadata` and indexes.
 
 ## Queue CLI
 

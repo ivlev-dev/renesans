@@ -34,6 +34,13 @@ use Renesans\Quic\VarInt;
 
 final class QuicInternalComponentsTest extends TestCase
 {
+    private static function pendingStreamLimit(ConnectionStreamState $receiver, int $streamId): ?int
+    {
+        $pending = $receiver->pendingMaxStreamData();
+
+        return $pending[$streamId] ?? null;
+    }
+
     #[Test]
     public function sendSchedulerOrdersControlUrgencyIncrementalAndFifo(): void
     {
@@ -188,7 +195,10 @@ final class QuicInternalComponentsTest extends TestCase
 
         self::assertTrue(ConnectionFramePolicy::requiresApplicationAuthentication($stream));
         self::assertTrue(ConnectionFramePolicy::requiresApplicationAuthentication(new ResetStreamAtFrame(0, 1, 2, 1)));
-        self::assertFalse(ConnectionFramePolicy::requiresApplicationAuthentication(new PingFrame()));
+        self::assertTrue(ConnectionFramePolicy::requiresApplicationAuthentication(new PingFrame()));
+        self::assertFalse(ConnectionFramePolicy::requiresApplicationAuthentication(new AckFrame(1)));
+        self::assertFalse(ConnectionFramePolicy::requiresApplicationAuthentication(new PaddingFrame(1)));
+        self::assertFalse(ConnectionFramePolicy::requiresApplicationAuthentication(new ConnectionCloseFrame(1)));
 
         self::assertTrue(ConnectionFramePolicy::framesAreAckEliciting([new PingFrame()]));
         self::assertFalse(ConnectionFramePolicy::framesAreAckEliciting([
@@ -207,12 +217,13 @@ final class QuicInternalComponentsTest extends TestCase
             new DatagramFrame('payload', true),
         ];
         $retransmittable = ConnectionFramePolicy::retransmittableFrames($frames);
-        self::assertCount(5, $retransmittable);
+        self::assertCount(6, $retransmittable);
         self::assertInstanceOf(CryptoFrame::class, $retransmittable[0]);
         self::assertInstanceOf(StreamFrame::class, $retransmittable[1]);
         self::assertInstanceOf(HandshakeDoneFrame::class, $retransmittable[2]);
         self::assertInstanceOf(ResetStreamFrame::class, $retransmittable[3]);
-        self::assertInstanceOf(StopSendingFrame::class, $retransmittable[4]);
+        self::assertInstanceOf(ResetStreamAtFrame::class, $retransmittable[4]);
+        self::assertInstanceOf(StopSendingFrame::class, $retransmittable[5]);
     }
 
     #[Test]
@@ -361,17 +372,25 @@ final class QuicInternalComponentsTest extends TestCase
         $receiver->handleStreamFrame(new StreamFrame(0, 5, 'world', true));
         $receiver->handleStreamFrame(new StreamFrame(0, 0, 'hello', false));
         self::assertSame([
-            [0, '', true],
-            [0, 'helloworld', false],
+            [0, 'helloworld', true],
         ], $receivedEvents);
         self::assertSame('helloworld', $receiver->receivedStreamData(0));
         self::assertTrue($receiver->isStreamFinished(0));
         self::assertNull($receiver->pendingMaxData());
         self::assertSame([], $receiver->pendingMaxStreamData());
-        $receiver->handleStreamFrame(new StreamFrame(0, 10, \str_repeat('y', 50)));
-        self::assertSame(60, \strlen($receiver->receivedStreamData(0)));
-        $pendingStream = $receiver->pendingMaxStreamData();
-        self::assertSame(110, $pendingStream[0] ?? null);
+        self::assertSame('helloworld', $receiver->consumeStreamData(0));
+        self::assertSame('', $receiver->receivedStreamData(0));
+        self::assertSame(110, $receiver->pendingMaxData());
+        self::assertSame(70, self::pendingStreamLimit($receiver, 0));
+        $receiver->clearPendingFlowControl();
+        self::assertSame([], $receiver->pendingMaxStreamData());
+        $receiver->handleStreamFrame(new StreamFrame(4, 0, \str_repeat('y', 50)));
+        self::assertSame(50, \strlen($receiver->receivedStreamData(4)));
+        self::assertNull($receiver->pendingMaxData());
+        self::assertSame([], $receiver->pendingMaxStreamData());
+        self::assertSame(\str_repeat('y', 50), $receiver->consumeStreamData(4));
+        self::assertSame(160, $receiver->pendingMaxData());
+        self::assertSame(110, self::pendingStreamLimit($receiver, 4));
         $receiver->clearPendingFlowControl();
         self::assertSame([], $receiver->pendingMaxStreamData());
 
@@ -500,8 +519,12 @@ final class QuicInternalComponentsTest extends TestCase
 
         $peer1 = new ConnectionId('peer-one');
         $peer2 = new ConnectionId('peer-two');
-        $path->handleNewConnectionId(1, $peer1, 'token1', 0);
-        $path->handleNewConnectionId(2, $peer2, 'token2', 0);
+        $peer3 = new ConnectionId('peer-three');
+        $token1 = \str_repeat("\x01", 16);
+        $token2 = \str_repeat("\x02", 16);
+        $token3 = \str_repeat("\x03", 16);
+        $path->handleNewConnectionId(1, $peer1, $token1, 0);
+        $path->handleNewConnectionId(2, $peer2, $token2, 0);
         $first = $path->rotatePeerConnectionId();
         self::assertNotNull($first);
         self::assertSame(0, $first['oldSequence']);
@@ -513,13 +536,18 @@ final class QuicInternalComponentsTest extends TestCase
         self::assertNull($path->rotatePeerConnectionId());
 
         $retire = new ConnectionPathState();
-        $retire->handleNewConnectionId(1, $peer1, 'token1', 0);
-        $retire->handleNewConnectionId(2, $peer2, 'token2', 0);
-        $retire->handleNewConnectionId(3, $peer2, 'token3', 2);
+        $retire->handleNewConnectionId(1, $peer1, $token1, 0);
+        $retire->handleNewConnectionId(2, $peer2, $token2, 0);
+        $retire->handleNewConnectionId(3, $peer3, $token3, 2);
+        $change = $retire->takeActivePeerChange();
+        self::assertNotNull($change);
+        self::assertSame(2, $change['sequence']);
+        self::assertTrue($change['connectionId']->equals($peer2));
+        self::assertSame([1, 0], $retire->takeRetiredPeerSequences());
         $rotated = $retire->rotatePeerConnectionId();
         self::assertNotNull($rotated);
-        self::assertSame(0, $rotated['oldSequence']);
-        self::assertTrue($rotated['connectionId']->equals($peer2));
+        self::assertSame(2, $rotated['oldSequence']);
+        self::assertTrue($rotated['connectionId']->equals($peer3));
 
         try {
             $path->startPathChallenge('short');

@@ -163,8 +163,8 @@ final class RedisRateLimitStoreTest extends RateLimitRedisTestCase
         self::assertSame(2, $result['peekDenied']->used);
 
         self::assertIsInt($result['ttl']);
-        self::assertGreaterThan(0, $result['ttl']);
-        self::assertLessThanOrEqual(30000, $result['ttl']);
+        self::assertGreaterThan(30000, $result['ttl']);
+        self::assertLessThanOrEqual(60000, $result['ttl']);
 
         self::assertTrue($result['afterExpiry']->isAllowed());
         self::assertSame(1, $result['afterExpiry']->remaining);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 
 $options = Result::parseOptions($argv);
@@ -23,6 +24,7 @@ if (!is_executable($rr)) {
 }
 
 $worker = __DIR__ . '/roadrunner-worker.php';
+$workerCommand = implode(' ', PhpCommand::script($worker));
 $configPath = sys_get_temp_dir() . '/renesans-bench-rr-' . getmypid() . '-' . $port . '.yaml';
 $rpcPort = $port + 5000;
 
@@ -33,7 +35,7 @@ rpc:
   listen: tcp://127.0.0.1:{$rpcPort}
 
 server:
-  command: "php {$worker}"
+  command: "{$workerCommand}"
   env:
     BENCH_MODE: "{$mode}"
 

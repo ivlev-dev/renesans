@@ -109,22 +109,34 @@ final class ClientIpResolverTest extends TestCase
         self::assertSame('2001:db8::3', $resolver->clientIp($ipv6));
     }
 
-    public function testForwardedHeaderTakesPrecedenceOverXForwardedFor(): void
+    public function testConflictingForwardedHeaderFamiliesAreRejectedUnlessConfigured(): void
     {
-        $resolver = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']));
+        $strict = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']));
         $request = $this->request('10.0.0.2', [
             'Forwarded' => 'for=203.0.113.20;proto=https;host="example.org:8443"',
             'X-Forwarded-For' => '198.51.100.1',
             'X-Forwarded-Proto' => 'http',
             'X-Forwarded-Host' => 'other.example',
             'X-Forwarded-Port' => '8080',
+            'Host' => 'example.com',
         ]);
 
-        self::assertSame('203.0.113.20', $resolver->clientIp($request));
-        self::assertSame('https', $resolver->scheme($request));
-        self::assertTrue($resolver->isSecure($request));
-        self::assertSame('example.org', $resolver->host($request));
-        self::assertSame(8443, $resolver->port($request));
+        self::assertSame('10.0.0.2', $strict->clientIp($request));
+        self::assertSame('http', $strict->scheme($request));
+        self::assertFalse($strict->isSecure($request));
+        self::assertSame('example.com', $strict->host($request));
+        self::assertSame(80, $strict->port($request));
+
+        $configured = new ClientIpResolver(
+            new TrustedProxies(['10.0.0.0/8']),
+            ClientIpResolver::HEADER_FORWARDED,
+        );
+
+        self::assertSame('203.0.113.20', $configured->clientIp($request));
+        self::assertSame('https', $configured->scheme($request));
+        self::assertTrue($configured->isSecure($request));
+        self::assertSame('example.org', $configured->host($request));
+        self::assertSame(8443, $configured->port($request));
     }
 
     public function testForwardedIpv6PortsAndUnknownEntries(): void
@@ -137,24 +149,63 @@ final class ClientIpResolverTest extends TestCase
         self::assertSame('2001:db8::1', $resolver->clientIp($request));
     }
 
-    public function testMalformedHeadersAreIgnoredSafely(): void
+    public function testMalformedHeadersAreIgnoredSafelyWithoutFallbacks(): void
     {
         $resolver = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']));
 
         $badXff = $this->request('10.0.0.2', ['X-Forwarded-For' => 'not-an-ip, 198.51.100.1']);
         self::assertSame('10.0.0.2', $resolver->clientIp($badXff));
 
-        $badForwardedFallsBackToXff = $this->request('10.0.0.2', [
+        $badForwarded = $this->request('10.0.0.2', ['Forwarded' => 'for=not-an-ip']);
+        self::assertSame('10.0.0.2', $resolver->clientIp($badForwarded));
+
+        $badForwardedWithXff = $this->request('10.0.0.2', [
             'Forwarded' => 'for=not-an-ip',
             'X-Forwarded-For' => '203.0.113.7',
         ]);
-        self::assertSame('203.0.113.7', $resolver->clientIp($badForwardedFallsBackToXff));
+        self::assertSame('10.0.0.2', $resolver->clientIp($badForwardedWithXff));
 
-        $emptyXffFallsBackToRealIp = $this->request('10.0.0.2', [
+        $emptyXff = $this->request('10.0.0.2', ['X-Forwarded-For' => '']);
+        self::assertSame('10.0.0.2', $resolver->clientIp($emptyXff));
+
+        $emptyXffWithRealIp = $this->request('10.0.0.2', [
             'X-Forwarded-For' => '   ',
             'X-Real-IP' => '203.0.113.6',
         ]);
-        self::assertSame('203.0.113.6', $resolver->clientIp($emptyXffFallsBackToRealIp));
+        self::assertSame('10.0.0.2', $resolver->clientIp($emptyXffWithRealIp));
+
+        $malformedXffWithRealIp = $this->request('10.0.0.2', [
+            'X-Forwarded-For' => 'not-an-ip',
+            'X-Real-IP' => '203.0.113.6',
+        ]);
+        self::assertSame('10.0.0.2', $resolver->clientIp($malformedXffWithRealIp));
+
+        $xRealIpOnly = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']), ClientIpResolver::HEADER_X_REAL_IP);
+        self::assertSame('203.0.113.6', $xRealIpOnly->clientIp($emptyXffWithRealIp));
+    }
+
+    public function testForwardedHostAndProtoUseOnlyTrustedHopElement(): void
+    {
+        $resolver = new ClientIpResolver(
+            new TrustedProxies(['10.0.0.0/8']),
+            ClientIpResolver::HEADER_FORWARDED,
+        );
+        $request = $this->request('10.0.0.2', [
+            'Host' => 'example.com',
+            'Forwarded' => 'host=evil.example;proto=https, for=10.0.0.5',
+        ]);
+
+        self::assertSame('example.com', $resolver->host($request));
+        self::assertSame('http', $resolver->scheme($request));
+        self::assertFalse($resolver->isSecure($request));
+        self::assertSame(80, $resolver->port($request));
+
+        $withHost = $this->request('10.0.0.2', [
+            'Forwarded' => 'for=203.0.113.1;proto=http, for=203.0.113.2;proto=https;host=public.example:8443',
+        ]);
+        self::assertSame('https', $resolver->scheme($withHost));
+        self::assertSame('public.example', $resolver->host($withHost));
+        self::assertSame(8443, $resolver->port($withHost));
     }
 
     public function testIpv4MappedRemoteIsNormalizedAndMatchesTrustedProxy(): void
@@ -220,7 +271,7 @@ final class ClientIpResolverTest extends TestCase
             'Forwarded' => 'for=203.0.113.1',
             'X-Forwarded-Proto' => 'https',
         ]);
-        self::assertSame('https', $resolver->scheme($forwardedWithoutProto));
+        self::assertSame('http', $resolver->scheme($forwardedWithoutProto));
 
         $invalidXfp = $this->request('10.0.0.2', ['X-Forwarded-Proto' => 'ftp']);
         self::assertSame('http', $resolver->scheme($invalidXfp));

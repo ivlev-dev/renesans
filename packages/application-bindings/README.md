@@ -1,5 +1,7 @@
 # renesans/application-bindings
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Интеграционный пакет верхнего уровня: сервис-провайдеры и консольные команды, связывающие предметные пакеты Renesans с [`Application`](../application/README.md) и [`Console`](../console/README.md). Доменные пакеты не зависят от `renesans/application` и `renesans/console`; все такие зависимости собраны здесь.
 
 ## Установка

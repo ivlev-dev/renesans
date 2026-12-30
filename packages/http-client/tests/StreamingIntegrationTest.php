@@ -7,11 +7,14 @@ namespace Renesans\Http\Client\Tests;
 require_once __DIR__ . '/HttpClientTestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Http\Client\Exception\NetworkException;
 use Renesans\Http\Client\Exception\RequestException;
 use Renesans\Http\Client\Exception\TimeoutException;
 use Renesans\Http\Client\HttpClientOptions;
+use Renesans\Http\Client\Internal\ResponseBodySource;
 use Renesans\Http\Client\Internal\ResponseBodyStream;
 use Renesans\Http\Client\Tests\Support\StreamingTestBody;
+use Renesans\Coroutine\Coroutine;
 use Renesans\Http\Message\Request;
 use Renesans\Server\Connection;
 
@@ -159,6 +162,100 @@ final class StreamingIntegrationTest extends HttpClientTestCase
     }
 
     #[Test]
+    public function buffersDelayedSmallFixedLengthResponseWithinThreshold(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $connection->write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", 2.0);
+            delay(0.05);
+            $connection->write('hello', 2.0);
+        });
+
+        $client = $this->createClient(new HttpClientOptions(responseBufferThreshold: 8192));
+        $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/small'));
+
+        self::assertNotInstanceOf(ResponseBodyStream::class, $response->getBody());
+        self::assertSame('hello', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function delayedLargeFixedLengthResponseRemainsLazy(): void
+    {
+        $state = new \stdClass();
+        $state->bodySent = false;
+        $server = $this->startRawServer(function (Connection $connection) use ($state): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $connection->write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n", 2.0);
+            delay(0.1);
+            $state->bodySent = true;
+            $connection->write(str_repeat('z', 100000), 2.0);
+        });
+
+        $client = $this->createClient(new HttpClientOptions(responseBufferThreshold: 8192));
+        $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/large'));
+
+        self::assertInstanceOf(ResponseBodyStream::class, $response->getBody());
+        self::assertFalse($state->bodySent);
+        $response->getBody()->close();
+    }
+
+    #[Test]
+    public function idleEventLoopDuringSyncBodyReadFailsAndClosesSource(): void
+    {
+        $source = new class () implements ResponseBodySource {
+            public int $closed = 0;
+
+            public function readChunk(int $maxBytes, bool $wait, ?int $deadline): string
+            {
+                Coroutine::suspend();
+
+                return 'never';
+            }
+
+            public function isComplete(): bool
+            {
+                return false;
+            }
+
+            public function getLength(): ?int
+            {
+                return null;
+            }
+
+            public function close(): void
+            {
+                $this->closed++;
+            }
+        };
+        $stream = new ResponseBodyStream(
+            $source,
+            '',
+            new Request('GET', 'http://example.com/'),
+            $this->loop,
+            null,
+        );
+
+        try {
+            $stream->read(10);
+            self::fail('Expected NetworkException');
+        } catch (NetworkException $error) {
+            self::assertStringContainsString('idle', $error->getMessage());
+        }
+
+        self::assertSame(1, $source->closed);
+    }
+
+    #[Test]
     public function bodyReadTimeoutThrowsTimeoutException(): void
     {
         $server = $this->startRawServer(function (Connection $connection): void {
@@ -168,7 +265,7 @@ final class StreamingIntegrationTest extends HttpClientTestCase
                 return;
             }
 
-            $connection->write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc", 2.0);
+            $connection->write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\nabc", 2.0);
             delay(0.3);
             $connection->write('defghij', 2.0);
         });

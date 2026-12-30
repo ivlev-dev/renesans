@@ -112,17 +112,30 @@ final class MethodMetadata
         return new self(
             $name,
             $declaringClass,
-            (bool) ($data['isPublic'] ?? false),
-            (bool) ($data['isProtected'] ?? false),
-            (bool) ($data['isPrivate'] ?? false),
-            (bool) ($data['isStatic'] ?? false),
-            (bool) ($data['isAbstract'] ?? false),
-            (bool) ($data['isFinal'] ?? false),
+            self::requireBool($data, 'isPublic'),
+            self::requireBool($data, 'isProtected'),
+            self::requireBool($data, 'isPrivate'),
+            self::requireBool($data, 'isStatic'),
+            self::requireBool($data, 'isAbstract'),
+            self::requireBool($data, 'isFinal'),
             $parameters,
             $returnType,
             $attributes,
-            (bool) ($data['isConstructor'] ?? false),
-            (bool) ($data['returnsReference'] ?? false),
+            self::requireBool($data, 'isConstructor'),
+            self::requireBool($data, 'returnsReference'),
         );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function requireBool(array $data, string $field): bool
+    {
+        $value = $data[$field] ?? false;
+        if (!is_bool($value)) {
+            throw new MetadataException('Invalid MethodMetadata ' . $field);
+        }
+
+        return $value;
     }
 }

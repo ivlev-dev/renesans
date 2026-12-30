@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\WebDav;
 
 use InvalidArgumentException;
+use Renesans\Coroutine\Coroutine;
 use Renesans\WebDav\Exceptions\LockedException;
 use Renesans\WebDav\Internal\FileMutex;
 
@@ -12,7 +13,8 @@ final class LockManager
 {
     private readonly FileMutex $mutex;
 
-    private int $depth = 0;
+    /** @var array<string, int> */
+    private array $depths = [];
 
     public function __construct(
         private readonly LockStoreInterface $store,
@@ -227,6 +229,16 @@ final class LockManager
         return $lock !== null && $lock->covers($path);
     }
 
+    /**
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    public function exclusive(callable $operation): mixed
+    {
+        return $this->atomically($operation);
+    }
+
     private function buildLock(
         string $path,
         LockScope $scope,
@@ -258,12 +270,14 @@ final class LockManager
      */
     private function atomically(callable $operation): mixed
     {
-        if ($this->depth > 0) {
+        $key = $this->contextKey();
+
+        if (($this->depths[$key] ?? 0) > 0) {
             return $operation();
         }
 
-        return $this->mutex->run(function () use ($operation): mixed {
-            $this->depth++;
+        return $this->mutex->run(function () use ($operation, $key): mixed {
+            $this->depths[$key] = ($this->depths[$key] ?? 0) + 1;
 
             try {
                 if ($this->store instanceof AtomicLockStoreInterface) {
@@ -272,9 +286,20 @@ final class LockManager
 
                 return $operation();
             } finally {
-                $this->depth--;
+                $this->depths[$key]--;
+
+                if ($this->depths[$key] <= 0) {
+                    unset($this->depths[$key]);
+                }
             }
         });
+    }
+
+    private function contextKey(): string
+    {
+        $id = Coroutine::getCurrentId();
+
+        return $id === null ? 'process:' . \getmypid() : 'coroutine:' . $id;
     }
 
     private static function assertDepth(int $depth): void

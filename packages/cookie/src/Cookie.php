@@ -40,7 +40,7 @@ final readonly class Cookie
         ?int $maxAge = null,
         string $path = '/',
         ?string $domain = null,
-        bool $secure = false,
+        bool $secure = true,
         bool $httpOnly = true,
         SameSite $sameSite = SameSite::Lax,
         bool $partitioned = false,
@@ -52,6 +52,10 @@ final readonly class Cookie
 
         if ($sameSite === SameSite::None && !$secure) {
             throw new InvalidCookieException('SameSite=None requires Secure attribute');
+        }
+
+        if ($partitioned && !$secure) {
+            throw new InvalidCookieException('Partitioned cookie requires Secure attribute');
         }
 
         if (str_starts_with($name, '__Host-')) {

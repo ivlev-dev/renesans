@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Renesans\Security\Internal;
 
+use Renesans\NetworkPolicy\IpAddressPolicy;
+
 final class IpAddress
 {
     private const int CACHE_LIMIT = 512;
@@ -68,15 +70,7 @@ final class IpAddress
 
     public static function mappedToIpv4(string $binary): ?string
     {
-        if (strlen($binary) !== 16) {
-            return null;
-        }
-
-        if (substr($binary, 0, 12) !== "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff") {
-            return null;
-        }
-
-        return substr($binary, 12, 4);
+        return IpAddressPolicy::mappedToIpv4($binary);
     }
 
     /**
@@ -133,54 +127,12 @@ final class IpAddress
 
     private static function normalizeUncached(string $ip): ?string
     {
-        $ip = trim($ip);
-
-        if ($ip === '') {
-            return null;
-        }
-
-        $binary = inet_pton($ip);
-
-        if ($binary === false) {
-            return null;
-        }
-
-        if (strlen($binary) === 16) {
-            $mapped = self::mappedToIpv4($binary);
-
-            if ($mapped !== null) {
-                $binary = $mapped;
-            }
-        }
-
-        $normalized = inet_ntop($binary);
-
-        return $normalized === false ? null : $normalized;
+        return IpAddressPolicy::normalize($ip);
     }
 
     private static function toBinaryUncached(string $ip): ?string
     {
-        $ip = trim($ip);
-
-        if ($ip === '') {
-            return null;
-        }
-
-        $binary = inet_pton($ip);
-
-        if ($binary === false) {
-            return null;
-        }
-
-        if (strlen($binary) === 16) {
-            $mapped = self::mappedToIpv4($binary);
-
-            if ($mapped !== null) {
-                return $mapped;
-            }
-        }
-
-        return $binary;
+        return IpAddressPolicy::toBinary($ip);
     }
 
     /**

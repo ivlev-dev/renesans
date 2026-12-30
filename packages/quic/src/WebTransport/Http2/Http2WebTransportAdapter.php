@@ -243,14 +243,22 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             throw new Http3Exception('HTTP/2 WebTransport session limit reached');
         }
 
+        if ($this->connection->localSetting(WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL) !== 1
+            || $this->connection->localSetting(WebTransportHttp2Settings::WT_ENABLED) !== 1
+        ) {
+            throw new Http3Exception('WebTransport is not enabled in local HTTP/2 settings');
+        }
+
         if ($status < 200 || $status >= 300) {
             throw new Http3Exception('Successful WebTransport extended CONNECT must use a 2xx :status');
         }
 
         $normalizedResponse = self::normalizeHeaders($responseHeaders);
+        $validatedResponse = [[':status', (string) $status], ...$normalizedResponse];
+        HeaderValidator::validateResponseHeaders($validatedResponse);
         $responseInit = WebTransportInit::fromHeaders($normalizedResponse);
         $peerExtras = $this->connection->peerExtraSettings();
-        $localAcked = $meta['localAcked'];
+        $localAcked = $this->connection->ackedLocalExtraSettings();
 
         $sendMaxData = self::reconcileSendLimit(
             $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0,
@@ -313,7 +321,12 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         }
 
         if ($meta['endStream'] && !$session->isClosed()) {
-            $session->markRemoteClosed(0, '', true);
+            if ($session->hasIncompleteCapsule()) {
+                $this->resetRemoteStreamCode($streamId, WebTransportHttp2Settings::WT_ERROR);
+                $session->markRemoteClosed(WebTransportHttp2Settings::WT_ERROR, 'Incomplete WebTransport capsule on END_STREAM', false);
+            } else {
+                $session->markRemoteClosed(0, '', true);
+            }
         }
 
         return $session;
@@ -326,8 +339,8 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
      */
     public function rejectSession(int $streamId, int $status = 403, array $headers = []): void
     {
-        if ($status >= 200 && $status < 300) {
-            throw new Http3Exception('rejectSession() requires a non-2xx status');
+        if ($status < 300 || $status > 599) {
+            throw new Http3Exception('rejectSession() requires a 3xx-5xx status');
         }
 
         $pairs = [[':status', (string) $status]];
@@ -335,6 +348,8 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         foreach (self::normalizeHeaders($headers) as $pair) {
             $pairs[] = $pair;
         }
+
+        HeaderValidator::validateResponseHeaders($pairs);
 
         unset(
             $this->pendingConnectRequests[$streamId],
@@ -577,6 +592,20 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             return;
         }
 
+        if ($this->connection->localSetting(WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL) !== 1
+            || $this->connection->localSetting(WebTransportHttp2Settings::WT_ENABLED) !== 1
+        ) {
+            $this->sendRejection($streamId, 403);
+
+            return;
+        }
+
+        if (\count($this->sessions) + \count($this->connectRequests) >= $this->maxSessions) {
+            $this->sendRejection($streamId, 429);
+
+            return;
+        }
+
         $initLimits = WebTransportInit::fromHeaders($headers);
         $this->requestHeaders[$streamId] = $headers;
         $this->connectRequests[$streamId] = [
@@ -610,6 +639,11 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         }
     }
 
+    private static function sessionIsClosed(Http2WebTransportSession $session): bool
+    {
+        return $session->isClosed();
+    }
+
     private function handleDataReceived(int $streamId, string $data, bool $endStream): int
     {
         $length = \strlen($data);
@@ -622,8 +656,13 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
 
             $consumed = $session->receiveCapsuleData($data);
 
-            if ($endStream) {
-                $session->markRemoteClosed(0, '', true);
+            if ($endStream && !self::sessionIsClosed($session)) {
+                if ($session->hasIncompleteCapsule()) {
+                    $this->resetRemoteStreamCode($streamId, WebTransportHttp2Settings::WT_ERROR);
+                    $session->markRemoteClosed(WebTransportHttp2Settings::WT_ERROR, 'Incomplete WebTransport capsule on END_STREAM', false);
+                } else {
+                    $session->markRemoteClosed(0, '', true);
+                }
             }
 
             if ($session->isClosed()) {
@@ -686,7 +725,11 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
 
         if ($session !== null) {
             if (!$session->isClosed()) {
-                $session->markRemoteClosed(0, '', false);
+                if ($session->hasIncompleteCapsule()) {
+                    $session->markRemoteClosed(WebTransportHttp2Settings::WT_ERROR, 'Incomplete WebTransport capsule on stream close', false);
+                } else {
+                    $session->markRemoteClosed(0, '', false);
+                }
             }
         }
 

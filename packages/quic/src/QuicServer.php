@@ -6,7 +6,11 @@ namespace Renesans\Quic;
 
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
+use Renesans\Quic\Crypto\RetryIntegrity;
 use Renesans\Quic\Crypto\StatelessReset;
+use Renesans\Quic\Internal\ConnectionRetryTokens;
+use Renesans\Quic\Internal\LongHeaderParser;
+use Renesans\Quic\Internal\MonotonicClock;
 use Renesans\Quic\Packet\LongPacketType;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
@@ -27,12 +31,34 @@ final class QuicServer
     /** @var array<string, QuicConnection> */
     private array $connections = [];
 
+    /** @var array<string, QuicConnection> */
+    private array $connectionsByDestinationId = [];
+
+    /** @var array<int, list<string>> */
+    private array $connectionDestinationIds = [];
+
+    /** @var array<int, string> */
+    private array $connectionPeers = [];
+
     /** @var list<callable(QuicConnection): void> */
     private array $connectionCallbacks = [];
 
     private bool $running = false;
 
     private ?Timer $timeoutTimer = null;
+
+    /** @var array<int, float> */
+    private array $connectionDeadlines = [];
+
+    /** @var array<int, int> */
+    private array $deadlineHeap = [];
+
+    /** @var array<int, int> */
+    private array $deadlineHeapPositions = [];
+
+    private ?float $scheduledDeadline = null;
+
+    private ?float $nextStalePruneAt = null;
 
     private readonly string $retrySecret;
 
@@ -46,6 +72,15 @@ final class QuicServer
     /** @var array<int, true> */
     private array $notifiedConnections = [];
 
+    /** @var array<int, array{peer: string, receivedBytes: int, sentBytes: int, outgoing: list<string>, challenge: list<string>, challengeData: ?string, nextRetryAt: float, deadline: float, retryInterval: float, attempts: int}> */
+    private array $pendingMigrations = [];
+
+    private const float PENDING_MIGRATION_RETRY_INTERVAL = 0.05;
+
+    private const float PENDING_MIGRATION_MAX_RETRY_INTERVAL = 0.25;
+
+    private const float PENDING_MIGRATION_TTL = 1.0;
+
     /** @var array<string, float> */
     private array $connectionCreatedAt = [];
 
@@ -58,12 +93,13 @@ final class QuicServer
     private readonly TransportParameters $parameters;
 
     /**
+     * @param string|list<string> $certificate
      * @param OpenSSLAsymmetricKey|string $privateKey
      * @param (\Closure(): float)|null    $clock optional monotonic/epoch clock for tests
      */
     public function __construct(
         string $address,
-        private readonly string $certificate,
+        private readonly string|array $certificate,
         private readonly OpenSSLAsymmetricKey|string $privateKey,
         ?TransportParameters $parameters = null,
         private readonly int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
@@ -142,6 +178,7 @@ final class QuicServer
 
         $this->timeoutTimer?->cancel();
         $this->timeoutTimer = null;
+        $this->scheduledDeadline = null;
 
         foreach ($this->connections as $connection) {
             if (!$connection->isClosed()) {
@@ -150,8 +187,16 @@ final class QuicServer
         }
 
         $this->connections = [];
+        $this->connectionsByDestinationId = [];
+        $this->connectionDestinationIds = [];
+        $this->connectionPeers = [];
         $this->connectionCreatedAt = [];
         $this->notifiedConnections = [];
+        $this->pendingMigrations = [];
+        $this->connectionDeadlines = [];
+        $this->deadlineHeap = [];
+        $this->deadlineHeapPositions = [];
+        $this->nextStalePruneAt = null;
         $this->socket->stop();
         $this->running = false;
     }
@@ -181,10 +226,103 @@ final class QuicServer
      */
     public function connections(): array
     {
-        return $this->connections;
+        $active = [];
+
+        foreach ($this->connections as $peer => $connection) {
+            if (!$connection->isClosed()) {
+                $active[$peer] = $connection;
+            }
+        }
+
+        return $active;
     }
 
     private function handleDatagram(UdpDatagram $datagram): void
+    {
+        try {
+            $this->processDatagram($datagram);
+        } catch (\Throwable $error) {
+            $this->handleDatagramError($datagram, $error);
+        }
+    }
+
+    private function handleDatagramError(UdpDatagram $datagram, \Throwable $error): void
+    {
+        $now = $this->now();
+        $peer = $datagram->peer;
+        $connection = $this->connections[$peer] ?? null;
+
+        if ($connection === null) {
+            try {
+                $connection = $this->findConnectionByDestinationId($datagram->data);
+            } catch (\Throwable) {
+                $connection = null;
+            }
+        }
+
+        if ($connection !== null) {
+            $connectionId = \spl_object_id($connection);
+            $ownerPeer = $this->connectionPeers[$connectionId] ?? null;
+            $pending = $this->pendingMigrations[$connectionId] ?? null;
+
+            if ($ownerPeer !== $peer) {
+                if ($pending !== null && $pending['peer'] === $peer) {
+                    unset($this->pendingMigrations[$connectionId]);
+                    $connection->cancelPathChallenge();
+                    $this->refreshConnectionDeadline($connection, $now);
+                }
+
+                \error_log(sprintf(
+                    'QUIC server rejected datagram error from %s: %s: %s',
+                    $peer,
+                    $error::class,
+                    $error->getMessage(),
+                ));
+
+                return;
+            }
+
+            \error_log(sprintf(
+                'QUIC server aborted connection for %s: %s: %s',
+                $peer,
+                $error::class,
+                $error->getMessage(),
+            ));
+
+            try {
+                $this->abortConnection($connection, $peer, $error, $now);
+            } catch (\Throwable $abortError) {
+                \error_log(sprintf(
+                    'QUIC server cleanup failed for %s: %s: %s',
+                    $peer,
+                    $abortError::class,
+                    $abortError->getMessage(),
+                ));
+
+                try {
+                    $this->removeConnection($connection);
+                } catch (\Throwable $removeError) {
+                    \error_log(sprintf(
+                        'QUIC server removal failed for %s: %s: %s',
+                        $peer,
+                        $removeError::class,
+                        $removeError->getMessage(),
+                    ));
+                }
+            }
+
+            return;
+        }
+
+        \error_log(sprintf(
+            'QUIC server dropped datagram from %s with error: %s: %s',
+            $peer,
+            $error::class,
+            $error->getMessage(),
+        ));
+    }
+
+    private function processDatagram(UdpDatagram $datagram): void
     {
         $now = $this->now();
         $peer = $datagram->peer;
@@ -194,26 +332,39 @@ final class QuicServer
             return;
         }
 
-        $this->pruneStaleConnections($now);
+        if ($this->nextStalePruneAt === null || $now >= $this->nextStalePruneAt) {
+            $this->pruneStaleConnections($now);
+            $this->nextStalePruneAt = $now + 1.0;
+        }
+
+        $this->pruneExpiredPendingMigrations($now);
 
         if ($datagram->data === '') {
             return;
         }
 
         $connection = $this->connections[$peer] ?? null;
-        $created = false;
-        $migrated = false;
+        $migrationCandidate = false;
 
         if ($connection === null) {
             $connection = $this->findConnectionByDestinationId($datagram->data);
 
             if ($connection !== null) {
-                $oldPeer = \array_search($connection, $this->connections, true);
-                $this->connections[$peer] = $connection;
+                $oldPeer = $this->connectionPeers[\spl_object_id($connection)] ?? null;
 
                 if (\is_string($oldPeer) && $oldPeer !== $peer) {
-                    unset($this->connections[$oldPeer], $this->connectionCreatedAt[$oldPeer]);
-                    $migrated = true;
+                    if ($connection->peerTransportParameters()?->disableActiveMigration === true) {
+                        return;
+                    }
+
+                    $pendingId = \spl_object_id($connection);
+                    $pending = $this->pendingMigrations[$pendingId] ?? null;
+
+                    if ($pending === null) {
+                        $migrationCandidate = true;
+                    } elseif ($pending['peer'] !== $peer) {
+                        return;
+                    }
                 }
             }
         }
@@ -233,6 +384,44 @@ final class QuicServer
                 return;
             }
 
+            $localConnectionId = null;
+
+            if ($this->requireRetry) {
+                $headerInfo = LongHeaderParser::parseLongHeaderIds($datagram->data);
+                $token = LongHeaderParser::readInitialToken($datagram->data);
+                $retryTokens = new ConnectionRetryTokens(
+                    true,
+                    $this->retrySecret,
+                    $peer,
+                    $this->retryTokenTtl,
+                    $this->clock,
+                );
+
+                if ($token === '') {
+                    $retrySource = new ConnectionId(\random_bytes(8));
+                    $retryToken = $retryTokens->issueToken($headerInfo['destination'], $retrySource);
+                    $retry = RetryIntegrity::sign(
+                        $headerInfo['destination'],
+                        $headerInfo['source'],
+                        $retrySource,
+                        $retryToken,
+                    );
+                    $this->socket->sendTo(PacketCodec::encode($retry), $peer);
+
+                    return;
+                }
+
+                if ($retryTokens->validateIncomingToken(
+                    $token,
+                    $headerInfo['destination'],
+                    $headerInfo['destination'],
+                ) === null) {
+                    return;
+                }
+
+                $localConnectionId = $headerInfo['destination'];
+            }
+
             $connection = QuicConnection::server(
                 $this->certificate,
                 $this->privateKey,
@@ -246,19 +435,123 @@ final class QuicServer
                 $peer,
                 $this->retryTokenTtl,
                 $this->statelessResetSecret,
+                $this->clock,
+                $localConnectionId,
             );
             $this->connections[$peer] = $connection;
             $this->connectionCreatedAt[$peer] = $now;
-            $created = true;
+            $this->connectionPeers[\spl_object_id($connection)] = $peer;
+            $connection->setConnectionIdChangeListener(function () use ($connection): void {
+                $this->syncConnectionIndex($connection);
+            });
+            $this->syncConnectionIndex($connection);
         }
+
+        $connectionId = \spl_object_id($connection);
+        $isPendingPeer = isset($this->pendingMigrations[$connectionId])
+            && $this->pendingMigrations[$connectionId]['peer'] === $peer;
 
         try {
             $outgoing = $connection->receiveDatagram($datagram->data, $now);
-        } catch (QuicException) {
-            if ($created || !$connection->isConnected() || $connection->isClosed()) {
-                unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
-                $this->forgetConnectionNotification($connection);
+        } catch (\Throwable $exception) {
+            if ($migrationCandidate || $isPendingPeer) {
+                return;
             }
+
+            $this->abortConnection($connection, $peer, $exception, $now);
+
+            return;
+        }
+
+        $this->syncConnectionIndex($connection);
+
+        if ($migrationCandidate) {
+            if ($connection->isClosed()) {
+                if ($connection->isDrainingComplete($now)) {
+                    $this->removeConnection($connection);
+                }
+
+                return;
+            }
+
+            try {
+                $challenge = $connection->initiatePathChallengeDatagram(null, false);
+                $challengeData = $connection->pendingPathChallenge();
+            } catch (\Throwable $challengeError) {
+                $connection->cancelPathChallenge();
+                \error_log(sprintf(
+                    'QUIC migration challenge failed for %s: %s: %s',
+                    $peer,
+                    $challengeError::class,
+                    $challengeError->getMessage(),
+                ));
+
+                return;
+            }
+
+            $this->pendingMigrations[$connectionId] = [
+                'peer' => $peer,
+                'receivedBytes' => \strlen($datagram->data),
+                'sentBytes' => 0,
+                'outgoing' => $outgoing,
+                'challenge' => $challenge,
+                'challengeData' => $challengeData,
+                'nextRetryAt' => $now + self::PENDING_MIGRATION_RETRY_INTERVAL,
+                'deadline' => $now + self::PENDING_MIGRATION_TTL,
+                'retryInterval' => self::PENDING_MIGRATION_RETRY_INTERVAL,
+                'attempts' => 0,
+            ];
+            $this->sendPendingMigrationChallenge($connectionId, $now, false, false);
+            $this->refreshConnectionDeadline($connection, $now);
+            $this->scheduleTimeout();
+
+            return;
+        }
+
+        if ($isPendingPeer) {
+            if ($connection->isClosed()) {
+                if ($connection->isDrainingComplete($now)) {
+                    $this->removeConnection($connection);
+                }
+
+                return;
+            }
+
+            $pendingMigration = $this->pendingMigrations[$connectionId];
+            $pendingMigration['receivedBytes'] += \strlen($datagram->data);
+            $pendingMigration['outgoing'] = [...$pendingMigration['outgoing'], ...$outgoing];
+            $this->pendingMigrations[$connectionId] = $pendingMigration;
+
+            if (!$connection->isPathValidated()) {
+                $this->sendPendingMigrationChallenge($connectionId, $now, false, false);
+                $this->refreshConnectionDeadline($connection, $now);
+                $this->scheduleTimeout();
+
+                return;
+            }
+
+            $pendingOutgoing = $this->pendingMigrations[$connectionId]['outgoing'];
+            unset($this->pendingMigrations[$connectionId]);
+            $oldPeer = $this->connectionPeers[$connectionId] ?? null;
+
+            $createdAt = \is_string($oldPeer)
+                ? ($this->connectionCreatedAt[$oldPeer] ?? $now)
+                : ($this->connectionCreatedAt[$peer] ?? $now);
+
+            if (\is_string($oldPeer) && $oldPeer !== $peer) {
+                unset($this->connections[$oldPeer], $this->connectionCreatedAt[$oldPeer]);
+            }
+
+            $this->connections[$peer] = $connection;
+            $this->connectionCreatedAt[$peer] = $createdAt;
+            $this->connectionPeers[$connectionId] = $peer;
+
+            foreach ($pendingOutgoing as $wire) {
+                $this->socket->sendTo($wire, $peer);
+            }
+
+            $this->refreshConnectionDeadline($connection, $now);
+            $this->scheduleTimeout();
 
             return;
         }
@@ -271,32 +564,229 @@ final class QuicServer
                 $callback($connection);
             }
 
+            $this->syncConnectionIndex($connection);
             $outgoing = [...$outgoing, ...$connection->flush($now)];
-        }
-
-        if ($migrated) {
-            try {
-                $outgoing = [...$outgoing, ...$connection->initiatePathChallenge()];
-            } catch (QuicException) {
-                // Path challenge after migration is best-effort; loss recovery handles failures.
-            }
         }
 
         foreach ($outgoing as $wire) {
             $this->socket->sendTo($wire, $peer);
         }
 
-        if ($connection->isClosed()) {
-            unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
-            $this->forgetConnectionNotification($connection);
+        if ($connection->isClosed() && $connection->isDrainingComplete($now)) {
+            $this->removeConnection($connection);
+        } else {
+            $this->refreshConnectionDeadline($connection, $now);
         }
 
         $this->scheduleTimeout();
     }
 
+    private function sendPendingMigrationChallenge(
+        int $connectionId,
+        ?float $now = null,
+        bool $retry = false,
+        bool $force = false,
+    ): void {
+        $pending = $this->pendingMigrations[$connectionId] ?? null;
+
+        if ($pending === null) {
+            return;
+        }
+
+        $now ??= $this->now();
+        $wires = $pending['challenge'];
+
+        if ($wires === [] && $retry) {
+            if (!$force && $now < $pending['nextRetryAt']) {
+                return;
+            }
+
+            $connection = $this->connectionForId($connectionId);
+
+            if ($connection === null || $connection->isClosed() || $pending['challengeData'] === null) {
+                return;
+            }
+
+            $wires = $connection->encodePathChallengeDatagram($pending['challengeData'], false);
+
+            if ($wires === []) {
+                $this->pendingMigrations[$connectionId]['nextRetryAt'] = $now + $pending['retryInterval'];
+
+                return;
+            }
+        }
+
+        if ($wires === []) {
+            return;
+        }
+
+        $challengeBytes = 0;
+
+        foreach ($wires as $wire) {
+            $challengeBytes += \strlen($wire);
+        }
+
+        if ($pending['sentBytes'] + $challengeBytes > 3 * $pending['receivedBytes']) {
+            $this->pendingMigrations[$connectionId]['nextRetryAt'] = $now + $pending['retryInterval'];
+
+            return;
+        }
+
+        foreach ($wires as $wire) {
+            $this->socket->sendTo($wire, $pending['peer']);
+        }
+
+        $this->pendingMigrations[$connectionId]['sentBytes'] += $challengeBytes;
+        $this->pendingMigrations[$connectionId]['challenge'] = [];
+        $this->pendingMigrations[$connectionId]['attempts'] = $pending['attempts'] + 1;
+        $this->pendingMigrations[$connectionId]['nextRetryAt'] = $now + $pending['retryInterval'];
+        $this->pendingMigrations[$connectionId]['retryInterval'] = \min(
+            self::PENDING_MIGRATION_MAX_RETRY_INTERVAL,
+            $pending['retryInterval'] * 2.0,
+        );
+    }
+
+    private function connectionForId(int $connectionId): ?QuicConnection
+    {
+        $peer = $this->connectionPeers[$connectionId] ?? null;
+
+        if ($peer === null) {
+            return null;
+        }
+
+        return $this->connections[$peer] ?? null;
+    }
+
+    private function pruneExpiredPendingMigrations(float $now): void
+    {
+        foreach ($this->pendingMigrations as $connectionId => $pending) {
+            if ($now < $pending['deadline']) {
+                continue;
+            }
+
+            unset($this->pendingMigrations[$connectionId]);
+            $connection = $this->connectionForId($connectionId);
+
+            if ($connection !== null) {
+                $connection->cancelPathChallenge();
+            }
+        }
+    }
+
+    private function abortConnection(
+        QuicConnection $connection,
+        string $peer,
+        \Throwable $exception,
+        float $now,
+    ): void {
+        $code = $exception instanceof QuicException
+            ? ($exception->transportErrorCode() ?? 0x0A)
+            : 0x0A;
+        $outgoing = [];
+
+        try {
+            $outgoing = $connection->close($code, $exception->getMessage());
+        } catch (\Throwable $closeError) {
+            \error_log(sprintf(
+                'QUIC server close failed for %s: %s: %s',
+                $peer,
+                $closeError::class,
+                $closeError->getMessage(),
+            ));
+            $outgoing = [];
+        }
+
+        if ($outgoing === []) {
+            try {
+                $outgoing = $connection->flush($now);
+            } catch (\Throwable $flushError) {
+                \error_log(sprintf(
+                    'QUIC server flush failed for %s: %s: %s',
+                    $peer,
+                    $flushError::class,
+                    $flushError->getMessage(),
+                ));
+                $outgoing = [];
+            }
+        }
+
+        $connectionId = \spl_object_id($connection);
+
+        if ($connection->isClosed() && isset($this->pendingMigrations[$connectionId])) {
+            unset($this->pendingMigrations[$connectionId]);
+            $connection->cancelPathChallenge();
+        }
+
+        foreach ($outgoing as $wire) {
+            try {
+                $this->socket->sendTo($wire, $peer);
+            } catch (\Throwable $sendError) {
+                \error_log(sprintf(
+                    'QUIC server close send failed for %s: %s: %s',
+                    $peer,
+                    $sendError::class,
+                    $sendError->getMessage(),
+                ));
+            }
+        }
+
+        if ($connection->isClosed() && $connection->isDrainingComplete($now)) {
+            $this->removeConnection($connection);
+        } else {
+            $this->syncConnectionIndex($connection);
+            $this->refreshConnectionDeadline($connection, $now);
+            $this->scheduleTimeout();
+        }
+    }
+
+    private function removeConnection(QuicConnection $connection): void
+    {
+        $id = \spl_object_id($connection);
+        $peer = $this->connectionPeers[$id] ?? null;
+
+        if ($peer !== null && ($this->connections[$peer] ?? null) === $connection) {
+            unset($this->connections[$peer], $this->connectionCreatedAt[$peer], $this->connectionPeers[$id]);
+        }
+
+        foreach ($this->connectionDestinationIds[$id] ?? [] as $destinationId) {
+            if (($this->connectionsByDestinationId[$destinationId] ?? null) === $connection) {
+                unset($this->connectionsByDestinationId[$destinationId]);
+            }
+        }
+
+        unset($this->connectionDestinationIds[$id]);
+        unset($this->pendingMigrations[$id]);
+        $this->heapRemove($id);
+        unset($this->connectionDeadlines[$id]);
+        $connection->setConnectionIdChangeListener(null);
+        $this->forgetConnectionNotification($connection);
+    }
+
+    private function syncConnectionIndex(QuicConnection $connection): void
+    {
+        $id = \spl_object_id($connection);
+        $previous = $this->connectionDestinationIds[$id] ?? [];
+        $current = $connection->localConnectionIds();
+        $currentLookup = [];
+
+        foreach ($current as $destinationId) {
+            $currentLookup[$destinationId] = true;
+            $this->connectionsByDestinationId[$destinationId] = $connection;
+        }
+
+        foreach ($previous as $destinationId) {
+            if (!isset($currentLookup[$destinationId])
+                && ($this->connectionsByDestinationId[$destinationId] ?? null) === $connection) {
+                unset($this->connectionsByDestinationId[$destinationId]);
+            }
+        }
+
+        $this->connectionDestinationIds[$id] = $current;
+    }
+
     private function now(): float
     {
-        return $this->clock !== null ? ($this->clock)() : \microtime(true);
+        return $this->clock !== null ? ($this->clock)() : MonotonicClock::now();
     }
 
     private function allowDatagramFrom(string $peerIp, float $now): bool
@@ -375,8 +865,9 @@ final class QuicServer
     {
         foreach ($this->connections as $peer => $connection) {
             if ($connection->isClosed()) {
-                unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
-                $this->forgetConnectionNotification($connection);
+                if ($connection->isDrainingComplete($now)) {
+                    $this->removeConnection($connection);
+                }
 
                 continue;
             }
@@ -388,8 +879,7 @@ final class QuicServer
             }
 
             if ($now - $createdAt > self::UNVALIDATED_CONNECTION_TTL) {
-                unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
-                $this->forgetConnectionNotification($connection);
+                $this->removeConnection($connection);
             }
         }
     }
@@ -531,62 +1021,282 @@ final class QuicServer
             $destinationId = \substr($datagram, 1, 8);
         }
 
-        foreach ($this->connections as $connection) {
-            if ($connection->matchesLocalConnectionId($destinationId)) {
-                return $connection;
-            }
+        $connection = $this->connectionsByDestinationId[$destinationId] ?? null;
+
+        if ($connection !== null && $connection->matchesLocalConnectionId($destinationId)) {
+            return $connection;
         }
 
         return null;
     }
 
-    private function scheduleTimeout(): void
+    private function refreshConnectionDeadline(QuicConnection $connection, float $now): void
     {
-        $this->timeoutTimer?->cancel();
-        $this->timeoutTimer = null;
+        $id = \spl_object_id($connection);
+        $timeout = $connection->nextTimeout($now);
 
-        if (!$this->running) {
+        if ($timeout === null) {
+            $this->heapRemove($id);
+            unset($this->connectionDeadlines[$id]);
+
             return;
         }
 
-        $earliest = null;
+        $this->heapSet($id, $now + $timeout);
+    }
+
+    private function heapSet(int $id, float $deadline): void
+    {
+        if (isset($this->deadlineHeapPositions[$id])) {
+            $this->connectionDeadlines[$id] = $deadline;
+            $index = $this->deadlineHeapPositions[$id];
+
+            if (!$this->heapSiftUp($index)) {
+                $this->heapSiftDown($index);
+            }
+
+            return;
+        }
+
+        $this->connectionDeadlines[$id] = $deadline;
+        $index = \count($this->deadlineHeap);
+        $this->deadlineHeap[] = $id;
+        $this->deadlineHeapPositions[$id] = $index;
+        $this->heapSiftUp($index);
+    }
+
+    private function heapRemove(int $id): void
+    {
+        if (!isset($this->deadlineHeapPositions[$id])) {
+            return;
+        }
+
+        $index = $this->deadlineHeapPositions[$id];
+        unset($this->deadlineHeapPositions[$id]);
+        $lastIndex = \count($this->deadlineHeap) - 1;
+
+        if ($index === $lastIndex) {
+            \array_pop($this->deadlineHeap);
+
+            return;
+        }
+
+        $lastId = $this->deadlineHeap[$lastIndex];
+        \array_pop($this->deadlineHeap);
+        $this->deadlineHeap[$index] = $lastId;
+        $this->deadlineHeapPositions[$lastId] = $index;
+
+        if (!$this->heapSiftUp($index)) {
+            $this->heapSiftDown($index);
+        }
+    }
+
+    private function heapSiftUp(int $index): bool
+    {
+        $moved = false;
+
+        while ($index > 0) {
+            $parent = \intdiv($index - 1, 2);
+
+            if (!$this->heapLess($this->deadlineHeap[$index], $this->deadlineHeap[$parent])) {
+                break;
+            }
+
+            $this->heapSwap($index, $parent);
+            $index = $parent;
+            $moved = true;
+        }
+
+        return $moved;
+    }
+
+    private function heapSiftDown(int $index): void
+    {
+        $count = \count($this->deadlineHeap);
+
+        while (true) {
+            $left = $index * 2 + 1;
+
+            if ($left >= $count) {
+                return;
+            }
+
+            $smallest = $left;
+            $right = $left + 1;
+
+            if ($right < $count && $this->heapLess($this->deadlineHeap[$right], $this->deadlineHeap[$left])) {
+                $smallest = $right;
+            }
+
+            if (!$this->heapLess($this->deadlineHeap[$smallest], $this->deadlineHeap[$index])) {
+                return;
+            }
+
+            $this->heapSwap($index, $smallest);
+            $index = $smallest;
+        }
+    }
+
+    private function heapSwap(int $left, int $right): void
+    {
+        $leftId = $this->deadlineHeap[$left];
+        $rightId = $this->deadlineHeap[$right];
+        $this->deadlineHeap[$left] = $rightId;
+        $this->deadlineHeap[$right] = $leftId;
+        $this->deadlineHeapPositions[$leftId] = $right;
+        $this->deadlineHeapPositions[$rightId] = $left;
+    }
+
+    private function heapLess(int $leftId, int $rightId): bool
+    {
+        $left = $this->connectionDeadlines[$leftId] ?? \INF;
+        $right = $this->connectionDeadlines[$rightId] ?? \INF;
+
+        if ($left === $right) {
+            return $leftId < $rightId;
+        }
+
+        return $left < $right;
+    }
+
+    private function earliestConnectionId(): ?int
+    {
+        return $this->deadlineHeap[0] ?? null;
+    }
+
+    private function earliestConnectionDeadline(): ?float
+    {
+        $id = $this->deadlineHeap[0] ?? null;
+
+        if ($id === null) {
+            return null;
+        }
+
+        return $this->connectionDeadlines[$id] ?? null;
+    }
+
+    private function scheduleTimeout(): void
+    {
+        if (!$this->running) {
+            $this->timeoutTimer?->cancel();
+            $this->timeoutTimer = null;
+            $this->scheduledDeadline = null;
+
+            return;
+        }
+
         $now = $this->now();
+        $earliest = $this->earliestConnectionDeadline();
 
-        foreach ($this->connections as $connection) {
-            $timeout = $connection->nextTimeout($now);
+        foreach ($this->pendingMigrations as $pending) {
+            $due = \min($pending['nextRetryAt'], $pending['deadline']);
 
-            if ($timeout !== null && ($earliest === null || $timeout < $earliest)) {
-                $earliest = $timeout;
+            if ($earliest === null || $due < $earliest) {
+                $earliest = $due;
             }
         }
 
         if ($earliest === null) {
+            if ($this->timeoutTimer !== null) {
+                $this->timeoutTimer->cancel();
+                $this->timeoutTimer = null;
+                $this->scheduledDeadline = null;
+            }
+
             return;
         }
 
-        $this->timeoutTimer = Loop::delay(\max(0.001, $earliest), function (): void {
+        if ($this->timeoutTimer !== null
+            && $this->scheduledDeadline !== null
+            && $this->scheduledDeadline <= $earliest) {
+            return;
+        }
+
+        $this->timeoutTimer?->cancel();
+        $delay = \max(0.001, $earliest - $now);
+        $this->scheduledDeadline = $now + $delay;
+        $this->timeoutTimer = Loop::delay($delay, function (): void {
             $this->timeoutTimer = null;
+            $this->scheduledDeadline = null;
 
             if (!$this->running) {
                 return;
             }
 
             $now = $this->now();
+            $this->pruneExpiredPendingMigrations($now);
 
-            foreach ($this->connections as $peer => $connection) {
-                try {
-                    $outgoing = $connection->onTimeout($now);
-                } catch (QuicException) {
+            if ($this->nextStalePruneAt === null || $now >= $this->nextStalePruneAt) {
+                $this->pruneStaleConnections($now);
+                $this->nextStalePruneAt = $now + 1.0;
+            }
+
+            $dueConnections = [];
+
+            while (($connectionId = $this->earliestConnectionId()) !== null
+                && ($this->connectionDeadlines[$connectionId] ?? \INF) <= $now + 1e-9) {
+                $connection = $this->connectionForId($connectionId);
+                $peer = $this->connectionPeers[$connectionId] ?? null;
+                $this->heapRemove($connectionId);
+                unset($this->connectionDeadlines[$connectionId]);
+
+                if ($connection === null || $peer === null) {
                     continue;
                 }
 
-                foreach ($outgoing as $wire) {
-                    $this->socket->sendTo($wire, $peer);
+                $dueConnections[$connectionId] = [$peer, $connection];
+            }
+
+            foreach ($dueConnections as $connectionId => [$peer, $connection]) {
+                try {
+                    $outgoing = $connection->onTimeout($now);
+                } catch (\Throwable $exception) {
+                    $pending = $this->pendingMigrations[$connectionId] ?? null;
+                    $abortPeer = $pending['peer'] ?? $peer;
+                    unset($this->pendingMigrations[$connectionId]);
+                    $this->abortConnection($connection, $abortPeer, $exception, $now);
+                    continue;
                 }
 
-                if ($connection->isClosed()) {
-                    unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
-                    $this->forgetConnectionNotification($connection);
+                $pending = $this->pendingMigrations[$connectionId] ?? null;
+
+                if ($pending !== null && $outgoing !== []) {
+                    $pending['outgoing'] = [...$pending['outgoing'], ...$outgoing];
+                    $this->pendingMigrations[$connectionId] = $pending;
+                } else {
+                    foreach ($outgoing as $wire) {
+                        $this->socket->sendTo($wire, $peer);
+                    }
+                }
+
+                $this->syncConnectionIndex($connection);
+
+                if ($connection->isClosed() && $connection->isDrainingComplete($now)) {
+                    $this->removeConnection($connection);
+                } else {
+                    $this->refreshConnectionDeadline($connection, $now);
+                }
+            }
+
+            foreach (\array_keys($this->pendingMigrations) as $connectionId) {
+                $pending = $this->pendingMigrations[$connectionId];
+                $connection = $this->connectionForId($connectionId);
+
+                if ($connection === null || $connection->isClosed()) {
+                    unset($this->pendingMigrations[$connectionId]);
+
+                    continue;
+                }
+
+                if ($now >= $pending['deadline']) {
+                    unset($this->pendingMigrations[$connectionId]);
+                    $connection->cancelPathChallenge();
+
+                    continue;
+                }
+
+                if ($now >= $pending['nextRetryAt']) {
+                    $this->sendPendingMigrationChallenge($connectionId, $now, true, false);
                 }
             }
 

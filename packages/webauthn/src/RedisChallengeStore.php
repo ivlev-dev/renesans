@@ -40,6 +40,14 @@ end
 return removed
 LUA;
 
+    private const string CONSUME_SCRIPT = <<<'LUA'
+local raw = redis.call('GET', KEYS[1])
+if raw then
+    redis.call('DEL', KEYS[1])
+end
+return raw
+LUA;
+
     private readonly string $prefix;
 
     private readonly string $scanPattern;
@@ -100,7 +108,7 @@ LUA;
     public function consume(string $challenge, ?int $now = null): ?ChallengeData
     {
         $raw = $this->execute(
-            fn (): mixed => $this->redis->command('GETDEL', $this->keyFor($challenge)),
+            fn (): mixed => $this->redis->eval(self::CONSUME_SCRIPT, [$this->keyFor($challenge)], []),
         );
 
         if ($raw === null || $raw === false) {

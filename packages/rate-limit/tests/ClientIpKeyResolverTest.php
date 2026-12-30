@@ -114,12 +114,12 @@ final class ClientIpKeyResolverTest extends TestCase
     }
 
     #[Test]
-    public function invalidChainEntriesAreDiscardedAndOtherHeadersValidated(): void
+    public function invalidChainEntriesAndConflictingHeadersFailClosed(): void
     {
         $resolver = new ClientIpKeyResolver(['10.0.0.2', '10.0.0.5']);
 
         self::assertSame(
-            '203.0.113.7',
+            '10.0.0.2',
             $resolver->resolve($this->request(
                 ['REMOTE_ADDR' => '10.0.0.2'],
                 ['X-Forwarded-For' => 'not-an-ip, 203.0.113.7, 10.0.0.5'],
@@ -127,13 +127,21 @@ final class ClientIpKeyResolverTest extends TestCase
         );
 
         self::assertSame(
-            '203.0.113.8',
+            '10.0.0.2',
             $resolver->resolve($this->request(
                 ['REMOTE_ADDR' => '10.0.0.2'],
                 [
                     'X-Forwarded-For' => ['198.51.100.1, 10.0.0.5', '203.0.113.8:12345'],
                     'X-Real-IP' => '198.51.100.9',
                 ],
+            )),
+        );
+
+        self::assertSame(
+            '203.0.113.8',
+            $resolver->resolve($this->request(
+                ['REMOTE_ADDR' => '10.0.0.2'],
+                ['X-Forwarded-For' => ['198.51.100.1, 10.0.0.5', '203.0.113.8:12345']],
             )),
         );
 
@@ -146,7 +154,7 @@ final class ClientIpKeyResolverTest extends TestCase
         );
 
         self::assertSame(
-            '203.0.113.6',
+            '10.0.0.2',
             $resolver->resolve($this->request(
                 ['REMOTE_ADDR' => '10.0.0.2'],
                 ['X-Forwarded-For' => '   , not-an-ip', 'X-Real-IP' => '203.0.113.6'],
@@ -158,6 +166,15 @@ final class ClientIpKeyResolverTest extends TestCase
             $resolver->resolve($this->request(
                 ['REMOTE_ADDR' => '10.0.0.2'],
                 ['X-Real-IP' => 'not-an-ip'],
+            )),
+        );
+
+        $forwarded = new ClientIpKeyResolver(['10.0.0.0/8'], \Renesans\Security\ClientIpResolver::HEADER_FORWARDED);
+        self::assertSame(
+            '203.0.113.9',
+            $forwarded->resolve($this->request(
+                ['REMOTE_ADDR' => '10.0.0.2'],
+                ['Forwarded' => 'for=203.0.113.9', 'X-Forwarded-For' => '198.51.100.1'],
             )),
         );
     }

@@ -228,6 +228,39 @@ final class MaintenanceMiddlewareTest extends HttpTestCase
 
         $other = $middleware->process($this->request('/app'), $this->handler());
         self::assertSame(503, $other->getStatusCode());
+
+        foreach ([
+            '/health/../admin',
+            '/health/%2e%2e/admin',
+            '/health/..%2Fadmin',
+            '/health/%2e%2e%2fadmin',
+            '/health/..',
+            '/health/%2e%2e/',
+        ] as $path) {
+            $blockedPath = $middleware->process($this->request($path), $this->handler());
+            self::assertSame(503, $blockedPath->getStatusCode(), $path);
+        }
+    }
+
+    #[Test]
+    public function normalizedSuspiciousPathsCannotBypassMaintenanceThroughRouter(): void
+    {
+        $server = $this->startHttpServer();
+        $server->use(new MaintenanceMiddleware(new MaintenanceMode(true)));
+        $router = new \Renesans\Http\Router();
+        $router->get('/admin', static fn (): ResponseInterface => new Response(200, ['Content-Type' => 'text/plain'], 'admin'));
+        $router->get('/health/live', static fn (): ResponseInterface => new Response(200, ['Content-Type' => 'text/plain'], 'health'));
+        $server->setHandler($router);
+
+        $this->inCoroutine(function () use ($server): void {
+            foreach (['/health/../admin', '/health/%2e%2e/admin', '/health/..%2Fadmin'] as $path) {
+                $response = $this->httpRequest($server, 'GET', $path);
+                self::assertSame(503, $response->status, $path);
+            }
+
+            $health = $this->httpRequest($server, 'GET', '/health/live');
+            self::assertSame(200, $health->status);
+        });
     }
 
     #[Test]

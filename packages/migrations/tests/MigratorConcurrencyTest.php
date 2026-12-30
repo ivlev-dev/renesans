@@ -180,7 +180,7 @@ final class MigratorConcurrencyTest extends TestCase
             self::assertSame(['migrated', 'migrated'], array_column($records, 'status'));
             self::assertSame(['002'], $this->markers($connection));
             self::assertSame(
-                ['acquire:fresh_key', 'acquire:fresh_key', 'release:fresh_key', 'release:fresh_key'],
+                ['acquire:fresh_key', 'release:fresh_key'],
                 $lock->events,
             );
         });

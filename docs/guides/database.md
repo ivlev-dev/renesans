@@ -1,11 +1,11 @@
 # База данных, SQLite, миграции и ORM
 
-Пакеты: [`renesans/database`](../../packages/database/README.md),
-[`renesans/database-sqlite`](../../packages/database-sqlite/README.md),
-[`renesans/database-postgres`](../../packages/database-postgres/README.md),
-[`renesans/database-mysql`](../../packages/database-mysql/README.md),
-[`renesans/migrations`](../../packages/migrations/README.md),
-[`renesans/orm`](../../packages/orm/README.md).
+Пакеты: [`renesans/database`](https://github.com/ivlev-dev/renesans/blob/main/packages/database/README.md),
+[`renesans/database-sqlite`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-sqlite/README.md),
+[`renesans/database-postgres`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-postgres/README.md),
+[`renesans/database-mysql`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-mysql/README.md),
+[`renesans/migrations`](https://github.com/ivlev-dev/renesans/blob/main/packages/migrations/README.md),
+[`renesans/orm`](https://github.com/ivlev-dev/renesans/blob/main/packages/orm/README.md).
 
 ## Подключение и пул соединений
 
@@ -202,18 +202,29 @@ CoroutineRunner::run(static function () use ($em): void {
 Помимо ORM-схемы, через миграции создаются SQL-таблицы очередей и auth-хранилищ:
 
 - `renesans/queue`: `QueueSchema` создаёт `queue_jobs`/`queue_failed_jobs` (с опциональным
-  префиксом) и умеет отдавать `statements()`/`toSql('sqlite'|'pgsql'|'mysql')` для миграции;
+  префиксом) и умеет отдавать `statements()`/`toSql('sqlite'|'pgsql'|'mysql')` для миграции.
+  Для существующей БД колонка `metadata` и уникальный индекс `(queue, unique_id)` добавляются
+  идемпотентным `QueueSchema::upgrade($connection, $onWarning)` (его же вызывает `create()`):
+  без этого `push()` на старой таблице падает SQL-ошибкой; при дублях `(queue, unique_id)`
+  индекс не создаётся (данные сохраняются, предупреждение — в `$onWarning`/`error_log`).
   `DatabaseQueueDriver` работает через `ConnectionInterface` (лучше через `ConnectionPool`).
 - `renesans/auth-storage`: ядро `AuthSchema` (`statements('sqlite'|'pgsql'|'mysql')`, `create()`,
-  `drop()`) создаёт таблицы OAuth2/OIDC/WebAuthn/2FA/remember/API/password-reset/email-verification/
-  rate-limit, включая `auth_remember_token_consumed` (tombstone reuse detection); для существующих
-  БД перезапустите миграцию/`AuthSchema` (идемпотентно добавит таблицу). SQL-классы хранилищ
+  `upgrade()`, `drop()`) создаёт таблицы OAuth2/OIDC/WebAuthn/2FA/remember/API/password-reset/
+  email-verification/rate-limit, включая `auth_remember_token_consumed` (tombstone reuse detection),
+  колонки `dpop_jkt`, `require_pushed_authorization_requests`, `jwks`, `email`, `validator_hash` и
+  уникальные индексы `user_id`. Для существующих БД обязательно выполните `AuthSchema::upgrade($connection)`:
+  до миграции OAuth2-клиенты/токены/коды и email-токены читаются fail-closed, после — legacy-строки
+  читаются с `null`/`false`/`[]`. Дубли `user_id` по умолчанию не удаляются: уникальный индекс не
+  создаётся, предупреждение уходит в `onWarning`/`error_log`; явная очистка — только
+  `upgrade($connection, deduplicateUniqueIndexes: true)` (оставляет самую позднюю строку по
+  `expires_at DESC, created_at DESC` и сообщает число удалённых). SQL-классы хранилищ
   разнесены по пакетам `auth-storage-auth` (`DatabaseRememberTokenStore`, `DatabaseApiTokenStore`,
   `DatabasePasswordResetStore`, `DatabaseEmailVerificationStore`), `auth-storage-oauth2-server`,
   `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`,
   `auth-storage-two-factor`, `auth-storage-rate-limit` (namespace `Renesans\AuthStorage\<Domain>`,
   старые FQCN `Renesans\AuthStorage\Database*` — BC-алиасы при установленном адаптере). В `skeleton`
-  таблицы с префиксом `app_` создаются миграцией `20261216000100_create_auth_tables.php`.
+  таблицы с префиксом `app_` создаются миграцией `20261216000100_create_auth_tables.php`;
+  для обновления существующей БД перезапустите миграцию/выполните `AuthSchema::upgrade()`.
 - **TLS-дефолты драйверов:** PostgreSQL/MySQL автоматически включают `verify-full` для удалённых
   хостов и оставляют plaintext только для loopback/Unix-сокета; `sslmode=disable`/`allowInsecure=true`
   — явный dev opt-out. MongoDB/Redis включают TLS для удалённых хостов; `tls: false` — явный
@@ -233,12 +244,13 @@ use Renesans\Queue\QueueSchema;
 
 $queueSchema = new QueueSchema('app_');
 $sql = $queueSchema->toSql('sqlite');
+$queueSchema->upgrade($connection); // идемпотентно обновит существующие таблицы
 ```
 
-См. [`packages/orm/README.md`](../../packages/orm/README.md),
-[`packages/migrations/README.md`](../../packages/migrations/README.md),
-[`packages/queue/README.md`](../../packages/queue/README.md) и
-[`packages/auth-storage/README.md`](../../packages/auth-storage/README.md).
+См. [`packages/orm/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/orm/README.md),
+[`packages/migrations/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/migrations/README.md),
+[`packages/queue/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/queue/README.md) и
+[`packages/auth-storage/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md).
 
 ## Миграции fresh/reset/refresh, сиды и фабрики
 
@@ -304,6 +316,6 @@ $posts = PostFactory::new($em)->count(5)->state(['published' => true])->create()
   `$lte`, `$in`, `$nin`, `$exists`, `$size`, `$type`, `$regex`, ...), а `$`-операторы вне списка
   (`$where`, `$expr` и т.п.), неизвестные поля и вложенные `$`-ключи в значениях отклоняются
   `OdmException` (защита от operator injection); sort допускает только `$meta`. Подробнее —
-  [`packages/mongodb-odm/README.md`](../../packages/mongodb-odm/README.md).
+  [`packages/mongodb-odm/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/mongodb-odm/README.md).
 - **Ограничения:** составные FK в связях, XML-embedded, second-level cache, потоковая
   гидратация отсутствуют; `#[Embedded]`-критерии по вложенным полям работают в `findBy`/`QueryBuilder`.

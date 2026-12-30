@@ -5,33 +5,167 @@ declare(strict_types=1);
 namespace Renesans\Webhooks;
 
 use InvalidArgumentException;
+use Renesans\Webhooks\Exception\WebhookException;
 use Renesans\Webhooks\Exception\WebhookStoreException;
-use Renesans\Webhooks\Internal\AtomicJsonFile;
+use Renesans\Webhooks\Internal\JournalFile;
+use Renesans\Webhooks\Internal\JournalStore;
 
-final class JsonFileWebhookDeliveryStore implements WebhookDeliveryStoreInterface
+final class JsonFileWebhookDeliveryStore implements ClaimableWebhookDeliveryStoreInterface
 {
+    public const int DEFAULT_MAX_RECORDS = 10000;
+
+    public const int DEFAULT_TERMINAL_RETENTION_SECONDS = 604800;
+
+    public const int DEFAULT_COMPACT_AFTER_OPS = 1000;
+
     private const int VERSION = 1;
 
-    private readonly AtomicJsonFile $file;
+    private readonly JournalStore $log;
 
-    public function __construct(string $path)
-    {
-        $this->file = new AtomicJsonFile($path);
+    private readonly ?int $maxRecords;
+
+    private readonly ?int $terminalRetentionSeconds;
+
+    public function __construct(
+        string $path,
+        ?int $maxRecords = self::DEFAULT_MAX_RECORDS,
+        ?int $terminalRetentionSeconds = self::DEFAULT_TERMINAL_RETENTION_SECONDS,
+        int $compactAfterOps = self::DEFAULT_COMPACT_AFTER_OPS,
+    ) {
+        if ($maxRecords !== null && $maxRecords < 1) {
+            throw new InvalidArgumentException('Webhook delivery store maxRecords must be positive');
+        }
+
+        if ($terminalRetentionSeconds !== null && $terminalRetentionSeconds < 1) {
+            throw new InvalidArgumentException('Webhook delivery store retention must be positive');
+        }
+
+        if ($compactAfterOps < 1) {
+            throw new InvalidArgumentException('Webhook delivery store compaction threshold must be positive');
+        }
+
+        $this->maxRecords = $maxRecords;
+        $this->terminalRetentionSeconds = $terminalRetentionSeconds;
+        $this->log = new JournalStore(
+            new JournalFile($path),
+            'deliveries',
+            self::decodeLegacyRecords(...),
+            static function (mixed $value): mixed {
+                if (!$value instanceof WebhookDeliveryRecord) {
+                    throw new WebhookStoreException('Invalid webhook delivery record in store');
+                }
+
+                return $value->toArray();
+            },
+            static function (mixed $value): mixed {
+                if (!is_array($value)) {
+                    throw new WebhookStoreException('Invalid webhook delivery record in store');
+                }
+
+                try {
+                    /** @var array<array-key, mixed> $value */
+                    return WebhookDeliveryRecord::fromArray($value);
+                } catch (InvalidArgumentException | WebhookException $error) {
+                    throw new WebhookStoreException('Invalid webhook delivery record in store: ' . $error->getMessage(), 0, $error);
+                }
+            },
+            $compactAfterOps,
+        );
     }
 
     public function save(WebhookDeliveryRecord $record): void
     {
-        $this->file->update(static function (array $data) use ($record): array {
-            $records = self::decodeRecords($data);
-            $records[$record->deliveryId] = $record;
+        $maxRecords = $this->maxRecords;
+        $retention = $this->terminalRetentionSeconds;
 
-            return ['data' => self::encodeRecords($records), 'result' => null];
+        $this->log->transact(static function (array &$state) use ($record, $maxRecords, $retention): null {
+            $state[$record->deliveryId] = $record;
+
+            if ($retention !== null) {
+                $cutoff = $record->updatedAt - $retention;
+
+                foreach ($state as $id => $existing) {
+                    if ($existing instanceof WebhookDeliveryRecord && $existing->terminal && $existing->updatedAt < $cutoff) {
+                        unset($state[$id]);
+                    }
+                }
+            }
+
+            if ($maxRecords !== null && count($state) > $maxRecords) {
+                $ordered = array_values(array_filter(
+                    $state,
+                    static fn (mixed $value): bool => $value instanceof WebhookDeliveryRecord,
+                ));
+                usort($ordered, static function (WebhookDeliveryRecord $a, WebhookDeliveryRecord $b): int {
+                    return [$a->terminal ? 0 : 1, $a->updatedAt, $a->createdAt, $a->deliveryId]
+                        <=> [$b->terminal ? 0 : 1, $b->updatedAt, $b->createdAt, $b->deliveryId];
+                });
+
+                foreach ($ordered as $candidate) {
+                    if (count($state) <= $maxRecords) {
+                        break;
+                    }
+
+                    unset($state[$candidate->deliveryId]);
+                }
+            }
+
+            return null;
+        });
+    }
+
+    public function claim(
+        string $deliveryId,
+        ?WebhookDeliveryRecord $candidate,
+        int $now,
+        int $leaseUntil,
+    ): ?WebhookDeliveryRecord {
+        return $this->log->transact(static function (array &$state) use ($deliveryId, $candidate, $now, $leaseUntil): ?WebhookDeliveryRecord {
+            $existing = $state[$deliveryId] ?? null;
+
+            if ($existing instanceof WebhookDeliveryRecord) {
+                if ($existing->terminal || !$existing->isDue($now)) {
+                    return null;
+                }
+
+                $claimed = $existing->withAttempt(
+                    attempts: $existing->attempts,
+                    nextAttemptAt: max($now, $leaseUntil),
+                    lastStatusCode: $existing->lastStatusCode,
+                    lastError: $existing->lastError,
+                    terminal: false,
+                    updatedAt: $now,
+                    lastResponseSnippet: $existing->lastResponseSnippet,
+                );
+                $state[$deliveryId] = $claimed;
+
+                return $claimed;
+            }
+
+            if ($candidate === null) {
+                return null;
+            }
+
+            $claimed = $candidate->withAttempt(
+                attempts: $candidate->attempts,
+                nextAttemptAt: max($now, $leaseUntil),
+                lastStatusCode: $candidate->lastStatusCode,
+                lastError: $candidate->lastError,
+                terminal: false,
+                updatedAt: $now,
+                lastResponseSnippet: $candidate->lastResponseSnippet,
+            );
+            $state[$deliveryId] = $claimed;
+
+            return $claimed;
         });
     }
 
     public function find(string $deliveryId): ?WebhookDeliveryRecord
     {
-        return self::decodeRecords($this->file->read())[$deliveryId] ?? null;
+        $record = $this->log->get($deliveryId);
+
+        return $record instanceof WebhookDeliveryRecord ? $record : null;
     }
 
     /**
@@ -39,7 +173,15 @@ final class JsonFileWebhookDeliveryStore implements WebhookDeliveryStoreInterfac
      */
     public function listFailed(?int $limit = null): array
     {
-        return self::paginate(self::sorted(array_values(self::decodeRecords($this->file->read()))), $limit);
+        $records = [];
+
+        foreach ($this->log->all() as $record) {
+            if ($record instanceof WebhookDeliveryRecord) {
+                $records[] = $record;
+            }
+        }
+
+        return self::paginate(self::sorted($records), $limit);
     }
 
     /**
@@ -49,8 +191,8 @@ final class JsonFileWebhookDeliveryStore implements WebhookDeliveryStoreInterfac
     {
         $due = [];
 
-        foreach (self::decodeRecords($this->file->read()) as $record) {
-            if ($record->isDue($now)) {
+        foreach ($this->log->all() as $record) {
+            if ($record instanceof WebhookDeliveryRecord && $record->isDue($now)) {
                 $due[] = $record;
             }
         }
@@ -60,36 +202,29 @@ final class JsonFileWebhookDeliveryStore implements WebhookDeliveryStoreInterfac
 
     public function deleteFailed(string $deliveryId): bool
     {
-        $result = $this->file->update(static function (array $data) use ($deliveryId): array {
-            $records = self::decodeRecords($data);
-
-            if (!isset($records[$deliveryId])) {
-                return ['data' => self::encodeRecords($records), 'result' => false];
-            }
-
-            unset($records[$deliveryId]);
-
-            return ['data' => self::encodeRecords($records), 'result' => true];
-        });
-
-        return $result === true;
+        return $this->log->remove($deliveryId);
     }
 
     public function count(): int
     {
-        return count(self::decodeRecords($this->file->read()));
+        return count($this->log->all());
+    }
+
+    public function compact(): void
+    {
+        $this->log->compact();
     }
 
     public function path(): string
     {
-        return $this->file->path();
+        return $this->log->path();
     }
 
     /**
      * @param array<array-key, mixed> $data
      * @return array<string, WebhookDeliveryRecord>
      */
-    private static function decodeRecords(array $data): array
+    private static function decodeLegacyRecords(array $data): array
     {
         if ($data === []) {
             return [];
@@ -116,7 +251,7 @@ final class JsonFileWebhookDeliveryStore implements WebhookDeliveryStoreInterfac
             try {
                 /** @var array<array-key, mixed> $rawRecord */
                 $record = WebhookDeliveryRecord::fromArray($rawRecord);
-            } catch (InvalidArgumentException $error) {
+            } catch (InvalidArgumentException | WebhookException $error) {
                 throw new WebhookStoreException('Invalid webhook delivery record in store: ' . $error->getMessage(), 0, $error);
             }
 
@@ -128,23 +263,6 @@ final class JsonFileWebhookDeliveryStore implements WebhookDeliveryStoreInterfac
         }
 
         return $records;
-    }
-
-    /**
-     * @param array<string, WebhookDeliveryRecord> $records
-     * @return array<string, mixed>
-     */
-    private static function encodeRecords(array $records): array
-    {
-        ksort($records, SORT_STRING);
-
-        $list = [];
-
-        foreach ($records as $record) {
-            $list[] = $record->toArray();
-        }
-
-        return ['version' => self::VERSION, 'deliveries' => $list];
     }
 
     /**

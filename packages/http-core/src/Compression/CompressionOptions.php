@@ -118,8 +118,17 @@ final class CompressionOptions
             }
 
             $seenAlgorithms[$token] = true;
+
+            if (!CompressionEncoder::isAvailable($enum)) {
+                continue;
+            }
+
             $normalizedAlgorithms[] = $token;
             $algorithmEnums[] = $enum;
+        }
+
+        if ($normalizedAlgorithms === []) {
+            throw new InvalidArgumentException('No supported compression algorithms are available');
         }
 
         $this->algorithms = $normalizedAlgorithms;

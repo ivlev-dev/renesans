@@ -132,7 +132,7 @@ readonly class ProviderMetadata
         ?string $introspectionEndpoint = null,
         ?array $scopesSupported = null,
         array $tokenEndpointAuthMethodsSupported = ['client_secret_basic', 'client_secret_post', 'none'],
-        array $codeChallengeMethodsSupported = ['S256', 'plain'],
+        array $codeChallengeMethodsSupported = ['S256'],
         array $claimsSupported = [],
         array $raw = [],
         ?string $pushedAuthorizationEndpoint = null,
@@ -294,7 +294,7 @@ readonly class ProviderMetadata
         $authMethods = self::optionalStringList($data, 'token_endpoint_auth_methods_supported')
             ?? ['client_secret_basic', 'client_secret_post', 'none'];
         $codeChallengeMethods = self::optionalStringList($data, 'code_challenge_methods_supported')
-            ?? ['S256', 'plain'];
+            ?? ['S256'];
         $claimsSupported = self::optionalStringList($data, 'claims_supported') ?? [];
         $scopesSupported = self::optionalStringList($data, 'scopes_supported');
         $grantTypes = self::optionalStringList($data, 'grant_types_supported')

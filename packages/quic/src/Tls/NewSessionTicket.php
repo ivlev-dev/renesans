@@ -19,7 +19,7 @@ final readonly class NewSessionTicket
         public string $ticket = '',
         public array $extensions = [],
     ) {
-        if ($this->lifetime < 0 || $this->lifetime > 0xFFFF_FFFF) {
+        if ($this->lifetime < 0 || $this->lifetime > 604_800) {
             throw new InvalidArgumentException('NewSessionTicket lifetime is out of range');
         }
 

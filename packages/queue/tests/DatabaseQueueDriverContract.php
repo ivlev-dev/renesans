@@ -17,6 +17,7 @@ use Renesans\Queue\QueueSchema;
 use Renesans\Queue\Tests\Support\FakeClock;
 use Renesans\Queue\Worker;
 use Renesans\Queue\DatabaseQueueDriver;
+use Renesans\Queue\ReservedJob;
 
 use function Renesans\Coroutine\async;
 
@@ -485,6 +486,279 @@ abstract class DatabaseQueueDriverContract extends AbstractDatabaseQueueTestCase
 
             self::assertSame([], $driver->failedJobs('default', 0));
             self::assertSame(0, $driver->size('default'));
+        });
+    }
+
+    #[Test]
+    public function uniqueIdDeduplicatesDatabaseQueueJobs(): void
+    {
+        $this->runCoroutine(function (): void {
+            $driver = $this->driver;
+            $first = $driver->push(new QueueMessage(
+                id: 'unique-first',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['x' => 1],
+                availableAt: 1000,
+                createdAt: 1000,
+                uniqueId: 'dedup-key',
+            ));
+            $second = $driver->push(new QueueMessage(
+                id: 'unique-second',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['x' => 2],
+                availableAt: 1000,
+                createdAt: 1000,
+                uniqueId: 'dedup-key',
+            ));
+
+            self::assertSame('unique-first', $first);
+            self::assertSame('unique-first', $second);
+            self::assertSame(1, $driver->size('default'));
+
+            $reserved = $driver->reserve('default', 1000, 30);
+            self::assertNotNull($reserved);
+            $driver->ack($reserved->message);
+
+            $third = $driver->push(new QueueMessage(
+                id: 'unique-third',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['x' => 3],
+                availableAt: 1000,
+                createdAt: 1000,
+                uniqueId: 'dedup-key',
+            ));
+            self::assertSame('unique-third', $third);
+            self::assertSame(1, $driver->size('default'));
+            $reservedThird = $driver->reserve('default', 1000, 30);
+            self::assertNotNull($reservedThird);
+            $driver->ack($reservedThird->message);
+        });
+    }
+
+    #[Test]
+    public function schemaUpgradeAddsMetadataAndIndexesToLegacyTables(): void
+    {
+        $this->runCoroutine(function (): void {
+            $prefix = 'ql_' . bin2hex(random_bytes(4)) . '_';
+            $schema = new QueueSchema($prefix);
+            $connection = $this->connection;
+            $driverName = QueueSchema::normalizeDriver($connection->getDriverName());
+            $statements = $schema->toSql($driverName);
+            $createStatements = array_values(array_filter(
+                $statements,
+                static fn (string $statement): bool => str_starts_with($statement, 'CREATE TABLE'),
+            ));
+            self::assertCount(2, $createStatements);
+
+            $legacyJobs = implode("\n", array_filter(
+                explode("\n", $createStatements[0]),
+                static fn (string $line): bool => !str_contains($line, 'metadata')
+                    && !str_contains($line, '_unique_idx'),
+            ));
+            $legacyJobs = preg_replace('/,\s*\n\s*\)$/', "\n)", $legacyJobs) ?? $legacyJobs;
+            $quote = static fn (string $name): string => QueueSchema::quoteIdentifier($name, $driverName);
+
+            try {
+                $connection->execute($legacyJobs);
+                $connection->execute($createStatements[1]);
+                $connection->execute(
+                    'INSERT INTO ' . $quote($schema->jobsTable()) . ' ('
+                    . implode(', ', array_map($quote, [
+                        'id',
+                        'queue',
+                        'job_class',
+                        'payload',
+                        'attempts',
+                        'max_attempts',
+                        'available_at',
+                        'reserved_at',
+                        'reserved_until',
+                        'reservation_token',
+                        'timeout',
+                        'unique_id',
+                        'created_at',
+                        'failed_at',
+                    ]))
+                    . ') VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?, NULL)',
+                    ['legacy-queue-job', 'default', 'test.job', '{"value":1}', 0, 3, 1000, 'legacy-unique', 1000],
+                );
+
+                $legacyDriver = new DatabaseQueueDriver($connection, new QueueOptions(), $prefix);
+
+                try {
+                    $legacyDriver->push(new QueueMessage(
+                        id: 'before-upgrade',
+                        queue: 'default',
+                        jobClass: 'test.job',
+                        payload: ['x' => 1],
+                        availableAt: 1000,
+                        createdAt: 1000,
+                    ));
+                    self::fail('Legacy queue table without metadata must fail before upgrade');
+                } catch (QueueDriverException) {
+                    $this->addToAssertionCount(1);
+                }
+
+                $warnings = [];
+                $schema->upgrade($connection, static function (string $message) use (&$warnings): void {
+                    $warnings[] = $message;
+                });
+                $schema->upgrade($connection);
+                $schema->create($connection);
+                self::assertSame([], $warnings);
+
+                $duplicate = $legacyDriver->push(new QueueMessage(
+                    id: 'duplicate-unique',
+                    queue: 'default',
+                    jobClass: 'test.job',
+                    payload: ['x' => 2],
+                    availableAt: 2000,
+                    createdAt: 1000,
+                    uniqueId: 'legacy-unique',
+                ));
+                self::assertSame('legacy-queue-job', $duplicate);
+
+                $legacyDriver->push(new QueueMessage(
+                    id: 'metadata-job',
+                    queue: 'default',
+                    jobClass: 'test.job',
+                    payload: ['x' => 3],
+                    availableAt: 900,
+                    createdAt: 1000,
+                    metadata: ['trace' => 'abc'],
+                ));
+                $first = $legacyDriver->reserve('default', 1000, 30);
+                self::assertNotNull($first);
+                self::assertSame('metadata-job', $first->message->id);
+                self::assertSame(['trace' => 'abc'], $first->message->metadata);
+                $legacyDriver->ack($first->message);
+
+                $second = $legacyDriver->reserve('default', 1000, 30);
+                self::assertNotNull($second);
+                self::assertSame('legacy-queue-job', $second->message->id);
+                self::assertSame([], $second->message->metadata);
+                $legacyDriver->ack($second->message);
+            } finally {
+                $schema->drop($connection);
+            }
+        });
+    }
+
+    #[Test]
+    public function corruptDatabasePayloadIsQuarantinedInsteadOfBlockingQueue(): void
+    {
+        $this->runCoroutine(function (): void {
+            $driver = $this->driver;
+            $connection = $this->connection;
+            $schema = $this->schema;
+            $driverName = QueueSchema::normalizeDriver($connection->getDriverName());
+            $jobsTable = QueueSchema::quoteIdentifier($schema->jobsTable(), $driverName);
+            $payloadColumn = QueueSchema::quoteIdentifier('payload', $driverName);
+            $idColumn = QueueSchema::quoteIdentifier('id', $driverName);
+
+            $driver->push(new QueueMessage(
+                id: 'corrupt-row',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['ok' => true],
+                availableAt: 1000,
+                createdAt: 1000,
+            ));
+            $connection->execute(
+                'UPDATE ' . $jobsTable . ' SET ' . $payloadColumn . ' = ? WHERE ' . $idColumn . ' = ?',
+                ['{not-json', 'corrupt-row'],
+            );
+
+            self::assertNull($driver->reserve('default', 1000, 30));
+            self::assertSame(0, $driver->size('default'));
+            $failed = $driver->failedJobs('default');
+            self::assertCount(1, $failed);
+            self::assertSame('corrupt-row', $failed[0]->id);
+            self::assertSame(QueueDriverException::class, $failed[0]->exceptionClass);
+
+            $driver->push(new QueueMessage(
+                id: 'healthy-row',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['ok' => true],
+                availableAt: 1000,
+                createdAt: 1000,
+            ));
+            $reserved = self::reserveJob($driver, 'default', 1000, 30);
+            self::assertNotNull($reserved);
+            self::assertSame('healthy-row', $reserved->message->id);
+            $driver->ack($reserved->message);
+        });
+    }
+
+    private static function reserveJob(
+        DatabaseQueueDriver $driver,
+        string $queue,
+        int $now,
+        int $visibilityTimeout,
+    ): ?ReservedJob {
+        return $driver->reserve($queue, $now, $visibilityTimeout);
+    }
+
+    #[Test]
+    public function quarantineFailureRetainsCorruptJobAndRecoversAfterFailedStorageReturns(): void
+    {
+        $this->runCoroutine(function (): void {
+            $driver = $this->driver;
+            $connection = $this->connection;
+            $schema = $this->schema;
+            $driverName = QueueSchema::normalizeDriver($connection->getDriverName());
+            $jobsTable = QueueSchema::quoteIdentifier($schema->jobsTable(), $driverName);
+            $failedTable = QueueSchema::quoteIdentifier($schema->failedTable(), $driverName);
+            $payloadColumn = QueueSchema::quoteIdentifier('payload', $driverName);
+            $idColumn = QueueSchema::quoteIdentifier('id', $driverName);
+
+            $driver->push(new QueueMessage(
+                id: 'corrupt-recover',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['ok' => true],
+                availableAt: 1000,
+                createdAt: 1000,
+            ));
+            $connection->execute(
+                'UPDATE ' . $jobsTable . ' SET ' . $payloadColumn . ' = ? WHERE ' . $idColumn . ' = ?',
+                ['{not-json', 'corrupt-recover'],
+            );
+            $connection->execute('DROP TABLE ' . $failedTable);
+
+            try {
+                $driver->reserve('default', 1000, 30);
+                self::fail('Expected quarantine failure');
+            } catch (QueueDriverException $error) {
+                self::assertStringContainsString('Unable to quarantine', $error->getMessage());
+            }
+
+            self::assertSame(1, $driver->size('default'));
+
+            $schema->create($connection);
+            self::assertNull($driver->reserve('default', 1031, 30));
+            self::assertSame(0, $driver->size('default'));
+            $failed = $driver->failedJobs('default');
+            self::assertCount(1, $failed);
+            self::assertSame('corrupt-recover', $failed[0]->id);
+            self::assertSame(QueueDriverException::class, $failed[0]->exceptionClass);
+
+            $driver->push(new QueueMessage(
+                id: 'after-recovery',
+                queue: 'default',
+                jobClass: 'test.job',
+                payload: ['ok' => true],
+                availableAt: 1032,
+                createdAt: 1032,
+            ));
+            $reserved = $driver->reserve('default', 1032, 30);
+            self::assertNotNull($reserved);
+            self::assertSame('after-recovery', $reserved->message->id);
+            $driver->ack($reserved->message);
         });
     }
 }

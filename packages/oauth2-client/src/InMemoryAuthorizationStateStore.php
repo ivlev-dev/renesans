@@ -6,7 +6,7 @@ namespace Renesans\OAuth2\Client;
 
 use InvalidArgumentException;
 
-final class InMemoryAuthorizationStateStore implements AuthorizationStateStoreInterface
+final class InMemoryAuthorizationStateStore implements PeekableAuthorizationStateStoreInterface
 {
     /**
      * @var array<string, AuthorizationState>
@@ -24,6 +24,24 @@ final class InMemoryAuthorizationStateStore implements AuthorizationStateStoreIn
     public function save(AuthorizationState $state): void
     {
         $this->states[$state->state] = $state;
+    }
+
+    public function peek(string $state, ?int $now = null): ?AuthorizationState
+    {
+        $current = $now ?? time();
+        $stored = $this->states[$state] ?? null;
+
+        if ($stored === null) {
+            return null;
+        }
+
+        if ($stored->isExpired($current) || $current >= $stored->createdAt + $this->ttl) {
+            unset($this->states[$state]);
+
+            return null;
+        }
+
+        return $stored;
     }
 
     public function consume(string $state, ?int $now = null): ?AuthorizationState

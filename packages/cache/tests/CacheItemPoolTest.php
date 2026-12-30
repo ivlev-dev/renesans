@@ -136,9 +136,9 @@ final class CacheItemPoolTest extends TestCase
         }
 
         self::assertTrue($pool->deleteItem('one'));
-        self::assertFalse($pool->deleteItem('missing'));
+        self::assertTrue($pool->deleteItem('missing'));
         self::assertFalse($pool->hasItem('one'));
-        self::assertFalse($pool->deleteItems(['two', 'missing']));
+        self::assertTrue($pool->deleteItems(['two', 'missing']));
         self::assertFalse($pool->hasItem('two'));
         self::assertTrue($pool->hasItem('three'));
         self::assertTrue($pool->deleteItems(['three']));

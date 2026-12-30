@@ -1,7 +1,7 @@
 # Dev-режим: команда serve и inotify
 
-Пакет: [`renesans/dev-server`](../../packages/dev-server/README.md). Команда `serve` в
-[`skeleton`](../../skeleton/README.md) запускает `public/index.php` через супервизор и
+Пакет: [`renesans/dev-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/dev-server/README.md). Команда `serve` в
+[`skeleton`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) запускает `public/index.php` через супервизор и
 перезапускает его при изменении файлов.
 
 ## Запуск через skeleton
@@ -21,8 +21,8 @@ docker compose exec -T php php skeleton/bin/console serve --prod
 поднимается весь пример приложения, включая JSON API аутентификации (2FA, passkeys, API-токены,
 CSRF/rate limit) и письма через `MAIL_MAILER=memory|smtp|null|log` (для dev по умолчанию `memory`,
 `log` только для локальной отладки и не подходит для production) — подробности в
-[`skeleton/README.md`](../../skeleton/README.md). В production используйте не `serve`, а точку
-входа напрямую или [`renesans/runtime`](../../packages/runtime/README.md).
+[`skeleton/README.md`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md). В production используйте не `serve`, а точку
+входа напрямую или [`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md).
 
 ## Свой супервизор
 
@@ -87,7 +87,7 @@ exit($server->run());
 - Изменения в игнорируемых путях (`vendor/`, `storage/`, `var/`) перезапуск не вызывают.
 - `ChildProcess` не оставляет зомби-процессов и закрывает дескрипторы в деструкторе.
 
-См. также [`packages/dev-server/README.md`](../../packages/dev-server/README.md).
+См. также [`packages/dev-server/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/dev-server/README.md).
 
 ## Страницы ошибок, профайлер и maintenance
 

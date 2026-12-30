@@ -224,7 +224,7 @@ sequenceDiagram
 ## Дисциплина зависимостей пакетов
 
 Манифесты `packages/*/composer.json` проверяются автоматически скриптом
-[`scripts/check-package-dependencies.php`](../../scripts/check-package-dependencies.php)
+[`scripts/check-package-dependencies.php`](https://github.com/ivlev-dev/renesans/blob/main/scripts/check-package-dependencies.php)
 (`composer deps:check`, `make deps-check`, CI job `composer-validate`):
 
 - каждый `use Renesans\...`, FQCN и строковая ссылка на класс в `packages/<pkg>/src` должен
@@ -238,7 +238,7 @@ sequenceDiagram
   запрещены. **Baseline слоёв пуст** (`layerBaseline = []`): ServiceProvider'ы, `ConsoleKernel`,
   команды и `about`/`route:list`/`make:*` вынесены в единственный интеграционный пакет
   `renesans/application-bindings`, которому разрешено зависеть от `application`/`console`;
-- `renesans/redis` объявлен через `suggest` в 15 пакетах (Redis-адаптеры опциональны и
+- `renesans/redis` объявлен через `suggest` в 16 пакетах (Redis-адаптеры опциональны и
   проверяются guard'ами); `renesans/security` и `renesans/rate-limit` развязаны; `renesans/runtime`
   не зависит от HTTP/TCP-серверов (адаптеры `Renesans\Application\Runtime\*` живут в
   `renesans/application`);
@@ -246,12 +246,34 @@ sequenceDiagram
   `renesans/testing-phpunit`; `console`/`application` не требуют `ext-pcntl`, а `event-loop`
   использует его опционально (`suggest`).
 
-Текущие известные нарушения слоёв (baseline): **отсутствуют**. `scripts/check-package-dependencies.php`
-проверяет граф, allowlist/suggest и слои; `renesans/application-bindings` — единственное явное
-исключение как интеграционный слой. Гигиена исходников (`packages/*/src`: пустой `catch`/`@`
-только с обоснованием, `eval` только по allowlist, `unserialize` с `allowed_classes`; временных
-allowlist для `catch`/`@` нет) проверяется `scripts/check-code-hygiene.php` в CI job
-`static-analysis`. PHPStan level 8 охватывает `packages/*/tests` наравне с `src` (0 ошибок).
+Текущие известные нарушения слоёв (baseline): **отсутствуют** (`layerBaseline = []` в
+`scripts/check-package-dependencies.php`); скрипт проверяет граф `require`, allowlist/suggest,
+расширения, тестовые импорты против `require`/`require-dev` и слои; `renesans/application-bindings`
+— единственное явное исключение как интеграционный слой. Пакеты не публикуются отдельно:
+подключение идёт через path-репозиторий или git-тег монорепозитория (см. `docs/reference/packages.md`).
+Гигиена исходников (`packages/*/src`: пустой `catch`/`@` только с обоснованием, `eval` только по
+allowlist, `unserialize` с `allowed_classes`; временных allowlist для `catch`/`@` нет) проверяется
+`scripts/check-code-hygiene.php` в CI job `static-analysis`. PHPStan level 8 без baseline
+охватывает `packages/*/tests` наравне с `src`.
+
+## Границы пакетов и контракт исключений
+
+- Размер пакетов (`packages/*/src`: PHP-файлы, LOC, объявленные типы) контролируется
+  [`scripts/check-package-size.php`](https://github.com/ivlev-dev/renesans/blob/main/scripts/check-package-size.php)
+  (`make size-check`, CI job `static-analysis`): дефолтные лимиты 45 файлов / 6500 LOC /
+  45 типов, для существующих крупных пакетов (`quic`, `application-bindings`, `http-core`,
+  `orm`, `oauth2-server` и др.) — явные baseline-лимиты с запасом на рост; превышение даёт
+  `exit 1`, при достижении 90% лимита выводится предупреждение о старте декомпозиции.
+  Поэтапный план безопасного выделения подпакетов из `quic` (TLS/X.509, QUIC-core, HTTP/3,
+  WebTransport) и `application-bindings` с BC-алиасами и namespace-преемственностью
+  `Renesans\Quic\...` — в [ADR о границах пакетов](package-decomposition.md).
+- Контракт HTTP-исключений: новые доменные исключения реализуют
+  `Renesans\Http\Message\HttpExceptionInterface` (`getStatusCode()` в диапазоне 400–599,
+  клиенто-безопасные сообщение и заголовки) либо маппятся через allowlist FQCN в
+  `ExceptionMapper`; legacy `method_exists(getStatusCode)` и allowlist существующих
+  доменных исключений (`validation`, `serializer`, `auth`, `auth-contracts`, `orm`) —
+  BC-fallback. Правила добавления, порядок маппинга и санитайзинг описаны в
+  [ADR о контракте исключений](exception-contract.md).
 
 ## Внутренняя декомпозиция и производительность (публичный API сохранён)
 

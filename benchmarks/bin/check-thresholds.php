@@ -3,6 +3,11 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/src/HttpClientMetrics.php';
+require_once dirname(__DIR__) . '/src/Stats.php';
+
+use Renesans\Benchmarks\HttpClientMetrics;
+
 final class ThresholdConfigException extends RuntimeException
 {
 }
@@ -21,15 +26,30 @@ final class ThresholdChecker
     private const USAGE = <<<'TEXT'
 Использование: php bin/check-thresholds.php [опции]
 
+Запуск без --quick определяет режим каждого отчёта по config.quick/config.mode.
 Опции:
-  --quick                Использовать quick_min_ops_per_sec (если задан)
+  --quick                Legacy override: quick-пороги только для отчётов без метаданных режима;
+                         для отчётов с config.quick/config.mode игнорируется с предупреждением
   --file=FILE            Проверить только указанный отчёт (можно повторять или через запятую)
   --report-dir=DIR       Каталог с отчётами (по умолчанию benchmarks/results)
   --thresholds=FILE      Файл порогов (по умолчанию benchmarks/thresholds.json)
   --json                 Вывести результат в JSON
-  --self-test            Прогнать встроенные проверки (partial, quick, allow_missing/skipped)
+  --require-services     В CI: запрещать skipped/missing для сервисных групп (Redis/БД/поиск)
+  --self-test            Прогнать встроенные проверки (режимы, ошибки/warnings, partial, allow_*, p99, rounds, JIT, noisy, деградация)
   --help, -h             Показать эту справку
+
+Каждый порог обязан иметь quick_min_ops_per_sec и min_ops_per_sec.
+Режим quick/full берётся из config.mode/config.quick отчёта; --quick — только legacy override.
+Методическая валидация: JIT off и недостаточные повторы — FAIL; шумный хост, высокий stdev и
+неполные legacy-метаданные — WARN. p99-порог задаётся max_rtt_p99_ms (алиасы max_p99_ms,
+rtt_p99_ms, p99_ms).
 TEXT;
+
+    private const SERVICE_GROUPS = [
+        'database', 'orm', 'mongodb', 'redis_cache', 'search', 'queue',
+        'auth_storage', 'auth_production', 'oauth2_advanced', 'oauth2_redis',
+        'two_factor_redis', 'webauthn_redis', 'rate_limit', 'scheduler',
+    ];
 
     public function run(array $argv): int
     {
@@ -53,6 +73,16 @@ TEXT;
 
         try {
             $config = $this->loadThresholds($options['thresholds']);
+            if ($options['requireServices'] === true) {
+                foreach ($config['reports'] as $reportName => $entries) {
+                    foreach ($entries as $index => $entry) {
+                        if (in_array($entry['group'], self::SERVICE_GROUPS, true) && ($entry['allow_skipped'] || $entry['allow_missing'])) {
+                            $config['reports'][$reportName][$index]['allow_skipped'] = false;
+                            $config['reports'][$reportName][$index]['allow_missing'] = false;
+                        }
+                    }
+                }
+            }
             if ($options['files'] !== []) {
                 foreach ($options['files'] as $file) {
                     $key = $this->canonicalReportKey(basename($file));
@@ -68,14 +98,33 @@ TEXT;
             }
 
             $checks = [];
+            $runWarnings = [];
+            $reportModes = [];
             foreach ($reports as $key => $report) {
+                $modeResolution = $this->resolveReportQuick($key, $report, $options['quick'], $runWarnings);
+                $reportModes[$key] = $report['exists']
+                    ? ($report['mode'] ?? ($modeResolution['quick'] ? 'quick' : 'full'))
+                    : 'missing';
+
                 foreach ($report['issues'] as $issue) {
                     $checks[] = $issue;
                 }
-            }
+                if ($modeResolution['warning'] !== null) {
+                    $checks[] = $this->makeReportCheck(
+                        'WARN',
+                        $key,
+                        '__report_mode__',
+                        $modeResolution['warning'],
+                        true,
+                    );
+                }
+                if ($report['exists']) {
+                    foreach ($this->methodologyIssues($key, $report, $modeResolution['quick']) as $issue) {
+                        $checks[] = $issue;
+                    }
+                }
 
-            foreach ($reports as $reportKey => $report) {
-                $thresholdFile = $this->canonicalReportKey($reportKey);
+                $thresholdFile = $this->canonicalReportKey($key);
                 $entries = $config['reports'][$thresholdFile] ?? null;
                 if ($entries === null) {
                     continue;
@@ -90,7 +139,7 @@ TEXT;
                         }
                     }
 
-                    $checks[] = $this->evaluate($reportKey, $entry, $report, $options['quick']);
+                    $checks[] = $this->evaluate($key, $entry, $report, $modeResolution['quick']);
                 }
             }
         } catch (ThresholdConfigException $exception) {
@@ -123,6 +172,9 @@ TEXT;
         $result = [
             'status' => $exitCode === 0 ? 'PASS' : 'FAIL',
             'quick' => $options['quick'],
+            'require_services' => $options['requireServices'],
+            'report_modes' => $reportModes,
+            'warnings' => $runWarnings,
             'summary' => $summary,
             'checks' => $checks,
         ];
@@ -143,6 +195,7 @@ TEXT;
             'json' => false,
             'help' => false,
             'selfTest' => false,
+            'requireServices' => getenv('CI_REQUIRE_BENCH_SERVICES') === '1',
             'files' => [],
             'reportDir' => dirname(__DIR__) . '/results',
             'thresholds' => dirname(__DIR__) . '/thresholds.json',
@@ -170,6 +223,11 @@ TEXT;
 
             if ($argument === '--self-test') {
                 $options['selfTest'] = true;
+                continue;
+            }
+
+            if ($argument === '--require-services') {
+                $options['requireServices'] = true;
                 continue;
             }
 
@@ -331,12 +389,23 @@ TEXT;
         }
 
         $quickMinOps = $raw['quick_min_ops_per_sec'] ?? null;
-        if ($quickMinOps !== null) {
-            if (!is_int($quickMinOps) && !is_float($quickMinOps)) {
-                throw new ThresholdConfigException($prefix . ': quick_min_ops_per_sec должен быть числом');
+        if ($quickMinOps === null) {
+            throw new ThresholdConfigException($prefix . ': quick_min_ops_per_sec обязателен для каждого порога');
+        }
+        if (!is_int($quickMinOps) && !is_float($quickMinOps)) {
+            throw new ThresholdConfigException($prefix . ': quick_min_ops_per_sec должен быть числом');
+        }
+        if ($quickMinOps < 0) {
+            throw new ThresholdConfigException($prefix . ': quick_min_ops_per_sec должен быть >= 0');
+        }
+
+        $maxP99 = $raw['max_rtt_p99_ms'] ?? $raw['max_p99_ms'] ?? $raw['max_latency_p99_ms'] ?? $raw['rtt_p99_ms'] ?? $raw['p99_ms'] ?? null;
+        if ($maxP99 !== null) {
+            if (!is_int($maxP99) && !is_float($maxP99)) {
+                throw new ThresholdConfigException($prefix . ': max_rtt_p99_ms должен быть числом или null');
             }
-            if ($quickMinOps < 0) {
-                throw new ThresholdConfigException($prefix . ': quick_min_ops_per_sec должен быть >= 0');
+            if ($maxP99 < 0) {
+                throw new ThresholdConfigException($prefix . ': max_rtt_p99_ms должен быть >= 0');
             }
         }
 
@@ -372,7 +441,8 @@ TEXT;
         return [
             'benchmark' => $benchmark,
             'min_ops_per_sec' => (float) $minOps,
-            'quick_min_ops_per_sec' => $quickMinOps === null ? null : (float) $quickMinOps,
+            'quick_min_ops_per_sec' => (float) $quickMinOps,
+            'max_rtt_p99_ms' => $maxP99 === null ? null : (float) $maxP99,
             'runtime' => $runtime,
             'group' => $group,
             'max_errors' => $maxErrors,
@@ -423,7 +493,15 @@ TEXT;
     {
         $path = $this->resolveReportPath($reportDir, $key, $explicitFiles);
         if ($path === null || !is_file($path)) {
-            return ['records' => [], 'skipped' => [], 'issues' => [], 'partial' => false, 'only' => null];
+            return [
+                'records' => [],
+                'skipped' => [],
+                'issues' => [],
+                'partial' => false,
+                'only' => null,
+                'mode' => null,
+                'exists' => false,
+            ];
         }
 
         $contents = file_get_contents($path);
@@ -472,45 +550,84 @@ TEXT;
 
         $issues = [];
         if (isset($raw['failures']) && is_array($raw['failures']) && $raw['failures'] !== []) {
-            $issues[] = [
-                'status' => 'FAIL',
-                'file' => $key,
-                'benchmark' => '__report_failures__',
-                'runtime' => null,
-                'group' => null,
-                'min_ops_per_sec' => null,
-                'ops_per_sec' => null,
-                'max_errors' => 0,
-                'errors' => count($raw['failures']),
-                'max_memory_peak_bytes' => null,
-                'memory_peak_bytes' => null,
-                'allowed' => false,
-                'message' => 'В отчёте есть failures: ' . count($raw['failures']),
-            ];
+            $issues[] = $this->makeReportCheck(
+                'FAIL',
+                $key,
+                '__report_failures__',
+                'В отчёте есть failures: ' . count($raw['failures']),
+                false,
+                count($raw['failures']),
+            );
         }
 
         if (isset($raw['leftover_servers']) && is_array($raw['leftover_servers']) && $raw['leftover_servers'] !== []) {
-            $issues[] = [
-                'status' => 'FAIL',
-                'file' => $key,
-                'benchmark' => '__leftover_servers__',
-                'runtime' => null,
-                'group' => null,
-                'min_ops_per_sec' => null,
-                'ops_per_sec' => null,
-                'max_errors' => 0,
-                'errors' => count($raw['leftover_servers']),
-                'max_memory_peak_bytes' => null,
-                'memory_peak_bytes' => null,
-                'allowed' => false,
-                'message' => 'Остались серверные процессы: ' . count($raw['leftover_servers']),
-            ];
+            $issues[] = $this->makeReportCheck(
+                'FAIL',
+                $key,
+                '__leftover_servers__',
+                'Остались серверные процессы: ' . count($raw['leftover_servers']),
+                false,
+                count($raw['leftover_servers']),
+            );
         }
 
-        $partial = ($raw['config']['partial'] ?? false) === true;
+        $warnings = [];
+        if (isset($raw['warnings']) && is_array($raw['warnings'])) {
+            foreach ($raw['warnings'] as $warning) {
+                if (is_string($warning) && trim($warning) !== '') {
+                    $warnings[] = $warning;
+                } elseif (!is_string($warning) && $warning !== null && $warning !== false && $warning !== 0) {
+                    $warnings[] = (string) $warning;
+                }
+            }
+        }
+        if ($warnings !== []) {
+            $preview = implode('; ', array_slice($warnings, 0, 3));
+            if (strlen($preview) > 240) {
+                $preview = substr($preview, 0, 240) . '...';
+            }
+            $issues[] = $this->makeReportCheck(
+                'FAIL',
+                $key,
+                '__report_warnings__',
+                'В отчёте есть warnings: ' . count($warnings) . ' (' . $preview . ')',
+                false,
+                count($warnings),
+            );
+        }
+
+        foreach (['non_2xx', 'socket_errors'] as $field) {
+            if (array_key_exists($field, $raw) && $this->hasErrorValue($raw[$field])) {
+                $issues[] = $this->makeReportCheck(
+                    'FAIL',
+                    $key,
+                    '__report_' . $field . '__',
+                    'В отчёте есть ' . $field . ': ' . $this->formatErrorValue($raw[$field]),
+                    false,
+                    1,
+                );
+            }
+        }
+
+        $config = isset($raw['config']) && is_array($raw['config']) ? $raw['config'] : [];
+        $mode = $this->resolveReportMode($key, $config, $issues);
+        if ($mode !== null) {
+            $mismatches = $this->modeParameterMismatches($key, $config, $mode);
+            if ($mismatches !== []) {
+                $issues[] = $this->makeReportCheck(
+                    'FAIL',
+                    $key,
+                    '__report_mode_params__',
+                    'Параметры отчёта не соответствуют заявленному режиму ' . $mode . ': ' . implode('; ', $mismatches),
+                    false,
+                );
+            }
+        }
+
+        $partial = ($config['partial'] ?? false) === true;
         $only = null;
-        if ($partial && isset($raw['config']['only']) && is_array($raw['config']['only'])) {
-            $only = array_values(array_filter($raw['config']['only'], 'is_string'));
+        if ($partial && isset($config['only']) && is_array($config['only'])) {
+            $only = array_values(array_filter($config['only'], 'is_string'));
         }
 
         return [
@@ -519,7 +636,421 @@ TEXT;
             'issues' => $issues,
             'partial' => $partial,
             'only' => $only,
+            'mode' => $mode,
+            'exists' => true,
+            'environment' => isset($raw['environment']) && is_array($raw['environment']) ? $raw['environment'] : [],
+            'run_id' => isset($raw['run_id']) && is_string($raw['run_id']) ? $raw['run_id'] : null,
+            'finished_at' => isset($raw['finished_at']) && is_string($raw['finished_at']) ? $raw['finished_at'] : null,
         ];
+    }
+
+    private function methodologyIssues(string $key, array $report, bool $quick): array
+    {
+        $issues = [];
+        $environment = $report['environment'] ?? [];
+        $records = $report['records'] ?? [];
+        $requiredRounds = $quick ? 3 : 5;
+
+        if (is_array($environment) && $environment !== []) {
+            $jitOn = $environment['opcache_jit_on'] ?? null;
+            $jitSetting = $environment['opcache_jit'] ?? null;
+            $opcache = is_array($environment['opcache'] ?? null) ? $environment['opcache'] : [];
+            if (array_key_exists('jit_on', $opcache)) {
+                $jitOn = $opcache['jit_on'];
+            }
+            if (($jitOn === false) || (is_string($jitSetting) && in_array(strtolower($jitSetting), ['disable', 'off', '0'], true))) {
+                $issues[] = $this->makeReportCheck(
+                    'FAIL',
+                    $key,
+                    '__report_jit__',
+                    'JIT выключен по фактическим метаданным окружения (opcache_jit_on=false/opcache_jit=disable)',
+                    false,
+                );
+            }
+
+            if (($environment['noisy'] ?? false) === true || (isset($environment['load_per_cpu']) && is_numeric($environment['load_per_cpu']) && (float) $environment['load_per_cpu'] >= 0.3)) {
+                $reason = is_string($environment['noisy_reason'] ?? null)
+                    ? $environment['noisy_reason']
+                    : sprintf('load_per_cpu=%s', (string) ($environment['load_per_cpu'] ?? 'n/a'));
+                $issues[] = $this->makeReportCheck(
+                    'WARN',
+                    $key,
+                    '__report_noisy__',
+                    'Отчёт снят на шумном хосте: ' . $reason,
+                    true,
+                );
+            }
+
+            if ($report['run_id'] === null || $report['finished_at'] === null) {
+                $issues[] = $this->makeReportCheck(
+                    'WARN',
+                    $key,
+                    '__report_provenance__',
+                    'Отсутствуют run_id/finished_at — отчёт не привязан к запуску',
+                    true,
+                );
+            }
+
+            if (!isset($environment['sapi']) || !isset($environment['zts'])) {
+                $issues[] = $this->makeReportCheck(
+                    'WARN',
+                    $key,
+                    '__report_environment__',
+                    'Неполные метаданные окружения (sapi/zts)',
+                    true,
+                );
+            }
+        }
+
+        $roundsSeen = 0;
+        $tooFewRounds = 0;
+        $highStdev = 0;
+        $syntheticRounds = 0;
+        $singleRunRecords = 0;
+        $missingStdev = 0;
+        foreach ($records as $record) {
+            if (!is_array($record) || ($record['skipped'] ?? false) === true) {
+                continue;
+            }
+            if (($record['synthetic_rounds'] ?? false) === true) {
+                $syntheticRounds++;
+                continue;
+            }
+            $declaredSingleRun = ($record['repeatable'] ?? null) === false || ($record['single_run'] ?? false) === true;
+            if ($declaredSingleRun) {
+                $singleRunRecords++;
+                if (array_key_exists('rounds', $record) && is_numeric($record['rounds']) && (int) $record['rounds'] > 1) {
+                    $syntheticRounds++;
+                }
+                continue;
+            }
+            if (array_key_exists('rounds', $record) && is_numeric($record['rounds'])) {
+                $roundsSeen++;
+                $rounds = (int) $record['rounds'];
+                if ($rounds < $requiredRounds) {
+                    $tooFewRounds++;
+                }
+                if ($rounds > 1 && (!array_key_exists('stdev_percent', $record) || $record['stdev_percent'] === null || !is_numeric($record['stdev_percent']))) {
+                    $missingStdev++;
+                }
+            }
+            if (isset($record['stdev_percent']) && is_numeric($record['stdev_percent']) && (float) $record['stdev_percent'] > 25.0) {
+                $highStdev++;
+            }
+        }
+
+        if ($syntheticRounds > 0) {
+            $issues[] = $this->makeReportCheck(
+                'FAIL',
+                $key,
+                '__report_synthetic_rounds__',
+                sprintf('Фабрикованные/синтетические повторы: %d записей', $syntheticRounds),
+                false,
+            );
+        }
+
+        if ($singleRunRecords > 0) {
+            $issues[] = $this->makeReportCheck(
+                'WARN',
+                $key,
+                '__report_single_run__',
+                sprintf('%d записей помечены как одиночный запуск (repeatable=false/single_run, rounds=1, stdev_percent=null)', $singleRunRecords),
+                true,
+            );
+        }
+
+        if ($missingStdev > 0) {
+            $issues[] = $this->makeReportCheck(
+                'FAIL',
+                $key,
+                '__report_stdev_missing__',
+                sprintf('%d записей с rounds > 1 не содержат числовой stdev_percent', $missingStdev),
+                false,
+            );
+        }
+
+        if ($records !== [] && $roundsSeen > 0 && $tooFewRounds > 0) {
+            $issues[] = $this->makeReportCheck(
+                'FAIL',
+                $key,
+                '__report_rounds__',
+                sprintf('Недостаточно повторов: %d записей имеют rounds < %d для режима %s', $tooFewRounds, $requiredRounds, $quick ? 'quick' : 'full'),
+                false,
+            );
+        } elseif ($records !== [] && $roundsSeen === 0 && $singleRunRecords === 0 && $syntheticRounds === 0 && $environment !== []) {
+            $issues[] = $this->makeReportCheck(
+                'WARN',
+                $key,
+                '__report_rounds__',
+                'Записи отчёта не содержат поле rounds (legacy-отчёт без повторов/статистики)',
+                true,
+            );
+        }
+
+        if ($highStdev > 0) {
+            $issues[] = $this->makeReportCheck(
+                'WARN',
+                $key,
+                '__report_stdev__',
+                sprintf('%d записей имеют stdev_percent > 25%%', $highStdev),
+                true,
+            );
+        }
+
+        return $issues;
+    }
+
+    private function makeReportCheck(
+        string $status,
+        string $file,
+        string $benchmark,
+        string $message,
+        bool $allowed,
+        ?int $errors = null,
+    ): array {
+        return [
+            'status' => $status,
+            'file' => $file,
+            'benchmark' => $benchmark,
+            'runtime' => null,
+            'group' => null,
+            'mode' => null,
+            'min_ops_per_sec' => null,
+            'ops_per_sec' => null,
+            'max_errors' => 0,
+            'errors' => $errors,
+            'max_memory_peak_bytes' => null,
+            'memory_peak_bytes' => null,
+            'max_rtt_p99_ms' => null,
+            'rtt_p99_ms' => null,
+            'allowed' => $allowed,
+            'message' => $message,
+        ];
+    }
+
+    private function resolveReportQuick(string $key, array $report, bool $cliQuick, array &$warnings): array
+    {
+        if (!$report['exists']) {
+            return ['quick' => $cliQuick, 'warning' => null];
+        }
+
+        if ($report['mode'] !== null) {
+            $quick = $report['mode'] === 'quick';
+            if ($cliQuick) {
+                $warnings[] = $key . ': --quick игнорируется, режим взят из метаданных отчёта (' . $report['mode'] . ')';
+            }
+
+            return ['quick' => $quick, 'warning' => null];
+        }
+
+        if ($cliQuick) {
+            $warnings[] = $key . ': метаданные режима отсутствуют, применён legacy --quick override';
+
+            return [
+                'quick' => true,
+                'warning' => 'метаданные режима отсутствуют; применён legacy --quick override (quick-пороги)',
+            ];
+        }
+
+        $warnings[] = $key . ': метаданные режима отсутствуют, используются full-пороги';
+
+        return [
+            'quick' => false,
+            'warning' => 'метаданные режима отсутствуют; использованы full-пороги (безопасный fallback)',
+        ];
+    }
+
+    private function resolveReportMode(string $key, array $config, array &$issues): ?string
+    {
+        $hasQuick = array_key_exists('quick', $config) && $config['quick'] !== null;
+        $quick = null;
+        if ($hasQuick) {
+            if (!is_bool($config['quick'])) {
+                $issues[] = $this->makeReportCheck(
+                    'FAIL',
+                    $key,
+                    '__report_mode__',
+                    'config.quick должен быть boolean',
+                    false,
+                );
+
+                return null;
+            }
+            $quick = $config['quick'];
+        }
+
+        $mode = null;
+        $rawMode = $config['mode'] ?? null;
+        if (is_string($rawMode) && ($rawMode === 'quick' || $rawMode === 'full')) {
+            $mode = $rawMode;
+        }
+
+        if ($mode !== null && $quick !== null) {
+            if (($mode === 'quick') !== $quick) {
+                $issues[] = $this->makeReportCheck(
+                    'FAIL',
+                    $key,
+                    '__report_mode__',
+                    sprintf(
+                        'config.mode=%s не соответствует config.quick=%s',
+                        $mode,
+                        $quick ? 'true' : 'false',
+                    ),
+                    false,
+                );
+
+                return null;
+            }
+
+            return $mode;
+        }
+
+        if ($mode !== null) {
+            return $mode;
+        }
+
+        if ($quick !== null) {
+            return $quick ? 'quick' : 'full';
+        }
+
+        return null;
+    }
+
+    private function modeParameterMismatches(string $key, array $config, string $mode): array
+    {
+        $base = basename($key);
+        $quick = $mode === 'quick';
+        $mismatches = [];
+
+        if ($base === 'latest.json') {
+            $quickLimits = [
+                'connections' => 50,
+                'timer_ops' => 20000,
+                'defer_ops' => 100000,
+                'coroutines' => 200,
+                'rounds' => 50,
+                'pingpong_requests' => 2000,
+            ];
+            $duration = $this->configDurationSeconds($config, 'duration');
+            if ($duration !== null) {
+                if ($quick && $duration > 2.0) {
+                    $mismatches[] = sprintf('duration=%ss (quick: 2s)', $this->formatNumber($duration));
+                } elseif (!$quick && $duration <= 2.0) {
+                    $mismatches[] = sprintf('duration=%ss соответствует quick (full: 10s)', $this->formatNumber($duration));
+                }
+            }
+            foreach ($quickLimits as $field => $quickLimit) {
+                if (!array_key_exists($field, $config) || !is_int($config[$field])) {
+                    continue;
+                }
+                $value = $config[$field];
+                if ($quick && $value > $quickLimit) {
+                    $mismatches[] = sprintf('%s=%d (quick <= %d)', $field, $value, $quickLimit);
+                } elseif (!$quick && $value <= $quickLimit) {
+                    $mismatches[] = sprintf('%s=%d соответствует quick (quick <= %d)', $field, $value, $quickLimit);
+                }
+            }
+
+            return $mismatches;
+        }
+
+        if (str_starts_with($base, 'servers')) {
+            $duration = $this->configDurationSeconds($config, 'duration');
+            if ($duration !== null) {
+                if ($quick && $duration > 2.0) {
+                    $mismatches[] = sprintf('duration=%ss (quick: 2s)', $this->formatNumber($duration));
+                } elseif (!$quick && $duration <= 2.0) {
+                    $mismatches[] = sprintf('duration=%ss соответствует quick (full: 10s)', $this->formatNumber($duration));
+                }
+            }
+            $quickLimits = [
+                'connections' => 50,
+                'ws_clients' => 50,
+                'ws_messages' => 100,
+            ];
+            foreach ($quickLimits as $field => $quickLimit) {
+                if (!array_key_exists($field, $config) || !is_int($config[$field])) {
+                    continue;
+                }
+                $value = $config[$field];
+                if ($quick && $value > $quickLimit) {
+                    $mismatches[] = sprintf('%s=%d (quick <= %d)', $field, $value, $quickLimit);
+                } elseif (!$quick && $value <= $quickLimit) {
+                    $mismatches[] = sprintf('%s=%d соответствует quick (quick <= %d)', $field, $value, $quickLimit);
+                }
+            }
+            if (array_key_exists('ws_duration', $config) && is_numeric($config['ws_duration'])) {
+                $wsDuration = (float) $config['ws_duration'];
+                if ($quick && $wsDuration > 5.0) {
+                    $mismatches[] = sprintf('ws_duration=%ss (quick <= 5s)', $this->formatNumber($wsDuration));
+                } elseif (!$quick && $wsDuration <= 5.0) {
+                    $mismatches[] = sprintf('ws_duration=%ss соответствует quick (full > 5s)', $this->formatNumber($wsDuration));
+                }
+            }
+
+            return $mismatches;
+        }
+
+        if (str_starts_with($base, 'http-client')) {
+            return $this->numericModeMismatches($config, $quick, [
+                'requests' => 5000,
+                'concurrency' => 20,
+                'warmup' => 50,
+            ]);
+        }
+
+        if (str_starts_with($base, 'http2')) {
+            return $this->numericModeMismatches($config, $quick, [
+                'requests' => 2000,
+                'concurrency' => 10,
+                'warmup' => 20,
+            ]);
+        }
+
+        if (str_starts_with($base, 'http-features')) {
+            return $this->numericModeMismatches($config, $quick, [
+                'requests' => 400,
+                'warmup' => 20,
+            ]);
+        }
+
+        return $mismatches;
+    }
+
+    private function numericModeMismatches(array $config, bool $quick, array $quickLimits): array
+    {
+        $mismatches = [];
+        foreach ($quickLimits as $field => $quickLimit) {
+            if (!array_key_exists($field, $config) || !is_int($config[$field])) {
+                continue;
+            }
+            $value = $config[$field];
+            if ($quick && $value > $quickLimit) {
+                $mismatches[] = sprintf('%s=%d (quick <= %d)', $field, $value, $quickLimit);
+            } elseif (!$quick && $value <= $quickLimit) {
+                $mismatches[] = sprintf('%s=%d соответствует quick (quick <= %d)', $field, $value, $quickLimit);
+            }
+        }
+
+        return $mismatches;
+    }
+
+    private function configDurationSeconds(array $config, string $key): ?float
+    {
+        $value = $config[$key] ?? null;
+        if (!is_string($value)) {
+            return null;
+        }
+        if (preg_match('/^(\d+(?:\.\d+)?)(ms|s|m|h)$/', trim($value), $m) !== 1) {
+            return null;
+        }
+
+        return (float) $m[1] * match ($m[2]) {
+            'ms' => 0.001,
+            'm' => 60.0,
+            'h' => 3600.0,
+            default => 1.0,
+        };
     }
 
     private function resolveReportPath(string $reportDir, string $key, array $explicitFiles): ?string
@@ -549,6 +1080,7 @@ TEXT;
             'benchmark' => $threshold['benchmark'],
             'runtime' => $threshold['runtime'],
             'group' => $threshold['group'],
+            'mode' => $quick ? 'quick' : 'full',
             'min_ops_per_sec' => $quick && $threshold['quick_min_ops_per_sec'] !== null
                 ? $threshold['quick_min_ops_per_sec']
                 : $threshold['min_ops_per_sec'],
@@ -557,6 +1089,8 @@ TEXT;
             'errors' => null,
             'max_memory_peak_bytes' => $threshold['max_memory_peak_bytes'],
             'memory_peak_bytes' => null,
+            'max_rtt_p99_ms' => $threshold['max_rtt_p99_ms'],
+            'rtt_p99_ms' => null,
         ];
 
         if ($record === null && $skippedEntry === null) {
@@ -578,12 +1112,56 @@ TEXT;
 
         $ops = $this->extractOps($record);
         $base['ops_per_sec'] = $ops;
-        $errors = $this->extractNumber($record, 'errors');
+        $errors = array_key_exists('errors', $record) ? $this->extractNumber($record, 'errors') : null;
         $base['errors'] = $errors;
-        $memory = $this->extractNumber($record, 'memory_peak_bytes');
+        $memory = $this->extractNumber($record, 'peak_delta_bytes');
+        if ($memory === null) {
+            $memory = $this->extractNumber($record, 'memory_peak_bytes');
+        }
         $base['memory_peak_bytes'] = $memory;
+        $rttP99 = $this->extractNumber($record, 'rtt_p99_ms')
+            ?? $this->extractNumber($record, 'latency_p99_ms')
+            ?? $this->extractNumber($record, 'p99_ms');
+        $base['rtt_p99_ms'] = $rttP99;
 
         $violations = [];
+        if (
+            isset($record['mode']) && is_string($record['mode'])
+            && in_array($record['mode'], ['quick', 'full'], true)
+            && $record['mode'] !== $base['mode']
+        ) {
+            $violations[] = sprintf('режим записи %s не соответствует режиму отчёта %s', $record['mode'], $base['mode']);
+        }
+        if (array_key_exists('quick', $record) && is_bool($record['quick']) && $record['quick'] !== ($base['mode'] === 'quick')) {
+            $violations[] = sprintf('quick=%s не соответствует режиму отчёта %s', $record['quick'] ? 'true' : 'false', $base['mode']);
+        }
+        $declaredSingleRun = ($record['repeatable'] ?? null) === false || ($record['single_run'] ?? false) === true;
+        if (($record['synthetic_rounds'] ?? false) === true) {
+            $violations[] = 'synthetic_rounds=true (фабрикованные повторы запрещены)';
+        }
+        if (isset($record['rounds']) && is_numeric($record['rounds'])) {
+            $requiredRounds = $base['mode'] === 'quick' ? 3 : 5;
+            $rounds = (int) $record['rounds'];
+            if ($declaredSingleRun) {
+                if ($rounds > 1) {
+                    $violations[] = sprintf('declared single-run запись имеет rounds=%d', $rounds);
+                }
+                if (array_key_exists('stdev_percent', $record) && $record['stdev_percent'] !== null) {
+                    $violations[] = 'declared single-run запись не должна содержать stdev_percent';
+                }
+            } else {
+                if ($rounds < $requiredRounds) {
+                    $violations[] = sprintf('rounds %d < %d для режима %s', $rounds, $requiredRounds, $base['mode']);
+                }
+                if ($rounds > 1 && (!array_key_exists('stdev_percent', $record) || $record['stdev_percent'] === null || !is_numeric($record['stdev_percent']))) {
+                    $violations[] = 'rounds > 1 без числового stdev_percent (неизвестна дисперсия)';
+                }
+            }
+        } elseif ($declaredSingleRun) {
+            if (array_key_exists('stdev_percent', $record) && $record['stdev_percent'] !== null) {
+                $violations[] = 'declared single-run запись не должна содержать stdev_percent';
+            }
+        }
         if ($ops === null) {
             $violations[] = 'отсутствует метрика ops_per_sec/requests_per_sec';
         } elseif ($ops < $base['min_ops_per_sec']) {
@@ -594,9 +1172,26 @@ TEXT;
             );
         }
 
-        $errorsValue = $errors ?? 0.0;
-        if ($errorsValue > $base['max_errors']) {
-            $violations[] = sprintf('errors %s > %d', $this->formatNumber($errorsValue), $base['max_errors']);
+        $recordWarnings = $this->extractWarningMessages($record);
+        if ($recordWarnings !== []) {
+            $violations[] = 'warnings: ' . implode('; ', $recordWarnings);
+        }
+
+        if (array_key_exists('non_2xx', $record) && $this->hasErrorValue($record['non_2xx'])) {
+            $violations[] = 'non_2xx: ' . $this->formatErrorValue($record['non_2xx']);
+        }
+
+        if (array_key_exists('socket_errors', $record) && $this->hasErrorValue($record['socket_errors'])) {
+            $violations[] = 'socket_errors: ' . $this->formatErrorValue($record['socket_errors']);
+        }
+
+        $expectsErrors = $this->recordExpectsErrors($record);
+        if ($expectsErrors && !array_key_exists('errors', $record)) {
+            $violations[] = 'отсутствует поле errors (ошибки неизвестны)';
+        } elseif (array_key_exists('errors', $record) && $errors === null) {
+            $violations[] = 'некорректное поле errors';
+        } elseif ($errors !== null && $errors > $base['max_errors']) {
+            $violations[] = sprintf('errors %s > %d', $this->formatNumber($errors), $base['max_errors']);
         }
 
         if ($memory !== null && $base['max_memory_peak_bytes'] !== null && $memory > $base['max_memory_peak_bytes']) {
@@ -605,6 +1200,14 @@ TEXT;
                 $this->formatNumber($memory),
                 $base['max_memory_peak_bytes'],
             );
+        }
+
+        if ($base['max_rtt_p99_ms'] !== null) {
+            if ($rttP99 === null) {
+                $violations[] = 'отсутствует rtt_p99_ms/latency_p99_ms для p99-порога';
+            } elseif ($rttP99 > $base['max_rtt_p99_ms']) {
+                $violations[] = sprintf('p99 %.4f ms > %.4f ms', $rttP99, $base['max_rtt_p99_ms']);
+            }
         }
 
         if ($violations === []) {
@@ -702,6 +1305,95 @@ TEXT;
         return is_string($reason) ? $reason : null;
     }
 
+    private function extractWarningMessages(array $record): array
+    {
+        if (!array_key_exists('warnings', $record)) {
+            return [];
+        }
+
+        $raw = $record['warnings'];
+        if (is_string($raw)) {
+            $raw = trim($raw) === '' ? [] : [$raw];
+        }
+        if (!is_array($raw)) {
+            return $this->hasErrorValue($raw) ? [$this->formatErrorValue($raw)] : [];
+        }
+
+        $messages = [];
+        foreach ($raw as $warning) {
+            if (is_string($warning) && trim($warning) !== '') {
+                $messages[] = $warning;
+            } elseif (!is_string($warning) && $warning !== null && $warning !== false && $warning !== 0) {
+                $messages[] = (string) $warning;
+            }
+        }
+
+        return $messages;
+    }
+
+    private function recordExpectsErrors(array $record): bool
+    {
+        if (($record['tool'] ?? null) === 'wrk') {
+            return true;
+        }
+
+        foreach (['errors', 'non_2xx', 'socket_errors'] as $field) {
+            if (array_key_exists($field, $record)) {
+                return true;
+            }
+        }
+
+        $runtime = $record['runtime'] ?? null;
+        if (is_string($runtime) && str_contains($runtime, 'http')) {
+            return true;
+        }
+
+        $benchmark = $record['benchmark'] ?? null;
+
+        return is_string($benchmark) && preg_match(
+            '/^(http_(?:basic|framework)|http2_(?:sequential|concurrent|multiplex|push|tls_sequential|tls_concurrent|multiplex_tls)|http_client_.*|ws_echo_.*|compression_(?:identity|gzip|zstd|brotli)|cache_(?:hit|miss))$/',
+            $benchmark,
+        ) === 1;
+    }
+
+    private function hasErrorValue(mixed $value): bool
+    {
+        if ($value === null || $value === false) {
+            return false;
+        }
+        if (is_int($value) || is_float($value)) {
+            return $value > 0;
+        }
+        if (is_string($value)) {
+            $trimmed = trim($value);
+            if ($trimmed === '' || $trimmed === '0') {
+                return false;
+            }
+            if (is_numeric($trimmed)) {
+                return (float) $trimmed > 0.0;
+            }
+
+            return true;
+        }
+        if (is_array($value)) {
+            return $value !== [];
+        }
+
+        return true;
+    }
+
+    private function formatErrorValue(mixed $value): string
+    {
+        if (is_string($value)) {
+            return trim($value);
+        }
+        if (is_int($value) || is_float($value)) {
+            return $this->formatNumber((float) $value);
+        }
+
+        return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: 'unknown';
+    }
+
     private function makeCheck(string $status, array $base, bool $allowed, string $message): array
     {
         return [
@@ -710,12 +1402,15 @@ TEXT;
             'benchmark' => $base['benchmark'],
             'runtime' => $base['runtime'],
             'group' => $base['group'],
+            'mode' => $base['mode'],
             'min_ops_per_sec' => $base['min_ops_per_sec'],
             'ops_per_sec' => $base['ops_per_sec'],
             'max_errors' => $base['max_errors'],
             'errors' => $base['errors'],
             'max_memory_peak_bytes' => $base['max_memory_peak_bytes'],
             'memory_peak_bytes' => $base['memory_peak_bytes'],
+            'max_rtt_p99_ms' => $base['max_rtt_p99_ms'],
+            'rtt_p99_ms' => $base['rtt_p99_ms'],
             'allowed' => $allowed,
             'message' => $message,
         ];
@@ -727,7 +1422,7 @@ TEXT;
             'ops/sec %.2f >= %.2f, errors %s <= %d',
             $base['ops_per_sec'],
             $base['min_ops_per_sec'],
-            $this->formatNumber($base['errors'] ?? 0.0),
+            $base['errors'] === null ? '0' : $this->formatNumber($base['errors']),
             $base['max_errors'],
         );
 
@@ -755,7 +1450,17 @@ TEXT;
     {
         fwrite(STDOUT, 'Renesans performance thresholds' . PHP_EOL);
         fwrite(STDOUT, 'Отчёты: ' . (implode(', ', $reportKeys) ?: 'нет') . PHP_EOL);
-        fwrite(STDOUT, 'Режим: ' . ($options['quick'] ? 'quick' : 'default') . PHP_EOL);
+        $modes = [];
+        foreach ($result['report_modes'] as $file => $mode) {
+            $modes[] = $file . '=' . $mode;
+        }
+        fwrite(STDOUT, 'Режим: по метаданным отчётов (' . (implode(', ', $modes) ?: 'нет') . ')' . PHP_EOL);
+        if ($options['quick']) {
+            fwrite(STDOUT, 'CLI --quick: legacy override только для отчётов без метаданных режима' . PHP_EOL);
+        }
+        foreach ($result['warnings'] as $warning) {
+            fwrite(STDOUT, 'Предупреждение: ' . $warning . PHP_EOL);
+        }
         fwrite(STDOUT, str_repeat('-', 78) . PHP_EOL);
 
         foreach ($result['checks'] as $check) {
@@ -803,13 +1508,23 @@ TEXT;
             'reports' => [
                 'packages-latest.json' => [
                     ['benchmark' => 'bench_a', 'group' => 'g1', 'min_ops_per_sec' => 100, 'quick_min_ops_per_sec' => 50],
-                    ['benchmark' => 'bench_b', 'group' => 'g2', 'min_ops_per_sec' => 10, 'allow_skipped' => true],
-                    ['benchmark' => 'bench_c', 'group' => 'g1', 'min_ops_per_sec' => 20, 'allow_missing' => true],
+                    ['benchmark' => 'bench_b', 'group' => 'g2', 'min_ops_per_sec' => 10, 'quick_min_ops_per_sec' => 5, 'allow_skipped' => true],
+                    ['benchmark' => 'bench_c', 'group' => 'g1', 'min_ops_per_sec' => 20, 'quick_min_ops_per_sec' => 10, 'allow_missing' => true],
+                ],
+                'latest.json' => [
+                    ['benchmark' => 'tcp_echo', 'runtime' => 'renesans', 'min_ops_per_sec' => 100, 'quick_min_ops_per_sec' => 50],
+                ],
+                'http-client-latest.json' => [
+                    ['benchmark' => 'http_client_sequential', 'runtime' => 'renesans/http-client', 'min_ops_per_sec' => 100, 'quick_min_ops_per_sec' => 50],
                 ],
             ],
         ];
         $thresholdsPath = $directory . '/thresholds.json';
         file_put_contents($thresholdsPath, json_encode($thresholds, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+
+        $write = static function (string $name, array $report) use ($directory): void {
+            file_put_contents($directory . '/' . $name, json_encode($report, JSON_THROW_ON_ERROR));
+        };
 
         $partialPass = [
             'config' => ['quick' => true, 'only' => ['g1'], 'partial' => true, 'timeout' => 120],
@@ -818,63 +1533,410 @@ TEXT;
             ],
             'failures' => [],
         ];
-        file_put_contents($directory . '/packages-g1-latest.json', json_encode($partialPass, JSON_THROW_ON_ERROR));
+        $write('packages-g1-latest.json', $partialPass);
 
-        $fullSkipped = [
+        $quickPass = [
             'config' => ['quick' => true, 'partial' => false],
             'records' => [
-                ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 120, 'errors' => 0],
+                ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 75, 'errors' => 0],
                 ['benchmark' => 'bench_b', 'group' => 'g2', 'skipped' => true, 'reason' => 'service unavailable'],
             ],
             'failures' => [],
         ];
-        file_put_contents($directory . '/packages-latest.json', json_encode($fullSkipped, JSON_THROW_ON_ERROR));
+        $write('packages-latest.json', $quickPass);
+
+        $fullBelowQuickAbove = [
+            'config' => ['quick' => false, 'partial' => false],
+            'records' => [
+                ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 80, 'errors' => 0],
+                ['benchmark' => 'bench_b', 'group' => 'g2', 'skipped' => true, 'reason' => 'service unavailable'],
+            ],
+            'failures' => [],
+        ];
+
+        $legacyReport = [
+            'config' => ['partial' => false],
+            'records' => [
+                ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 80, 'errors' => 0],
+                ['benchmark' => 'bench_b', 'group' => 'g2', 'skipped' => true, 'reason' => 'service unavailable'],
+            ],
+            'failures' => [],
+        ];
 
         try {
             $this->assertSelfTest(
-                'partial report passes with quick threshold and only configured group',
-                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', true),
+                'partial report passes quick metadata without --quick',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', false),
                 0,
-                ['PASS' => 1, 'MISSING' => 1, 'FAIL' => 0],
+                ['PASS' => 1, 'MISSING' => 1, 'FAIL' => 0, 'WARN' => 0],
             );
 
+            $partialWithCliQuick = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', true);
             $this->assertSelfTest(
-                'partial report fails full threshold without --quick',
+                'partial report passes quick metadata with --quick ignored',
+                $partialWithCliQuick,
+                0,
+                ['PASS' => 1, 'MISSING' => 1, 'FAIL' => 0, 'WARN' => 0],
+            );
+            $this->assertSelfTestWarning(
+                'metadata report warns that --quick is ignored',
+                $partialWithCliQuick,
+                '--quick игнорируется',
+            );
+
+            $partialFail = $partialPass;
+            $partialFail['records'][0]['ops_per_sec'] = 40;
+            $write('packages-g1-latest.json', $partialFail);
+            $this->assertSelfTest(
+                'partial report fails below quick threshold',
                 $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', false),
                 1,
                 ['PASS' => 0, 'MISSING' => 1, 'FAIL' => 1],
             );
 
-            $partialFail = $partialPass;
-            $partialFail['records'][0]['ops_per_sec'] = 40;
-            file_put_contents($directory . '/packages-g1-latest.json', json_encode($partialFail, JSON_THROW_ON_ERROR));
+            $write('packages-g1-latest.json', $partialPass);
+
             $this->assertSelfTest(
-                'partial report fails below quick threshold',
-                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', true),
-                1,
-                ['PASS' => 0, 'MISSING' => 1, 'FAIL' => 1],
+                'quick report without --quick uses quick thresholds',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                0,
+                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 0, 'WARN' => 0],
             );
 
-            file_put_contents($directory . '/packages-g1-latest.json', json_encode($partialPass, JSON_THROW_ON_ERROR));
+            $write('packages-latest.json', $fullBelowQuickAbove);
+            $this->assertSelfTest(
+                'full report with metadata ignores CLI --quick and uses full thresholds',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', true),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1, 'WARN' => 0],
+            );
 
             $this->assertSelfTest(
-                'full report allows skipped and missing entries',
+                'full report with metadata uses full thresholds without --quick',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1, 'WARN' => 0],
+            );
+
+            $write('packages-latest.json', $legacyReport);
+            $this->assertSelfTest(
+                'legacy report without metadata falls back to full thresholds with warning',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1, 'WARN' => 1],
+            );
+
+            $this->assertSelfTest(
+                'legacy report accepts explicit --quick override with warning',
                 $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', true),
                 0,
-                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 0],
+                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 0, 'WARN' => 1],
             );
 
-            $withFailures = $fullSkipped;
-            $withFailures['failures'] = [['group' => 'g1', 'reason' => 'boom']];
-            file_put_contents($directory . '/packages-latest.json', json_encode($withFailures, JSON_THROW_ON_ERROR));
+            $modeConflict = $legacyReport;
+            $modeConflict['config'] = ['quick' => false, 'mode' => 'quick', 'partial' => false];
+            $modeConflict['records'][0]['ops_per_sec'] = 120;
+            $write('packages-latest.json', $modeConflict);
             $this->assertSelfTest(
-                'report failures produce FAIL',
+                'conflicting config.quick and config.mode produce FAIL',
                 $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', true),
+                1,
+                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 1, 'WARN' => 1],
+            );
+
+            $reportWithWarnings = $quickPass;
+            $reportWithWarnings['warnings'] = ['forced warning'];
+            $write('packages-latest.json', $reportWithWarnings);
+            $this->assertSelfTest(
+                'top-level warnings produce FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
                 1,
                 ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 1],
             );
 
-            echo "check-thresholds self-test OK (partial, quick, allow_skipped, allow_missing, failures)\n";
+            $recordWithWarnings = $quickPass;
+            $recordWithWarnings['records'][0]['ops_per_sec'] = 120;
+            $recordWithWarnings['records'][0]['warnings'] = ['reported issue'];
+            $write('packages-latest.json', $recordWithWarnings);
+            $this->assertSelfTest(
+                'record warnings produce FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $recordWithNon2xx = $quickPass;
+            $recordWithNon2xx['records'][0]['ops_per_sec'] = 120;
+            $recordWithNon2xx['records'][0]['non_2xx'] = 5;
+            $write('packages-latest.json', $recordWithNon2xx);
+            $this->assertSelfTest(
+                'record non_2xx produces FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $recordWithSocketErrors = $quickPass;
+            $recordWithSocketErrors['records'][0]['ops_per_sec'] = 120;
+            $recordWithSocketErrors['records'][0]['socket_errors'] = 'connect 2 read 0 timeout 0';
+            $write('packages-latest.json', $recordWithSocketErrors);
+            $this->assertSelfTest(
+                'record socket_errors produces FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $write('packages-latest.json', $quickPass);
+            $withFailures = $quickPass;
+            $withFailures['failures'] = [['group' => 'g1', 'reason' => 'boom']];
+            $write('packages-latest.json', $withFailures);
+            $this->assertSelfTest(
+                'report failures produce FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $wrkConfig = [
+                'quick' => true,
+                'duration' => '2s',
+                'connections' => 50,
+                'timer_ops' => 20000,
+                'defer_ops' => 100000,
+                'coroutines' => 200,
+                'rounds' => 50,
+                'pingpong_requests' => 2000,
+            ];
+            $wrkWithoutErrors = [
+                'config' => $wrkConfig,
+                'results' => [
+                    [
+                        'benchmark' => 'tcp_echo',
+                        'runtime' => 'renesans',
+                        'requests_per_sec' => 1000,
+                        'tool' => 'wrk',
+                    ],
+                ],
+            ];
+            $write('latest.json', $wrkWithoutErrors);
+            $this->assertSelfTest(
+                'wrk record without errors field produces FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 0, 'FAIL' => 1],
+            );
+
+            $wrkWithErrors = $wrkWithoutErrors;
+            $wrkWithErrors['results'][0]['errors'] = 0;
+            $write('latest.json', $wrkWithErrors);
+            $this->assertSelfTest(
+                'wrk record with errors field passes',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'latest.json', false),
+                0,
+                ['PASS' => 1, 'MISSING' => 0, 'FAIL' => 0],
+            );
+
+            $httpClientReport = [
+                'config' => ['quick' => true, 'requests' => 5000, 'concurrency' => 20, 'warmup' => 50],
+                'records' => [
+                    [
+                        'benchmark' => 'http_client_sequential',
+                        'runtime' => 'renesans/http-client',
+                        'ops_per_sec' => 1000,
+                        'attempts' => 10,
+                        'successful' => 5,
+                        'errors' => 5,
+                    ],
+                ],
+                'warnings' => [],
+            ];
+            $write('http-client-latest.json', $httpClientReport);
+            $this->assertSelfTest(
+                'http client record with errors fails despite high ops',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'http-client-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 0, 'FAIL' => 1],
+            );
+
+            $metrics = HttpClientMetrics::summarize([10.0, 20.0, 30.0], 1.0, 10, 7);
+            $this->assertSelfTestValue('http client ops uses successful requests only', 3.0, $metrics['ops_per_sec']);
+            $this->assertSelfTestValue('http client attempts reported separately', 10, $metrics['attempts']);
+            $this->assertSelfTestValue('http client errors reported separately', 7, $metrics['errors']);
+            $this->assertSelfTestValue('http client successful count', 3, $metrics['successful']);
+
+            $degraded25 = $fullBelowQuickAbove;
+            $degraded25['records'][0]['ops_per_sec'] = 75;
+            $write('packages-latest.json', $degraded25);
+            $this->assertSelfTest(
+                'synthetic -25% degradation fails full threshold',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $degraded50 = $fullBelowQuickAbove;
+            $degraded50['records'][0]['ops_per_sec'] = 50;
+            $write('packages-latest.json', $degraded50);
+            $this->assertSelfTest(
+                'synthetic -50% degradation fails full threshold',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $latencyThresholds = $thresholds;
+            $latencyThresholds['reports']['packages-latest.json'][] = [
+                'benchmark' => 'bench_latency',
+                'group' => 'g3',
+                'min_ops_per_sec' => 100,
+                'quick_min_ops_per_sec' => 50,
+                'max_rtt_p99_ms' => 20.0,
+            ];
+            $latencyThresholdsPath = $directory . '/thresholds-latency.json';
+            file_put_contents($latencyThresholdsPath, json_encode($latencyThresholds, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $latencyBase = $quickPass;
+            $latencyBase['records'][] = ['benchmark' => 'bench_latency', 'group' => 'g3', 'ops_per_sec' => 120, 'rtt_p99_ms' => 25.0, 'rounds' => 3, 'stdev_percent' => 5.0, 'quick' => true, 'mode' => 'quick', 'errors' => 0];
+            $write('packages-latest.json', $latencyBase);
+            $this->assertSelfTest(
+                'p99 latency above threshold fails',
+                $this->runSelfTestCommand($latencyThresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 1],
+            );
+            $latencyBase['records'][count($latencyBase['records']) - 1]['rtt_p99_ms'] = 15.0;
+            $write('packages-latest.json', $latencyBase);
+            $this->assertSelfTest(
+                'p99 latency within threshold passes',
+                $this->runSelfTestCommand($latencyThresholdsPath, $directory, 'packages-latest.json', false),
+                0,
+                ['FAIL' => 0],
+            );
+
+            $tooFewRounds = $quickPass;
+            $tooFewRounds['records'][0]['rounds'] = 2;
+            $tooFewRounds['records'][0]['stdev_percent'] = 5.0;
+            $tooFewRounds['records'][0]['mode'] = 'quick';
+            $tooFewRounds['records'][0]['quick'] = true;
+            $write('packages-latest.json', $tooFewRounds);
+            $this->assertSelfTest(
+                'record with fewer than 3 quick rounds fails',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 2],
+            );
+
+            $fabricatedRounds = $quickPass;
+            $fabricatedRounds['records'][0]['rounds'] = 3;
+            $fabricatedRounds['records'][0]['stdev_percent'] = 0.0;
+            $fabricatedRounds['records'][0]['synthetic_rounds'] = true;
+            $fabricatedRounds['records'][0]['mode'] = 'quick';
+            $fabricatedRounds['records'][0]['quick'] = true;
+            $write('packages-latest.json', $fabricatedRounds);
+            $this->assertSelfTest(
+                'synthetic_rounds=true fabricated repeats fail methodology',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 2],
+            );
+
+            $declaredSingleRun = $quickPass;
+            $declaredSingleRun['records'][0]['rounds'] = 1;
+            $declaredSingleRun['records'][0]['repeats'] = 1;
+            $declaredSingleRun['records'][0]['repeatable'] = false;
+            $declaredSingleRun['records'][0]['single_run'] = true;
+            $declaredSingleRun['records'][0]['synthetic_rounds'] = false;
+            $declaredSingleRun['records'][0]['stdev_percent'] = null;
+            $declaredSingleRun['records'][0]['mode'] = 'quick';
+            $declaredSingleRun['records'][0]['quick'] = true;
+            $write('packages-latest.json', $declaredSingleRun);
+            $this->assertSelfTest(
+                'declared single-run is WARN, not fabricated repeated statistics',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                0,
+                ['PASS' => 1, 'WARN' => 1, 'MISSING' => 2, 'FAIL' => 0],
+            );
+
+            $missingStdev = $quickPass;
+            $missingStdev['records'][0]['rounds'] = 3;
+            $missingStdev['records'][0]['mode'] = 'quick';
+            $missingStdev['records'][0]['quick'] = true;
+            $write('packages-latest.json', $missingStdev);
+            $this->assertSelfTest(
+                'rounds > 1 without stdev_percent fails methodology',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 2],
+            );
+
+            $jitOff = $quickPass;
+            $jitOff['environment'] = ['php_version' => PHP_VERSION, 'sapi' => PHP_SAPI, 'zts' => false, 'opcache_jit' => 'tracing', 'opcache_jit_on' => false, 'run_id' => 'test', 'finished_at' => '2026-01-01T00:00:00+00:00'];
+            $write('packages-latest.json', $jitOff);
+            $jitResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest('JIT off fails methodology validation', $jitResult, 1, ['FAIL' => 1]);
+
+            $noisy = $quickPass;
+            $noisy['environment'] = ['php_version' => PHP_VERSION, 'sapi' => PHP_SAPI, 'zts' => false, 'noisy' => true, 'load_per_cpu' => 0.75, 'noisy_reason' => 'load/cpu high', 'opcache_jit' => 'tracing', 'opcache_jit_on' => true];
+            $noisy['run_id'] = 'test';
+            $noisy['finished_at'] = '2026-01-01T00:00:00+00:00';
+            $write('packages-latest.json', $noisy);
+            $this->assertSelfTest('noisy host produces WARN not FAIL', $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false), 0, ['FAIL' => 0, 'WARN' => 2]);
+
+            $missingQuick = $thresholds;
+            unset($missingQuick['reports']['latest.json'][0]['quick_min_ops_per_sec']);
+            $missingQuickPath = $directory . '/thresholds-missing-quick.json';
+            file_put_contents($missingQuickPath, json_encode($missingQuick, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $missingQuickResult = $this->runSelfTestCommand($missingQuickPath, $directory, 'packages-latest.json', false);
+            if ($missingQuickResult['exit'] !== 1) {
+                throw new RuntimeException('threshold without quick_min_ops_per_sec must fail config validation');
+            }
+
+            $highStdev = $quickPass;
+            $highStdev['records'][0]['rounds'] = 3;
+            $highStdev['records'][0]['mode'] = 'quick';
+            $highStdev['records'][0]['quick'] = true;
+            $highStdev['records'][0]['stdev_percent'] = 30.0;
+            $highStdev['environment'] = ['php_version' => PHP_VERSION, 'sapi' => PHP_SAPI, 'zts' => false, 'opcache_jit' => 'tracing', 'opcache_jit_on' => true];
+            $highStdev['run_id'] = 'test';
+            $highStdev['finished_at'] = '2026-01-01T00:00:00+00:00';
+            $write('packages-latest.json', $highStdev);
+            $this->assertSelfTest(
+                'high stdev produces WARN not FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                0,
+                ['FAIL' => 0, 'WARN' => 1],
+            );
+
+            $serviceThresholds = $thresholds;
+            $serviceThresholds['reports']['packages-latest.json'][] = [
+                'benchmark' => 'bench_service',
+                'group' => 'redis_cache',
+                'min_ops_per_sec' => 100,
+                'quick_min_ops_per_sec' => 50,
+                'allow_skipped' => true,
+                'allow_missing' => true,
+            ];
+            $serviceThresholdsPath = $directory . '/thresholds-service.json';
+            file_put_contents($serviceThresholdsPath, json_encode($serviceThresholds, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $serviceReport = $quickPass;
+            $serviceReport['records'][] = ['benchmark' => 'bench_service', 'group' => 'redis_cache', 'skipped' => true, 'reason' => 'service unavailable'];
+            $write('packages-latest.json', $serviceReport);
+            $serviceAllowed = $this->runSelfTestCommand($serviceThresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest(
+                'service skip allowed without --require-services',
+                $serviceAllowed,
+                0,
+                ['FAIL' => 0, 'MISSING' => 3],
+            );
+            $serviceRequired = $this->runSelfTestCommand($serviceThresholdsPath, $directory, 'packages-latest.json', false, true);
+            $this->assertSelfTest(
+                'service skip fails with --require-services',
+                $serviceRequired,
+                1,
+                ['FAIL' => 1],
+            );
+
+            echo "check-thresholds self-test OK (report modes, mode params, warnings, non_2xx, socket_errors, wrk errors, http client metrics, partial, allow_missing/skipped, failures, degradation, p99, rounds, stdev, JIT, noisy, require-services, quick coverage)\n";
 
             return 0;
         } catch (Throwable $exception) {
@@ -892,7 +1954,7 @@ TEXT;
     /**
      * @return array{exit:int,json:array<string, mixed>|null,stderr:string}
      */
-    private function runSelfTestCommand(string $thresholdsPath, string $directory, string $file, bool $quick): array
+    private function runSelfTestCommand(string $thresholdsPath, string $directory, string $file, bool $quick, bool $requireServices = false): array
     {
         $command = [
             PHP_BINARY,
@@ -904,6 +1966,9 @@ TEXT;
         ];
         if ($quick) {
             $command[] = '--quick';
+        }
+        if ($requireServices) {
+            $command[] = '--require-services';
         }
 
         $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
@@ -927,6 +1992,34 @@ TEXT;
             'json' => is_array($decoded) ? $decoded : null,
             'stderr' => $stderr,
         ];
+    }
+
+    private function assertSelfTestWarning(string $name, array $result, string $needle): void
+    {
+        $warnings = $result['json']['warnings'] ?? null;
+        if (!is_array($warnings)) {
+            throw new RuntimeException($name . ': JSON has no warnings');
+        }
+
+        foreach ($warnings as $warning) {
+            if (is_string($warning) && str_contains($warning, $needle)) {
+                return;
+            }
+        }
+
+        throw new RuntimeException($name . ': expected warning containing ' . $needle);
+    }
+
+    private function assertSelfTestValue(string $name, int|float $expected, mixed $actual): void
+    {
+        if ($actual !== $expected && (float) $actual !== (float) $expected) {
+            throw new RuntimeException(sprintf(
+                '%s: expected %s, got %s',
+                $name,
+                var_export($expected, true),
+                var_export($actual, true),
+            ));
+        }
     }
 
     /**

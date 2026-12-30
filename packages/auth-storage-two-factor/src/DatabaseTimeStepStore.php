@@ -50,38 +50,92 @@ final class DatabaseTimeStepStore extends AbstractDatabaseStore implements TimeS
         $reservationExpires = $this->column('expires_at');
 
         if ($this->driver() === 'mysql') {
-            $stateSql = $this->cachedSql(
-                'reserve_state',
-                fn (): string => 'INSERT INTO ' . $state . ' (' . $stateKey . ', ' . $stateStep . ')'
-                    . ' VALUES (?, ?) ON DUPLICATE KEY UPDATE ' . $stateStep . ' = IF('
-                    . $stateStep . ' < VALUES(' . $stateStep . '), VALUES(' . $stateStep . '), ' . $stateStep . ')',
+            $stateInsertSql = $this->cachedSql(
+                'reserve_state_insert',
+                fn (): string => 'INSERT IGNORE INTO ' . $state . ' (' . $stateKey . ', ' . $stateStep . ')'
+                    . ' VALUES (?, ?)',
             );
-            $reservationSql = $this->cachedSql(
-                'reserve_step',
-                fn (): string => 'INSERT INTO ' . $reservations . ' ('
+            $stateUpdateSql = $this->cachedSql(
+                'reserve_state_update',
+                fn (): string => 'UPDATE ' . $state . ' SET ' . $stateStep . ' = ?'
+                    . ' WHERE ' . $stateKey . ' = ? AND ' . $stateStep . ' < ?',
+            );
+            $reservationInsertSql = $this->cachedSql(
+                'reserve_step_insert',
+                fn (): string => 'INSERT IGNORE INTO ' . $reservations . ' ('
                     . $reservationKey . ', ' . $reservationStep . ', ' . $reservationExpires . ')'
-                    . ' VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE ' . $reservationExpires . ' = IF('
-                    . $reservationExpires . ' <= ?, VALUES(' . $reservationExpires . '), ' . $reservationExpires . ')',
+                    . ' VALUES (?, ?, ?)',
             );
-            $reservationParams = [$key, $step, $expiresAt, $now];
-        } else {
-            $stateSql = $this->cachedSql(
-                'reserve_state',
-                fn (): string => 'INSERT INTO ' . $state . ' (' . $stateKey . ', ' . $stateStep . ')'
-                    . ' VALUES (?, ?) ON CONFLICT (' . $stateKey . ') DO UPDATE SET '
-                    . $stateStep . ' = excluded.' . $stateStep
-                    . ' WHERE ' . $state . '.' . $stateStep . ' < excluded.' . $stateStep,
+            $reservationUpdateSql = $this->cachedSql(
+                'reserve_step_update',
+                fn (): string => 'UPDATE ' . $reservations . ' SET ' . $reservationExpires . ' = ?'
+                    . ' WHERE ' . $reservationKey . ' = ? AND ' . $reservationStep . ' = ?'
+                    . ' AND ' . $reservationExpires . ' <= ?',
             );
-            $reservationSql = $this->cachedSql(
-                'reserve_step',
-                fn (): string => 'INSERT INTO ' . $reservations . ' ('
-                    . $reservationKey . ', ' . $reservationStep . ', ' . $reservationExpires . ')'
-                    . ' VALUES (?, ?, ?) ON CONFLICT (' . $reservationKey . ', ' . $reservationStep
-                    . ') DO UPDATE SET ' . $reservationExpires . ' = excluded.' . $reservationExpires
-                    . ' WHERE ' . $reservations . '.' . $reservationExpires . ' <= ?',
-            );
-            $reservationParams = [$key, $step, $expiresAt, $now];
+
+            try {
+                return $this->connection->transaction(function () use (
+                    $stateInsertSql,
+                    $stateUpdateSql,
+                    $reservationInsertSql,
+                    $reservationUpdateSql,
+                    $key,
+                    $step,
+                    $expiresAt,
+                    $now,
+                ): bool {
+                    $advanced = $this->connection->execute($stateInsertSql, [$key, $step]);
+
+                    if ($advanced->affectedRows() === 0) {
+                        $advanced = $this->connection->execute($stateUpdateSql, [$step, $key, $step]);
+                    }
+
+                    if ($advanced->affectedRows() === 0) {
+                        return false;
+                    }
+
+                    $reserved = $this->connection->execute($reservationInsertSql, [$key, $step, $expiresAt]);
+
+                    if ($reserved->affectedRows() === 0) {
+                        $reserved = $this->connection->execute(
+                            $reservationUpdateSql,
+                            [$expiresAt, $key, $step, $now],
+                        );
+                    }
+
+                    if ($reserved->affectedRows() === 0) {
+                        $this->connection->rollBack();
+
+                        return false;
+                    }
+
+                    return true;
+                });
+            } catch (UniqueConstraintViolationException) {
+                return false;
+            } catch (DatabaseException $error) {
+                throw new TwoFactorException('Failed to reserve time step: ' . $error->getMessage(), 0, $error);
+            } catch (InvalidArgumentException $error) {
+                throw new TwoFactorException('Stored time step reservation is corrupted.', 0, $error);
+            }
         }
+
+        $stateSql = $this->cachedSql(
+            'reserve_state',
+            fn (): string => 'INSERT INTO ' . $state . ' (' . $stateKey . ', ' . $stateStep . ')'
+                . ' VALUES (?, ?) ON CONFLICT (' . $stateKey . ') DO UPDATE SET '
+                . $stateStep . ' = excluded.' . $stateStep
+                . ' WHERE ' . $state . '.' . $stateStep . ' < excluded.' . $stateStep,
+        );
+        $reservationSql = $this->cachedSql(
+            'reserve_step',
+            fn (): string => 'INSERT INTO ' . $reservations . ' ('
+                . $reservationKey . ', ' . $reservationStep . ', ' . $reservationExpires . ')'
+                . ' VALUES (?, ?, ?) ON CONFLICT (' . $reservationKey . ', ' . $reservationStep
+                . ') DO UPDATE SET ' . $reservationExpires . ' = excluded.' . $reservationExpires
+                . ' WHERE ' . $reservations . '.' . $reservationExpires . ' <= ?',
+        );
+        $reservationParams = [$key, $step, $expiresAt, $now];
 
         try {
             return $this->connection->transaction(function () use (

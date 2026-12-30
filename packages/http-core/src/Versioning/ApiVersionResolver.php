@@ -6,6 +6,7 @@ namespace Renesans\Http\Versioning;
 
 use InvalidArgumentException;
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Http\Internal\PathNormalizer;
 
 /**
  * Resolves the requested API version from the configured sources in priority
@@ -198,11 +199,7 @@ final class ApiVersionResolver implements ApiVersionResolverInterface
 
     private function resolveFromPath(ServerRequestInterface $request): ApiVersionResolution
     {
-        $path = $request->getUri()->getPath();
-
-        if ($path === '') {
-            $path = '/';
-        }
+        $path = PathNormalizer::normalize($request->getUri()->getPath());
 
         foreach ($this->pathPatterns as $entry) {
             $matches = [];

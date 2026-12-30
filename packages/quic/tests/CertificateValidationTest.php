@@ -16,6 +16,7 @@ use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\Quic\Tls\HandshakeMessage;
 use Renesans\Quic\Tls\CertificateMessage;
 use Renesans\Quic\Tls\CertificateValidator;
+use Renesans\Quic\Tls\Internal\CertificateData;
 use Renesans\Quic\Tls\Internal\OcspResponse;
 use Renesans\Quic\Tls\Internal\CertificateRevocationList;
 use Renesans\Quic\Tls\ExtensionType;
@@ -301,13 +302,13 @@ final class CertificateValidationTest extends TestCase
         }
 
         // OCSP good response signed by issuer.
-        $goodOcsp = self::createOcspResponse($caKey, $serialBytes, 0x80);
+        $goodOcsp = self::createOcspResponse($caKey, $caPem, $serialBytes, 0x80);
         new CertificateValidator([$caPem])->validate($message, 'localhost', null, 'server', $goodOcsp);
 
         $ocsp = OcspResponse::fromDer($goodOcsp);
         self::assertSame(0, $ocsp->certStatus);
 
-        $revokedOcsp = self::createOcspResponse($caKey, $serialBytes, 0x81);
+        $revokedOcsp = self::createOcspResponse($caKey, $caPem, $serialBytes, 0x81);
 
         try {
             new CertificateValidator([$caPem])->validate($message, 'localhost', null, 'server', $revokedOcsp);
@@ -522,16 +523,18 @@ final class CertificateValidationTest extends TestCase
         return \chr($tag & 0xFF) . \chr((0x80 | \strlen($lengthBytes)) & 0xFF) . $lengthBytes . $value;
     }
 
-    private static function createOcspResponse(OpenSSLAsymmetricKey $issuerKey, string $serialBytes, int $statusTag): string
+    private static function createOcspResponse(OpenSSLAsymmetricKey $issuerKey, string $caPem, string $serialBytes, int $statusTag): string
     {
-        $alg = self::der(0x30, self::der(0x06, (string) \hex2bin('2a8648ce3d040302')));
+        $caData = CertificateData::fromPem($caPem);
+        $sha1Alg = self::der(0x30, self::der(0x06, (string) \hex2bin('2b0e03021a')) . self::der(0x05, ''));
         $certId = self::der(
             0x30,
-            $alg
-            . self::der(0x04, 'issuer-name-hash')
-            . self::der(0x04, 'issuer-key-hash')
+            $sha1Alg
+            . self::der(0x04, \sha1($caData->subjectDer, true))
+            . self::der(0x04, \sha1($caData->publicKeyBits, true))
             . self::der(0x02, $serialBytes),
         );
+        $alg = self::der(0x30, self::der(0x06, (string) \hex2bin('2a8648ce3d040302')));
         $status = $statusTag === 0x80 ? self::der(0x80, '') : self::der(0x81, self::der(0x18, '20250101000000Z'));
         $single = self::der(0x30, $certId . $status . self::der(0x18, '20260101000000Z'));
         $tbs = self::der(

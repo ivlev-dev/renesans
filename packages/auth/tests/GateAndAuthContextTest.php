@@ -74,7 +74,7 @@ final class GateAndAuthContextTest extends TestCase
     }
 
     #[Test]
-    public function permissionMatchSkipsAbilityCallbackAndWildcard(): void
+    public function abilityCallbackAndPolicyAreAuthoritativeOverPermissions(): void
     {
         $gate = new Gate();
         $called = false;
@@ -85,11 +85,20 @@ final class GateAndAuthContextTest extends TestCase
         });
         $user = new GenericUser('u-1', null, [], ['posts.update']);
 
-        self::assertTrue($gate->allows($user, 'posts.update'));
-        self::assertFalse($called);
+        self::assertFalse($gate->allows($user, 'posts.update'));
+        self::assertTrue($called);
         self::assertTrue($gate->allows(new GenericUser('u-2', null, [], ['*']), 'posts.delete'));
         self::assertTrue((new AuthContext(new GenericUser('u-3', null, ['admin'], [], []), 'session', $gate))->hasRole('admin'));
         self::assertFalse((new AuthContext(new GenericUser('u-4', null, [], [], []), 'session', $gate))->hasRole('admin'));
+
+        $policyGate = new Gate();
+        $policyGate->policy(AuthTestModel::class, new AuthTestModelPolicy());
+        $owner = new GenericUser('u-owner', null, ['editor'], ['update']);
+        $other = new GenericUser('u-other', null, ['editor'], ['update']);
+        $model = new AuthTestModel('u-owner');
+
+        self::assertTrue($policyGate->allows($owner, 'update', $model));
+        self::assertFalse($policyGate->allows($other, 'update', $model));
     }
 
     #[Test]
@@ -279,6 +288,36 @@ final class GateAndAuthContextTest extends TestCase
         } catch (AuthorizationException) {
             self::addToAssertionCount(1);
         }
+    }
+
+    #[Test]
+    public function apiTokenRolesAreScopedAndCustomGuardIsRecognized(): void
+    {
+        $gate = new Gate();
+        $user = new GenericUser('u-1', null, ['admin'], ['posts.read', '*', 'role:editor']);
+
+        $empty = new AuthContext($user, 'api', $gate, false, []);
+        self::assertTrue($empty->isApiToken());
+        self::assertFalse($empty->hasRole('admin'));
+
+        $scoped = new AuthContext($user, 'partner-api', $gate, false, ['posts.read']);
+        self::assertTrue($scoped->isApiToken());
+        self::assertFalse($scoped->hasRole('admin'));
+        self::assertFalse($scoped->hasRole('editor'));
+
+        $roleScoped = new AuthContext($user, 'partner-api', $gate, false, ['role:admin']);
+        self::assertTrue($roleScoped->isApiToken());
+        self::assertTrue($roleScoped->hasRole('admin'));
+        self::assertFalse($roleScoped->hasRole('editor'));
+
+        $wildcard = new AuthContext($user, 'partner-api', $gate, false, ['*']);
+        self::assertTrue($wildcard->isApiToken());
+        self::assertTrue($wildcard->hasRole('admin'));
+
+        $session = new AuthContext($user, 'session', $gate);
+        self::assertFalse($session->isApiToken());
+        self::assertTrue($session->hasRole('admin'));
+        self::assertFalse($session->hasRole(''));
     }
 
     #[Test]

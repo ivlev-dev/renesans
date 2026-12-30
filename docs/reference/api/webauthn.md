@@ -4,7 +4,17 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\WebAuthn`. Публичных типов: 37.
+Namespace: `Renesans\WebAuthn`. Публичных типов: 38.
+
+## `Renesans\WebAuthn\AtomicCredentialStoreInterface`
+
+**interface** · namespace `Renesans\WebAuthn`
+
+- Расширяет интерфейсы: `Renesans\WebAuthn\CredentialStoreInterface`
+
+**Methods**
+
+- `public function saveIfAbsent(Renesans\WebAuthn\Credential $credential): bool`
 
 ## `Renesans\WebAuthn\AuthenticatedCredential`
 
@@ -269,7 +279,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\WebAuthn`
 
-- Реализует: `Renesans\WebAuthn\CredentialStoreInterface`
+- Реализует: `Renesans\WebAuthn\AtomicCredentialStoreInterface`, `Renesans\WebAuthn\CredentialStoreInterface`
 
 **Methods**
 
@@ -278,6 +288,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function findByCredentialId(string $credentialId): ?Renesans\WebAuthn\Credential`
 - `public function findByUserId(string $userId): array`
 - `public function save(Renesans\WebAuthn\Credential $credential): void`
+- `public function saveIfAbsent(Renesans\WebAuthn\Credential $credential): bool`
 - `public function updateSignCount(string $credentialId, int $signCount): void`
 
 ## `Renesans\WebAuthn\InvalidAuthenticatorDataException`
@@ -333,7 +344,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\WebAuthn`
 
-- Реализует: `Renesans\WebAuthn\CredentialStoreInterface`
+- Реализует: `Renesans\WebAuthn\AtomicCredentialStoreInterface`, `Renesans\WebAuthn\CredentialStoreInterface`
 
 **Methods**
 
@@ -343,6 +354,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function findByUserId(string $userId): array`
 - `public function keyPrefix(): string`
 - `public function save(Renesans\WebAuthn\Credential $credential): void`
+- `public function saveIfAbsent(Renesans\WebAuthn\Credential $credential): bool`
 - `public function updateSignCount(string $credentialId, int $signCount): void`
 
 ## `Renesans\WebAuthn\RegisteredCredential`
@@ -443,6 +455,7 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public readonly ?Closure $clock`
 - `public readonly array $allowedOrigins`
+- `public readonly bool $allowUnverifiedX5c`
 - `public readonly int $challengeBytes`
 - `public readonly int $timeout`
 - `public readonly string $attestation`
@@ -453,7 +466,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $rpId, string $rpName, ?array $allowedOrigins = null, int $timeout = 60000, int $challengeBytes = 32, string $attestation = 'none', string $userVerification = 'preferred', string $residentKey = 'preferred', ?Closure $clock = null)`
+- `public function __construct(string $rpId, string $rpName, ?array $allowedOrigins = null, int $timeout = 60000, int $challengeBytes = 32, string $attestation = 'none', string $userVerification = 'preferred', string $residentKey = 'preferred', ?Closure $clock = null, bool $allowUnverifiedX5c = false)`
 
 ## `Renesans\WebAuthn\WebAuthnUser`
 

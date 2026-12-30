@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Renesans\OAuth2\Client\Tests\Support;
 
+use Closure;
 use LogicException;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\OAuth2\Client\AddressFilteringHttpClientInterface;
+use Renesans\OAuth2\Client\NonRedirectingHttpClientInterface;
 
-final class FakeHttpClient implements ClientInterface
+final class FakeHttpClient implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface
 {
     /**
      * @var list<ResponseInterface>
@@ -26,6 +29,11 @@ final class FakeHttpClient implements ClientInterface
         foreach ($responses as $response) {
             $this->queue[] = $response;
         }
+    }
+
+    public function withAddressFilter(Closure $addressFilter): ClientInterface
+    {
+        return $this;
     }
 
     public function sendRequest(RequestInterface $request): ResponseInterface

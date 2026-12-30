@@ -4,7 +4,18 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Http\Message`. Публичных типов: 13.
+Namespace: `Renesans\Http\Message`. Публичных типов: 14.
+
+## `Renesans\Http\Message\HttpExceptionInterface`
+
+**interface** · namespace `Renesans\Http\Message`
+
+- Расширяет интерфейсы: `Stringable`, `Throwable`
+
+**Methods**
+
+- `public function getHeaders(): array`
+- `public function getStatusCode(): int`
 
 ## `Renesans\Http\Message\ReasonPhrases`
 

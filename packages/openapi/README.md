@@ -1,5 +1,7 @@
 # Renesans OpenAPI
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Генерация OpenAPI 3.1 документов из PHP-типов, DTO, атрибутов сериализации/валидации и маршрутов `Renesans\Http\Router`.
 
 ## Установка
@@ -339,9 +341,10 @@ if (!$result->isValid()) {
 - path/query/header/cookie параметры: `required`, `type` (скаляр/массив), `format`, `enum`, `minimum`/`maximum`, `exclusiveMinimum`/`exclusiveMaximum`, `minLength`/`maxLength`, `pattern`, `minItems`/`maxItems`, `uniqueItems`; query/header/path массивы `form`/`simple` (включая `explode` и `spaceDelimited`/`pipeDelimited`), cookie из `getCookieParams()` или заголовка `Cookie`;
 - JSON body: `requestBody.required`, media type `application/json` и `application/*+json`, `$ref` (`#/components/schemas/...`), `type` (включая массивы типов и `nullable`), `properties`/`required`/`additionalProperties`/`items`, `enum`/`const`, `oneOf`/`anyOf`/`allOf`/`not`, форматы `email`/`uuid`/`date`/`date-time`/`uri`/`ipv4`/`ipv6`/`hostname`;
 - чтение тела запроса не ломает поток: для seekable-потока позиция восстанавливается, для не-seekable тело пересоздаётся и возвращается в `$result->request`;
-- `validateResponse($request, $response)` проверяет статус (точный код, `2XX`-диапазон, `default`) и JSON-схему ответа; не-JSON (`text/event-stream`, `application/octet-stream`, изображения) и non-seekable streaming-ответы пропускаются без чтения;
-- если маршрут/метод отсутствует в документе, результат имеет `matched=false` и `isValid()=true` (middleware пропускает запрос дальше);
-- для JSON-файла можно указать `compiledCacheDirectory`: документ кешируется в JSON-файл `openapi-<sha1>.json` (каталог `0700`, файл `0600`, без исполнения PHP-кода) и переиспользуется, пока исходник не изменился.
+- счётные query-параметры с дублирующимися значениями отклоняются (массивы валидируют все значения); используется нормализованный `getQueryParams()`, а дубликаты скалярных параметров проверяются по сырому query;
+- `validateResponse($request, $response)` проверяет статус (точный код, `2XX`-диапазон, `default`), задокументированный media type и JSON-схему ответа; несоответствующий `Content-Type` и non-seekable JSON-ответ дают ошибку, пропуск не-JSON/схемы/стриминга возвращает предупреждения (`warnings()`), которые middleware пишет в логгер;
+- если маршрут/метод отсутствует в документе, результат валидатора имеет `matched=false` и `isValid()=true`, а middleware по умолчанию отклоняет такой запрос (`allowUndocumentedRoutes: true` отключает проверку);
+- для JSON-файла можно указать `compiledCacheDirectory`: документ кешируется в JSON-файл `openapi-<sha1>.json` с SHA-256 исходника и версией формата (каталог `0700`, файл `0600`, без symlink/чужих владельцев, без исполнения PHP-кода) и переиспользуется только пока содержимое исходника совпадает.
 
 ### OpenApiValidationMiddleware
 
@@ -362,6 +365,7 @@ $middleware = new OpenApiValidationMiddleware(
             return $problemDetails->create(422, 'Validation failed', $result->errorsByField());
         },
         compiledCacheDirectory: '/tmp/openapi-cache',
+        allowUndocumentedRoutes: false,
     ),
     logger: $psr3Logger, // Psr\Log\LoggerInterface|null
 );

@@ -36,6 +36,23 @@ final class Response implements ResponseInterface
         $this->initializeMessage($headers, $body, $version);
     }
 
+    /**
+     * @internal
+     * @param array<string, array{name: string, values: list<string>}> $normalizedHeaders
+     */
+    public static function fromTrustedParts(
+        int $status,
+        array $normalizedHeaders,
+        mixed $body = null,
+        string $version = '1.1',
+        string $reason = '',
+    ): self {
+        $response = new self($status, [], $body, $version, $reason);
+        $response->headers = $normalizedHeaders;
+
+        return $response;
+    }
+
     public function getStatusCode(): int
     {
         return $this->statusCode;

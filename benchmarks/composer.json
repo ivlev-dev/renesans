@@ -74,6 +74,12 @@
     ],
     "require": {
         "php": "^8.6",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "ext-pcntl": "*",
+        "ext-posix": "*",
+        "ext-sockets": "*",
         "amphp/http-server": "^3.4",
         "amphp/http-server-router": "^2.0",
         "amphp/websocket-server": "^4.0",
@@ -89,10 +95,26 @@
         "spiral/roadrunner-worker": "^3.8",
         "workerman/workerman": "^5.2"
     },
+    "suggest": {
+        "ext-brotli": "Нужен для сценариев compression_brotli",
+        "ext-inotify": "Нужен для watcher-бенчмарков dev_server/runtime_dev_server",
+        "ext-openswoole": "Нужен для сравнения с OpenSwoole (HTTP/WS/event loop)",
+        "ext-zstd": "Нужен для сценариев compression_zstd",
+        "amphp/http-client": "Альтернативный HTTP-клиент для сравнительных бенчмарков",
+        "phpunit/phpunit": "Внешний PHPUnit не требуется: self-tests встроены в bin/*.php"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Benchmarks\\": "src/"
         }
+    },
+    "scripts": {
+        "self-test": [
+            "@php bin/run-micro.php --self-test",
+            "@php bin/check-thresholds.php --self-test",
+            "@php bin/run-extended.php --self-test",
+            "@php bin/compare-benchmarks.php --self-test"
+        ]
     },
     "config": {
         "sort-packages": true,

@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Http3;
 
+use Renesans\Http2\Hpack\HpackHuffman;
+
 /**
  * Stateful QPACK decoder with dynamic table, encoder stream instruction
  * processing, blocked field sections and decoder stream feedback (RFC 9204).
  */
 final class QPackDecoder
 {
+    public const int MAX_ENCODER_STREAM_BUFFER = 65_536;
+    public const int MAX_BLOCKED_BYTES = 1_048_576;
+
     private QPackDynamicTable $table;
 
     private int $maxTableCapacity;
@@ -23,14 +28,36 @@ final class QPackDecoder
     /** @var array<int, array{block: string, required: int}> */
     private array $blocked = [];
 
-    public function __construct(int $maxTableCapacity = 0)
-    {
+    private int $blockedBytes = 0;
+
+    private int $maxBlockedStreams;
+
+    public function __construct(
+        int $maxTableCapacity = 0,
+        int $maxBlockedStreams = 0,
+        private readonly int $maxBlockedBytes = self::MAX_BLOCKED_BYTES,
+        private readonly int $maxEncoderStreamBuffer = self::MAX_ENCODER_STREAM_BUFFER,
+    ) {
         if ($maxTableCapacity < 0) {
             throw new Http3Exception('QPACK max table capacity must not be negative');
         }
 
+        if ($maxBlockedStreams < 0) {
+            throw new Http3Exception('QPACK max blocked streams must not be negative');
+        }
+
+        if ($maxBlockedBytes < 0 || $maxEncoderStreamBuffer < 0) {
+            throw new Http3Exception('QPACK buffer limits must not be negative');
+        }
+
+        $this->maxBlockedStreams = $maxBlockedStreams;
         $this->maxTableCapacity = $maxTableCapacity;
         $this->table = new QPackDynamicTable(0);
+    }
+
+    public function maxBlockedStreams(): int
+    {
+        return $this->maxBlockedStreams;
     }
 
     public function table(): QPackDynamicTable
@@ -72,7 +99,10 @@ final class QPackDecoder
             throw new Http3Exception('QPACK stream ID must not be negative');
         }
 
-        unset($this->blocked[$streamId]);
+        if (isset($this->blocked[$streamId])) {
+            $this->blockedBytes -= \strlen($this->blocked[$streamId]['block']);
+            unset($this->blocked[$streamId]);
+        }
         $this->decoderInstructions .= QPack::encodeInt($streamId, 6, 0x40);
     }
 
@@ -110,91 +140,108 @@ final class QPackDecoder
 
     public function feedEncoderStream(string $data): void
     {
+        if ($data === '') {
+            return;
+        }
+        if (\strlen($this->encoderStreamBuffer) + \strlen($data) > $this->maxEncoderStreamBuffer) {
+            $this->encoderStreamBuffer = '';
+
+            throw new Http3Exception('QPACK encoder stream buffer exceeds maximum allowed size', 0, null, Http3ErrorCode::QPACK_ENCODER_STREAM_ERROR);
+        }
+
         $this->encoderStreamBuffer .= $data;
         $length = \strlen($this->encoderStreamBuffer);
         $offset = 0;
 
-        while ($offset < $length) {
-            $first = \ord($this->encoderStreamBuffer[$offset]);
+        try {
+            while ($offset < $length) {
+                $first = \ord($this->encoderStreamBuffer[$offset]);
 
-            if (($first & 0xE0) === 0x20) {
-                $next = 0;
-                $capacity = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 5, $next);
+                if (($first & 0xE0) === 0x20) {
+                    $next = 0;
+                    $capacity = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 5, $next);
 
-                if ($capacity === null) {
-                    break;
+                    if ($capacity === null) {
+                        break;
+                    }
+
+                    if ($capacity > $this->maxTableCapacity) {
+                        throw new Http3Exception('QPACK encoder set dynamic table capacity above negotiated maximum', 0, null, Http3ErrorCode::QPACK_ENCODER_STREAM_ERROR);
+                    }
+
+                    $this->table->setCapacity($capacity);
+                    $offset = $next;
+
+                    continue;
                 }
 
-                if ($capacity > $this->maxTableCapacity) {
-                    throw new Http3Exception('QPACK encoder set dynamic table capacity above negotiated maximum');
+                if (($first & 0x80) !== 0) {
+                    $next = 0;
+                    $index = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 6, $next);
+
+                    if ($index === null) {
+                        break;
+                    }
+
+                    $valueNext = 0;
+                    $value = self::tryDecodeString($this->encoderStreamBuffer, $next, 7, 0x80, $valueNext);
+
+                    if ($value === null) {
+                        break;
+                    }
+
+                    $isStatic = ($first & 0x40) !== 0;
+                    $name = $isStatic ? QPack::staticEntry($index)[0] : $this->table->get($index)[0];
+                    $this->table->insert($name, $value);
+                    $offset = $valueNext;
+
+                    continue;
                 }
 
-                $this->table->setCapacity($capacity);
-                $offset = $next;
+                if (($first & 0xC0) === 0x40) {
+                    $next = 0;
+                    $name = self::tryDecodeString($this->encoderStreamBuffer, $offset, 5, 0x20, $next);
 
-                continue;
+                    if ($name === null) {
+                        break;
+                    }
+
+                    $valueNext = 0;
+                    $value = self::tryDecodeString($this->encoderStreamBuffer, $next, 7, 0x80, $valueNext);
+
+                    if ($value === null) {
+                        break;
+                    }
+
+                    $this->table->insert($name, $value);
+                    $offset = $valueNext;
+
+                    continue;
+                }
+
+                if (($first & 0xE0) === 0x00) {
+                    $next = 0;
+                    $index = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 5, $next);
+
+                    if ($index === null) {
+                        break;
+                    }
+
+                    [$name, $value] = $this->table->get($index);
+                    $this->table->insert($name, $value);
+                    $offset = $next;
+
+                    continue;
+                }
+
+                throw new Http3Exception('Unknown QPACK encoder stream instruction', 0, null, Http3ErrorCode::QPACK_ENCODER_STREAM_ERROR);
+            }
+        } catch (Http3Exception $exception) {
+            if ($exception->errorCode() === null) {
+                throw new Http3Exception($exception->getMessage(), 0, $exception, Http3ErrorCode::QPACK_ENCODER_STREAM_ERROR, null);
             }
 
-            if (($first & 0x80) !== 0) {
-                $next = 0;
-                $index = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 6, $next);
-
-                if ($index === null) {
-                    break;
-                }
-
-                $valueNext = 0;
-                $value = self::tryDecodeString($this->encoderStreamBuffer, $next, 7, 0x80, $valueNext);
-
-                if ($value === null) {
-                    break;
-                }
-
-                $isStatic = ($first & 0x40) !== 0;
-                $name = $isStatic ? QPack::staticEntry($index)[0] : $this->table->get($index)[0];
-                $this->table->insert($name, $value);
-                $offset = $valueNext;
-
-                continue;
-            }
-
-            if (($first & 0xC0) === 0x40) {
-                $next = 0;
-                $name = self::tryDecodeString($this->encoderStreamBuffer, $offset, 5, 0x20, $next);
-
-                if ($name === null) {
-                    break;
-                }
-
-                $valueNext = 0;
-                $value = self::tryDecodeString($this->encoderStreamBuffer, $next, 7, 0x80, $valueNext);
-
-                if ($value === null) {
-                    break;
-                }
-
-                $this->table->insert($name, $value);
-                $offset = $valueNext;
-
-                continue;
-            }
-
-            if (($first & 0xE0) === 0x00) {
-                $next = 0;
-                $index = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 5, $next);
-
-                if ($index === null) {
-                    break;
-                }
-
-                [$name, $value] = $this->table->get($index);
-                $this->table->insert($name, $value);
-                $offset = $next;
-
-                continue;
-            }
-
-            throw new Http3Exception('Unknown QPACK encoder stream instruction');
+            throw $exception;
         }
 
         if ($offset > 0) {
@@ -257,6 +304,24 @@ final class QPackDecoder
      * @return list<array{0: string, 1: string}>
      */
     public function decode(string $block, int $streamId = 0): array
+    {
+        try {
+            return $this->decodeInternal($block, $streamId);
+        } catch (QPackBlockedException $exception) {
+            throw $exception;
+        } catch (Http3Exception $exception) {
+            if ($exception->errorCode() === null) {
+                throw new Http3Exception($exception->getMessage(), 0, $exception, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED, $streamId);
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
+    private function decodeInternal(string $block, int $streamId): array
     {
         $offset = 0;
         $length = \strlen($block);
@@ -345,7 +410,8 @@ final class QPackDecoder
             throw new Http3Exception('QPACK Required Insert Count does not cover all dynamic references');
         }
 
-        if ($this->blocked !== []) {
+        if (isset($this->blocked[$streamId])) {
+            $this->blockedBytes -= \strlen($this->blocked[$streamId]['block']);
             unset($this->blocked[$streamId]);
         }
 
@@ -394,7 +460,20 @@ final class QPackDecoder
         }
 
         if ($requiredInsertCount > $this->table->insertCount()) {
+            if (!isset($this->blocked[$streamId])) {
+                if (\count($this->blocked) >= $this->maxBlockedStreams) {
+                    throw new Http3Exception('QPACK blocked streams limit exceeded', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED, $streamId);
+                }
+
+                if ($this->blockedBytes + \strlen($block) > $this->maxBlockedBytes) {
+                    throw new Http3Exception('QPACK blocked section buffer limit exceeded', 0, null, Http3ErrorCode::QPACK_DECOMPRESSION_FAILED, $streamId);
+                }
+            } else {
+                $this->blockedBytes -= \strlen($this->blocked[$streamId]['block']);
+            }
+
             $this->blocked[$streamId] = ['block' => $block, 'required' => $requiredInsertCount];
+            $this->blockedBytes += \strlen($block);
 
             throw new QPackBlockedException($streamId, $requiredInsertCount);
         }
@@ -558,9 +637,15 @@ final class QPackDecoder
         if ($nameLength === 0) {
             $name = '';
         } else {
-            $rawName = \substr($block, $offset, $nameLength);
+            $rawOffset = $offset;
             $offset += $nameLength;
-            $name = $huffmanName ? QPackHuffman::decode($rawName) : $rawName;
+            if (!$huffmanName) {
+                $name = \substr($block, $rawOffset, $nameLength);
+            } elseif ($nameLength <= HpackHuffman::DECODE_CACHE_MAX_INPUT) {
+                $name = QPackHuffman::decode(\substr($block, $rawOffset, $nameLength));
+            } else {
+                $name = QPackHuffman::decodeSlice($block, $rawOffset, $nameLength);
+            }
         }
 
         $value = QPack::decodeString($block, $offset, 7, 0x80);
@@ -668,7 +753,17 @@ final class QPackDecoder
             }
 
             $byte = \ord($data[$position++]);
-            $value += ($byte & 0x7F) << $shift;
+            $bits = $byte & 0x7F;
+
+            if ($shift > 56 || ($shift === 56 && $bits > 0x3F)) {
+                throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_ENCODER_STREAM_ERROR);
+            }
+
+            $value += $bits << $shift;
+
+            if ($value > \Renesans\Quic\VarInt::MAX) {
+                throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_ENCODER_STREAM_ERROR);
+            }
 
             if (($byte & 0x80) === 0) {
                 $next = $position;
@@ -677,10 +772,6 @@ final class QPackDecoder
             }
 
             $shift += 7;
-
-            if ($shift > 56) {
-                throw new Http3Exception('QPACK integer is too large');
-            }
         }
     }
 
@@ -703,7 +794,7 @@ final class QPackDecoder
             return null;
         }
 
-        if ($position + $length > \strlen($data)) {
+        if ($length > \strlen($data) - $position) {
             $next = $offset;
 
             return null;

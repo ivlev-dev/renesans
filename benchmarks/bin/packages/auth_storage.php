@@ -98,45 +98,21 @@ $runBench = static function (
     string $name,
     string $package,
     string $notes,
-    int $warmup,
+    int $warmupCount,
     callable $operation,
-) use ($budget, $emit): void {
+) use ($budget, $emit, $quick): void {
     try {
-        for ($i = 0; $i < $warmup; $i++) {
-            $operation();
-        }
-
-        $ops = 0;
-        $elapsedNs = 0;
-        $chunk = 1;
-        $budgetNs = (int) ($budget * 1_000_000_000);
-
-        while ($elapsedNs < $budgetNs) {
-            $start = hrtime(true);
-
-            for ($i = 0; $i < $chunk; $i++) {
-                $operation();
-            }
-
-            $chunkNs = hrtime(true) - $start;
-            $elapsedNs += $chunkNs;
-            $ops += $chunk;
-            $perOpNs = max(1, intdiv($chunkNs, $chunk));
-            $chunk = max(1, min(4096, intdiv(4_000_000, $perOpNs)));
-        }
-
-        $seconds = $elapsedNs / 1_000_000_000;
         $emit([
             'benchmark' => $name,
             'package' => $package,
-            'ops' => $ops,
-            'seconds' => $seconds,
-            'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-            'rtt_avg_ms' => null,
-            'rtt_p99_ms' => null,
-            'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
-        ]);
+        ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+            'mode' => $quick ? 'quick' : 'full',
+            'budget' => $budget,
+            'warmup' => $warmupCount,
+            'chunk' => 1,
+            'max_chunk' => 4096,
+        ]));
     } catch (Throwable $error) {
         $emit([
             'benchmark' => $name,
@@ -287,61 +263,65 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
             );
 
             $accessStore = new DatabaseAccessTokenStore($connection, $prefix, $clockFn);
-            $accessRaw = TokenGenerator::generate();
-            $accessHash = TokenGenerator::hash($accessRaw);
-            $access = new AccessToken(
-                tokenHash: $accessHash,
-                clientId: 'bench-client',
-                userId: 'bench-user',
-                scopes: new ScopeSet(['openid']),
-                expiresAt: $clock + 3600,
-                createdAt: $clock,
-                tokenType: 'Bearer',
-                jti: 'bench-jti',
-                familyId: 'bench-family',
-            );
             $bench(
                 'access_token_save_find_revoke_family',
                 'AccessTokenStore save + findByHash + revokeFamily + findByHash',
-                static function () use ($accessStore, $access, $accessHash): void {
-                    $accessStore->save($access);
+                static function () use ($accessStore, $clock): void {
+                    static $sequence = 0;
+                    $sequence++;
+                    $familyId = 'bench-family-' . $sequence;
+                    $accessHash = TokenGenerator::hash('bench-access-' . $sequence);
+
+                    $accessStore->save(new AccessToken(
+                        tokenHash: $accessHash,
+                        clientId: 'bench-client',
+                        userId: 'bench-user',
+                        scopes: new ScopeSet(['openid']),
+                        expiresAt: $clock + 3600,
+                        createdAt: $clock,
+                        tokenType: 'Bearer',
+                        jti: 'bench-jti',
+                        familyId: $familyId,
+                    ));
                     $accessStore->findByHash($accessHash);
-                    $accessStore->revokeFamily('bench-family');
+                    $accessStore->revokeFamily($familyId);
                     $accessStore->findByHash($accessHash);
                 },
             );
 
             $refreshStore = new DatabaseRefreshTokenStore($connection, $prefix, $clockFn);
-            $refreshHash1 = TokenGenerator::hash(TokenGenerator::generate());
-            $refreshHash2 = TokenGenerator::hash(TokenGenerator::generate());
-            $refresh1 = new RefreshToken(
-                tokenHash: $refreshHash1,
-                clientId: 'bench-client',
-                userId: 'bench-user',
-                scopes: new ScopeSet(['openid']),
-                expiresAt: $clock + 3600,
-                createdAt: $clock,
-                familyId: 'bench-family',
-            );
-            $refresh2 = new RefreshToken(
-                tokenHash: $refreshHash2,
-                clientId: 'bench-client',
-                userId: 'bench-user',
-                scopes: new ScopeSet(['openid']),
-                expiresAt: $clock + 3600,
-                createdAt: $clock + 1,
-                familyId: 'bench-family',
-                parentTokenHash: $refreshHash1,
-            );
             $bench(
                 'refresh_token_save_find_rotate_revoke_family',
                 'RefreshTokenStore save + find + rotation save + find + revokeFamily + find',
-                static function () use ($refreshStore, $refresh1, $refresh2, $refreshHash1, $refreshHash2): void {
-                    $refreshStore->save($refresh1);
+                static function () use ($refreshStore, $clock): void {
+                    static $sequence = 0;
+                    $sequence++;
+                    $familyId = 'bench-family-' . $sequence;
+                    $refreshHash1 = TokenGenerator::hash('bench-refresh-1-' . $sequence);
+                    $refreshHash2 = TokenGenerator::hash('bench-refresh-2-' . $sequence);
+
+                    $refreshStore->save(new RefreshToken(
+                        tokenHash: $refreshHash1,
+                        clientId: 'bench-client',
+                        userId: 'bench-user',
+                        scopes: new ScopeSet(['openid']),
+                        expiresAt: $clock + 3600,
+                        createdAt: $clock,
+                        familyId: $familyId,
+                    ));
                     $refreshStore->findByHash($refreshHash1);
-                    $refreshStore->save($refresh2);
+                    $refreshStore->save(new RefreshToken(
+                        tokenHash: $refreshHash2,
+                        clientId: 'bench-client',
+                        userId: 'bench-user',
+                        scopes: new ScopeSet(['openid']),
+                        expiresAt: $clock + 3600,
+                        createdAt: $clock + 1,
+                        familyId: $familyId,
+                        parentTokenHash: $refreshHash1,
+                    ));
                     $refreshStore->findByHash($refreshHash2);
-                    $refreshStore->revokeFamily('bench-family');
+                    $refreshStore->revokeFamily($familyId);
                     $refreshStore->findByHash($refreshHash2);
                 },
             );

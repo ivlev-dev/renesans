@@ -1,5 +1,7 @@
 # renesans/session
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Сессии для Renesans: PSR-7/PSR-15 middleware, объект `Session` с flash-данными и CSRF, менеджер с TTL/idle/absolute таймаутами, подписью cookie и хранилища `InMemory`, `File` и `Redis`.
 
 ## Установка
@@ -82,11 +84,12 @@ Flash-данные живут один следующий запрос:
 [`SessionManager`](src/SessionManager.php): `new SessionManager(SessionStoreInterface $store, SessionOptions $options = new SessionOptions(), ?\Closure $clock = null)`. `$clock` возвращает unix timestamp и используется для тестируемого времени; `now(): int` доступен публично.
 
 - `start(ServerRequestInterface $request): Session` — читает cookie через `CookieParser::fromRequest`, проверяет подпись (`CookieSigner::verify` с текущим временем) и формат ID. Мусорные cookie, отсутствующая или повреждённая запись в хранилище, а также истёкшие по idle/absolute таймаутам сессии не роняют запрос: старая запись уничтожается, создаётся новая сессия с новым ID. Новая сессия не пишется в хранилище до `save()`.
-- `save(Session $session): ?Cookie` — при уничтоженной сессии удаляет записи и возвращает просроченную cookie (`value=''`, `Max-Age=0`, `Expires` epoch 0). Иначе удаляет старые ID после ротации, обновляет flash (`ageFlash()`), `lastActivityAt`, вычисляет TTL `min(idleTimeout, остаток absoluteTimeout)`. Если данные/flash/CSRF/ID не менялись и хранилище реализует `SessionStoreTouchInterface`, вызывается только `touch(id, ttl, lastActivityAt)` без полной перезаписи payload (TTL и activity обновляются на месте); для хранилищ без `touch` сохраняется прежнее поведение с `write()`. При изменениях payload пишется через `write()`. Cookie возвращается только для новой/ротированной/инвалидированной сессии; для обычной загруженной сессии возвращается `null`, чтобы не пересылать `Set-Cookie` каждый запрос. Cookie содержит все атрибуты из `SessionOptions`; при заданном `signer` значение подписывается с TTL `cookieLifetime`.
+- `save(Session $session): ?Cookie` — при уничтоженной сессии удаляет записи и возвращает просроченную cookie (`value=''`, `Max-Age=0`, `Expires` epoch 0); после сохранения `markPersisted()` сбрасывает `destroyed` и фиксирует `isPersistedDestroyed()` (повторный `save()` не воскрешает удалённый ID). Для ротации сначала записывается новый ID, затем удаляются старые (ошибка записи не теряет старую сессию). `Session` удерживает per-session lock, взятый `SessionManager::start()` до `save()`/`release()`, поэтому параллельные запросы с одним ID сериализуются, а ожидающий запрос после ротации не может воскресить старый ID; старые lock-файлы/ключи очищаются штатно. Иначе удаляет старые ID после ротации, обновляет flash (`ageFlash()`), `lastActivityAt`, вычисляет TTL `min(idleTimeout, остаток absoluteTimeout)`. Если данные/flash/CSRF/ID не менялись и хранилище реализует `SessionStoreTouchInterface`, вызывается только `touch(id, ttl, lastActivityAt)` без полной перезаписи payload (TTL и activity обновляются на месте); для хранилищ без `touch` сохраняется прежнее поведение с `write()`. При изменениях payload пишется через `write()`. Cookie возвращается только для новой/ротированной/инвалидированной сессии; для обычной загруженной сессии возвращается `null`, чтобы не пересылать `Set-Cookie` каждый запрос. Cookie содержит все атрибуты из `SessionOptions`; при заданном `signer` значение подписывается с TTL `cookieLifetime`.
 - `invalidate(Session $session): ?Cookie` — очищает данные, уничтожает старую запись, сохраняет новую сессию и возвращает cookie с новым ID.
 - `destroy(Session $session): ?Cookie` — уничтожает запись и возвращает просроченную cookie для удаления.
 - `gc(bool $force = false): int` — запускает `store->gc(absoluteTimeout)` с учётом `gcProbability`; `force: true` запускает GC всегда.
 - `getOptions(): SessionOptions`, `getStore(): SessionStoreInterface`.
+- `supportsUserRevocation(): bool`, `destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int` — отзывает все сессии пользователя через опциональный `SessionStoreUserInterface` (реализован `FileSessionStore`, `RedisSessionStore`, `InMemorySessionStore`); для legacy-store с методом `destroyForUser` используется duck-typing fallback, для остальных — предупреждение в `error_log` и `0`.
 
 ## SessionMiddleware
 
@@ -142,6 +145,10 @@ $response = $app->handle($request);
 ## Хранилища
 
 [`SessionStoreInterface`](src/SessionStoreInterface.php): `read(string $id): ?array`, `write(string $id, array $data, int $ttlSeconds): void`, `destroy(string $id): void`, `gc(int $maxLifetimeSeconds): int`.
+
+Опциональный [`SessionStoreUserInterface`](src/SessionStoreUserInterface.php): `destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int` — удаляет все сессии, где в payload (`data[$sessionKey]` или верхнеуровневый `$sessionKey`) хранится указанный пользователь. Реализован всеми встроенными хранилищами; используется для отзыва сессий при password reset.
+
+Опциональный [`SessionStoreLockInterface`](src/SessionStoreLockInterface.php): `acquireLock(string $id, string $token, int $ttlSeconds): bool`, `releaseLock(string $id, string $token): void` реализован всеми встроенными хранилищами (in-memory mutex-запись с TTL, file `flock` по lock-файлу, Redis `SET NX EX` + Lua release) и используется `SessionManager` для межзапросной блокировки. `SessionManager::release(Session)` освобождает блокировку при обработке ошибок. Idle/absolute таймауты проверяются в менеджере и для touch-хранилищ (по `lastActivityAt` из payload/заголовка).
 
 Опциональный [`SessionStoreTouchInterface`](src/SessionStoreTouchInterface.php): `touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool` — продлевает TTL и обновляет activity-метаданные без перезаписи payload. Возвращает `false`, если запись отсутствует/не поддерживает быстрое обновление (тогда менеджер откатывается к полному `write()`). Реализации: `InMemorySessionStore`, `FileSessionStore`, `RedisSessionStore`.
 

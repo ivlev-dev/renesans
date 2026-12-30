@@ -112,9 +112,9 @@ docker compose exec -T php php skeleton/public/index.php
 Готовый каркас содержит JSON API аутентификации (регистрация, вход с 2FA и passkeys, сброс
 пароля, подтверждение email, API-токены, CSRF/rate limit), провайдеры, healthchecks
 (`/health`, `/health/live`, `/health/ready`), security headers и кросс-СУБД миграции
-(SQLite/PostgreSQL/MySQL); см. [`skeleton/README.md`](../skeleton/README.md).
+(SQLite/PostgreSQL/MySQL); см. [`skeleton/README.md`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md).
 Подробное описание всех возможностей, быстрый старт и пакеты — в корневом
-[`README.md`](../README.md).
+[`README.md`](https://github.com/ivlev-dev/renesans/blob/main/README.md).
 
 Проверка:
 
@@ -189,6 +189,8 @@ $app = new Application(__DIR__, new Config([
 ### Архитектура
 
 - [Обзор архитектуры монорепозитория](architecture/overview.md)
+- [Границы пакетов и декомпозиция](architecture/package-decomposition.md)
+- [Контракт исключений и ошибок](architecture/exception-contract.md)
 - [Жизненный цикл HTTP/1.1 и HTTP/2 запроса](architecture/http-lifecycle.md)
 - [Event loop и корутины](architecture/event-loop.md)
 - [Application, DI и конфигурация](architecture/application-di.md)
@@ -286,15 +288,16 @@ $app = new Application(__DIR__, new Config([
   CR/LF/control; `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` с SRI.
 - **Тесты/CI/бенчмарки:** `ServiceAvailability` + `RENESANS_TEST_REQUIRE_SERVICES`/
   `RENESANS_TEST_SKIP_SERVICES`/`RENESANS_REQUIRE_EXTENSIONS`/`CI=true`; CI запускает h2c-бенчмарк
-  клиента, PHPStan level 8 (включая `packages/*/tests` всех 76 пакетов, 0 ошибок), проверку
-  гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустые `catch`/`@`, временных
-  allowlist нет, `eval` только по allowlist `ProxyGenerator`, `unserialize` с `allowed_classes`),
-  PHP-CS-Fixer по всему проекту, API-drift, MkDocs strict и coverage-гейт
-  `scripts/check-coverage.php --min-total=80 --min-critical=70`; `run-packages.php --only=...`
+  клиента, PHPStan level 8 без baseline (включая `packages/*/tests` всех 76 пакетов), проверку
+  гигиены кода (`scripts/check-code-hygiene.php`: пустой `catch`/`@` с обработкой ошибок или
+  обоснованием, временных allowlist нет, `eval` только по allowlist `ProxyGenerator`,
+  `unserialize` с `allowed_classes`), PHP-CS-Fixer по всему проекту, API-drift, MkDocs strict с
+  проверкой ссылок, security-сканирование и coverage-гейт
+  `scripts/check-coverage.php --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1`; `run-packages.php --only=...`
   пишет частичный отчёт, `run-micro.php --self-test` проверяет медиану (чётные/нечётные раунды).
 - **English docs** поддерживаются с частичным паритетом (ключевые auth/cache/console/queue/
   installation/production обновлены; канонический полный набор — русские гайды в этом индексе).
 
-Дополнительно: [`README.en.md`](../README.en.md), [`benchmarks/THRESHOLDS.md`](../benchmarks/THRESHOLDS.md),
-[`skeleton/README.md`](../skeleton/README.md), [`benchmarks/README.md`](../benchmarks/README.md) и
+Дополнительно: [`README.en.md`](https://github.com/ivlev-dev/renesans/blob/main/README.en.md), [`benchmarks/THRESHOLDS.md`](https://github.com/ivlev-dev/renesans/blob/main/benchmarks/THRESHOLDS.md),
+[`skeleton/README.md`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md), [`benchmarks/README.md`](https://github.com/ivlev-dev/renesans/blob/main/benchmarks/README.md) и
 README каждого пакета в `packages/<name>/README.md`.

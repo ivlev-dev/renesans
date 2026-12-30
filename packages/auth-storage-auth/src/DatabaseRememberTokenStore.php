@@ -107,15 +107,15 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
 
                 $this->upsert(
                     TableNames::REMEMBER_TOKEN_CONSUMED,
-                    ['selector', 'user_id', 'expires_at'],
-                    [$selector, $token->getUserId(), $token->getExpiresAt()],
-                    ['user_id', 'expires_at'],
+                    ['selector', 'user_id', 'validator_hash', 'expires_at'],
+                    [$selector, $token->getUserId(), $token->getValidatorHash(), $token->getExpiresAt()],
+                    ['user_id', 'validator_hash', 'expires_at'],
                 );
 
                 return RememberTokenConsumeResult::consumed($token);
             });
 
-            return $result ?? $this->reuseOrRejected($selector, $now);
+            return $result ?? $this->reuseOrRejected($selector, $validatorHash, $now);
         }, 'Failed to consume remember token', AuthException::class);
     }
 
@@ -226,7 +226,7 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
         }, 'Failed to count remember tokens', AuthException::class);
     }
 
-    private function reuseOrRejected(string $selector, int $now): RememberTokenConsumeResult
+    private function reuseOrRejected(string $selector, string $validatorHash, int $now): RememberTokenConsumeResult
     {
         $table = $this->table(TableNames::REMEMBER_TOKEN_CONSUMED);
         $row = $this->connection->query(
@@ -241,6 +241,10 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
         try {
             $userId = self::decodeString($row['user_id'] ?? null, 'user_id');
             $expiresAt = self::decodeInt($row['expires_at'] ?? null, 'expires_at');
+            $storedValidatorHash = self::decodeNullableString(
+                $row['validator_hash'] ?? null,
+                'validator_hash',
+            );
         } catch (InvalidArgumentException) {
             $this->deleteRow(TableNames::REMEMBER_TOKEN_CONSUMED, 'selector', $selector);
 
@@ -250,6 +254,10 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
         if ($expiresAt <= $now) {
             $this->deleteRow(TableNames::REMEMBER_TOKEN_CONSUMED, 'selector', $selector);
 
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        if ($storedValidatorHash === null || $storedValidatorHash === '' || !hash_equals($storedValidatorHash, $validatorHash)) {
             return RememberTokenConsumeResult::rejected();
         }
 

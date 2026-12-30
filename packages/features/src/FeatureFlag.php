@@ -29,10 +29,10 @@ final readonly class FeatureFlag
 
         $total = 0;
         foreach ($variants as $variant => $weight) {
-            if ($variant === '') {
+            if (!self::isString($variant) || $variant === '') {
                 throw new InvalidFeatureFlagException('Variant names must be non-empty strings');
             }
-            if ($weight < 0) {
+            if (!self::isInt($weight) || $weight < 0) {
                 throw new InvalidFeatureFlagException('Variant weights must be non-negative integers');
             }
             $total += $weight;
@@ -123,10 +123,20 @@ final readonly class FeatureFlag
     private static function validateList(array $list, string $field): void
     {
         foreach ($list as $item) {
-            if ($item === '') {
+            if (!self::isString($item) || $item === '') {
                 throw new InvalidFeatureFlagException('Feature flag "' . $field . '" must contain non-empty strings');
             }
         }
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
+    }
+
+    private static function isInt(mixed $value): bool
+    {
+        return is_int($value);
     }
 
     /**

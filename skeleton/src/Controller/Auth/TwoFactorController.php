@@ -148,21 +148,32 @@ final class TwoFactorController extends ApiController
             return $this->error('no_pending_enrollment', 400, 'There is no pending two-factor enrollment.');
         }
 
-        if (!$this->twoFactor->confirmEnrollment($userId, trim($code))) {
-            return $this->error('invalid_code', 422, 'Invalid authentication code.');
+        $session = SessionMiddleware::sessionFromRequest($request);
+        $pendingCodes = $session?->get(self::PENDING_RECOVERY_CODES_KEY);
+
+        if (!is_array($pendingCodes) || $pendingCodes === []) {
+            return $this->error(
+                'pending_enrollment_session_required',
+                409,
+                'Pending recovery codes are missing from the session. Start enrollment again.',
+            );
+        }
+
+        try {
+            if (!$this->twoFactor->confirmEnrollment($userId, trim($code))) {
+                return $this->error('invalid_code', 422, 'Invalid authentication code.');
+            }
+        } catch (TooManyAttemptsException) {
+            return $this->error('too_many_attempts', 429, 'Too many two-factor authentication attempts.');
         }
 
         $codes = [];
-        $session = SessionMiddleware::sessionFromRequest($request);
+        $raw = $session->pull(self::PENDING_RECOVERY_CODES_KEY, []);
 
-        if ($session !== null) {
-            $raw = $session->pull(self::PENDING_RECOVERY_CODES_KEY, []);
-
-            if (is_array($raw)) {
-                foreach ($raw as $item) {
-                    if (is_string($item) && $item !== '') {
-                        $codes[] = $item;
-                    }
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                if (is_string($item) && $item !== '') {
+                    $codes[] = $item;
                 }
             }
         }
@@ -195,8 +206,12 @@ final class TwoFactorController extends ApiController
             ]);
         }
 
-        if (!$this->twoFactor->disable($user->getAuthIdentifier(), trim($code))) {
-            return $this->error('invalid_code', 422, 'Invalid authentication code.');
+        try {
+            if (!$this->twoFactor->disable($user->getAuthIdentifier(), trim($code))) {
+                return $this->error('invalid_code', 422, 'Invalid authentication code.');
+            }
+        } catch (TooManyAttemptsException) {
+            return $this->error('too_many_attempts', 429, 'Too many two-factor authentication attempts.');
         }
 
         $session = SessionMiddleware::sessionFromRequest($request);

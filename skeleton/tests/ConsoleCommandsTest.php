@@ -225,7 +225,7 @@ final class ConsoleCommandsTest extends TestCase
         $console = new Console();
         $console->add(new ConfigCacheCommand($app));
         $console->add(new ConfigClearCommand($app));
-        $cachePath = $directory . '/storage/cache/config.php';
+        $cachePath = $directory . '/storage/cache/config.json';
 
         try {
             $cached = $this->runConsole($console, ['bin/console', 'config:cache']);
@@ -233,7 +233,8 @@ final class ConsoleCommandsTest extends TestCase
             self::assertSame('', $cached['stderr']);
             self::assertStringContainsString($cachePath, $cached['stdout']);
             self::assertFileExists($cachePath);
-            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+            self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory, null, $env));
+            self::assertNotNull(ConfigCache::loadIfFresh($cachePath, $configDirectory, null, $env));
 
             $loaded = ConfigCache::load($cachePath);
             self::assertSame('Cached Skeleton', $loaded->get('app.name'));
@@ -248,9 +249,9 @@ final class ConsoleCommandsTest extends TestCase
             self::assertSame(0, $clearedAgain['code']);
             self::assertStringContainsString('No configuration cache found', $clearedAgain['stdout']);
 
-            $custom = $this->runConsole($console, ['bin/console', 'config:cache', '--path=custom/config.php']);
+            $custom = $this->runConsole($console, ['bin/console', 'config:cache', '--path=custom/config.json']);
             self::assertSame(0, $custom['code']);
-            self::assertFileExists($directory . '/custom/config.php');
+            self::assertFileExists($directory . '/custom/config.json');
         } finally {
             $app->shutdown();
         }
@@ -274,7 +275,7 @@ final class ConsoleCommandsTest extends TestCase
             self::assertSame(1, $result['code']);
             self::assertStringContainsString('Closure', $result['stderr']);
             self::assertStringContainsString('app.factory', $result['stderr']);
-            self::assertFileDoesNotExist($directory . '/storage/cache/config.php');
+            self::assertFileDoesNotExist($directory . '/storage/cache/config.json');
         } catch (Throwable $error) {
             self::fail($error->getMessage());
         } finally {

@@ -1,5 +1,7 @@
 # renesans/testing
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Тестовые хелперы и фейки для приложений Renesans: in-process HTTP-клиент, работа с PSR-15 middleware, сессиями, CSRF, аутентификацией, почтой, PSR-18 HTTP-клиентом, временем и JWT. Никаких реальных сокетов, серверов и сети.
 
 ## Установка
@@ -500,7 +502,7 @@ $token = $mailer->token('/token=([A-Za-z0-9\-]+)/');
 
 ## FakeHttpClient
 
-PSR-18 `ClientInterface` для OAuth2/OIDC, S3, webhook и любых исходящих HTTP-вызовов. Регистрирует маршруты, очередь ответов и записывает все запросы.
+PSR-18 `ClientInterface` для OAuth2/OIDC, S3, webhook и любых исходящих HTTP-вызовов. Реализует `Renesans\Webhooks\SafeWebhookHttpClientInterface` (не следует редиректам), поэтому подходит для `WebhookDispatcher`; для `SafeWebhookUrlPolicy(resolveDns: false)` используйте `allowPrivate: true` в тестах либо policy с DNS-резолвером. Регистрирует маршруты, очередь ответов и записывает все запросы.
 
 ```php
 use Psr\Http\Message\RequestInterface;
@@ -693,6 +695,14 @@ $none = $factory->count(0)->create();        // []
   или callable к генерируемым сущностям.
 - `make()` работает и без `EntityManager` (метаданные читаются через `MetadataFactory`),
   `create()` без `EntityManager` бросает `FactoryException`.
+- Если у сущности есть обязательные параметры конструктора, они сопоставляются с атрибутами по
+  имени (camelCase/snake_case); отсутствие значения даёт `FactoryException` вместо обхода
+  конструктора. Оставшиеся неинициализированные немаппированные свойства заполняются
+  безопасными значениями по типу (nullable → `null`, builtin → `''`/`0`/`false`/`[]`,
+  `DateTimeInterface` → `DateTimeImmutable`), а не остаются uninitialized.
+- `TestClient` с `autoCsrf` получает CSRF-токен до применения cookie jar, поэтому cookie новой
+  сессии из auto-fetch попадает в исходный запрос; при ротации сессии (новый `Set-Cookie`)
+  автоматически полученный токен сбрасывается и перезапрашивается.
 - Для необязательных полей при отсутствии значения генерируются подходящие fake-значения:
   `int`/`float`/`decimal`, `bool`, `string`/`text`, `uuid`, `datetime`/`date` (с учётом PHP-типа
   свойства: `DateTimeImmutable`/`DateTimeInterface` или строка), `json`, `binary`. Для свойств

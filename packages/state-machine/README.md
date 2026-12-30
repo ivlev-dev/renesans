@@ -1,5 +1,7 @@
 # renesans/state-machine
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Графовая событийная машина состояний с корутиновыми guard/action/onEnter/onExit, приоритетами переходов, очередью событий и экспортом в Mermaid/DOT.
 
 Пространство имён: `Renesans\StateMachine`.

@@ -10,6 +10,8 @@ namespace Renesans\Quic\Http3;
  */
 final class QPackEncoder
 {
+    private const int MAX_DECODER_STREAM_BUFFER = 65_536;
+
     private const array SENSITIVE_HEADERS = [
         'authorization' => true,
         'proxy-authorization' => true,
@@ -34,10 +36,15 @@ final class QPackEncoder
     /** @var array<int, int> Stream ID => required insert count of a blocked section. */
     private array $blockedStreams = [];
 
-    /** @var array<int, list<int>> Stream ID => referenced absolute indices awaiting section acknowledgment. */
+    /** @var array<int, array<int, true>> Stream ID => referenced absolute indices awaiting section acknowledgment. */
     private array $outstandingReferences = [];
 
+    /** @var array<int, int> Absolute index => count of streams with an outstanding reference. */
+    private array $outstandingReferenceCounts = [];
+
     private int $syntheticStreamId = 0;
+
+    private int $outstandingReferenceStreams = 0;
 
     public function __construct(
         int $maxTableCapacity = 0,
@@ -140,10 +147,11 @@ final class QPackEncoder
      */
     public function encode(array $headers, ?int $streamId = null): string
     {
-        $canBlock = \count($this->blockedStreams) < $this->maxBlockedStreams;
+        $canBlock = $streamId !== null && isset($this->blockedStreams[$streamId])
+            || \count($this->blockedStreams) < $this->maxBlockedStreams;
         $hasDynamicReference = false;
         $referencedMaxAbs = -1;
-        /** @var list<int> $referencedAbs */
+        /** @var array<int, true> $referencedAbs */
         $referencedAbs = [];
         /** @var list<string|int|array{0: int, 1: string, 2: int}> $parts */
         $parts = [];
@@ -171,7 +179,7 @@ final class QPackEncoder
                         $referencedMaxAbs = $dynamicExact;
                     }
 
-                    $referencedAbs[] = $dynamicExact;
+                    $referencedAbs[$dynamicExact] = true;
                     $hasDynamicReference = true;
                 } else {
                     $dynamicAbs = $this->appendLiteral($parts, $name, $value, false);
@@ -181,7 +189,7 @@ final class QPackEncoder
                             $referencedMaxAbs = $dynamicAbs;
                         }
 
-                        $referencedAbs[] = $dynamicAbs;
+                        $referencedAbs[$dynamicAbs] = true;
                         $hasDynamicReference = true;
                     }
                 }
@@ -203,7 +211,7 @@ final class QPackEncoder
                         $referencedMaxAbs = $absoluteIndex;
                     }
 
-                    $referencedAbs[] = $absoluteIndex;
+                    $referencedAbs[$absoluteIndex] = true;
                     $hasDynamicReference = true;
 
                     continue;
@@ -223,7 +231,7 @@ final class QPackEncoder
                         $referencedMaxAbs = $dynamicName;
                     }
 
-                    $referencedAbs[] = $dynamicName;
+                    $referencedAbs[$dynamicName] = true;
                     $hasDynamicReference = true;
                 } else {
                     $parts[] = QPack::encodeString($name, 3, 0x20, $this->huffman, 0x08)
@@ -240,7 +248,7 @@ final class QPackEncoder
                     $referencedMaxAbs = $dynamicAbs;
                 }
 
-                $referencedAbs[] = $dynamicAbs;
+                $referencedAbs[$dynamicAbs] = true;
                 $hasDynamicReference = true;
             }
         }
@@ -276,14 +284,24 @@ final class QPackEncoder
 
         if ($streamId !== null && $referencedAbs !== []) {
             if (!isset($this->outstandingReferences[$streamId])) {
-                $this->outstandingReferences[$streamId] = \count($referencedAbs) === 1
-                    ? $referencedAbs
-                    : \array_values(\array_unique($referencedAbs));
+                if ($this->outstandingReferenceStreams >= 1024) {
+                    $oldest = \array_key_first($this->outstandingReferences);
+                    if ($oldest !== null) {
+                        $this->releaseOutstandingReferences($oldest);
+                    }
+                }
+                $this->outstandingReferences[$streamId] = $referencedAbs;
+                $this->outstandingReferenceStreams++;
+                foreach ($referencedAbs as $absoluteIndex => $_) {
+                    $this->outstandingReferenceCounts[$absoluteIndex] = ($this->outstandingReferenceCounts[$absoluteIndex] ?? 0) + 1;
+                }
             } else {
-                $this->outstandingReferences[$streamId] = \array_values(\array_unique([
-                    ...$this->outstandingReferences[$streamId],
-                    ...$referencedAbs,
-                ]));
+                foreach ($referencedAbs as $absoluteIndex => $_) {
+                    if (!isset($this->outstandingReferences[$streamId][$absoluteIndex])) {
+                        $this->outstandingReferences[$streamId][$absoluteIndex] = true;
+                        $this->outstandingReferenceCounts[$absoluteIndex] = ($this->outstandingReferenceCounts[$absoluteIndex] ?? 0) + 1;
+                    }
+                }
             }
         }
 
@@ -292,6 +310,15 @@ final class QPackEncoder
 
     public function feedDecoderStream(string $data): void
     {
+        if ($data === '') {
+            return;
+        }
+        if (\strlen($this->decoderStreamBuffer) + \strlen($data) > self::MAX_DECODER_STREAM_BUFFER) {
+            $this->decoderStreamBuffer = '';
+
+            throw new Http3Exception('QPACK decoder stream buffer exceeds maximum allowed size', 0, null, Http3ErrorCode::QPACK_DECODER_STREAM_ERROR);
+        }
+
         $this->decoderStreamBuffer .= $data;
         $length = \strlen($this->decoderStreamBuffer);
         $offset = 0;
@@ -314,7 +341,9 @@ final class QPackEncoder
                     unset($this->blockedStreams[$streamId]);
                 }
 
-                unset($this->outstandingReferences[$streamId]);
+                if (isset($this->outstandingReferences[$streamId])) {
+                    $this->releaseOutstandingReferences($streamId);
+                }
 
                 continue;
             }
@@ -328,7 +357,11 @@ final class QPackEncoder
                 }
 
                 $offset = $next;
-                unset($this->blockedStreams[$streamId], $this->outstandingReferences[$streamId]);
+
+                unset($this->blockedStreams[$streamId]);
+                if (isset($this->outstandingReferences[$streamId])) {
+                    $this->releaseOutstandingReferences($streamId);
+                }
 
                 continue;
             }
@@ -374,25 +407,38 @@ final class QPackEncoder
 
     private function wouldEvictOutstanding(string $name, string $value): bool
     {
-        if ($this->outstandingReferences === []) {
+        if ($this->outstandingReferenceCounts === []) {
             return false;
         }
 
         $candidates = $this->table->evictionCandidates($this->table->entrySize($name, $value));
 
-        if ($candidates === []) {
-            return false;
-        }
-
-        foreach ($this->outstandingReferences as $referenced) {
-            foreach ($referenced as $index) {
-                if (\in_array($index, $candidates, true)) {
-                    return true;
-                }
+        foreach ($candidates as $absoluteIndex) {
+            if (isset($this->outstandingReferenceCounts[$absoluteIndex])) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    private function releaseOutstandingReferences(int $streamId): void
+    {
+        if (!isset($this->outstandingReferences[$streamId])) {
+            return;
+        }
+
+        foreach ($this->outstandingReferences[$streamId] as $absoluteIndex => $_) {
+            $count = ($this->outstandingReferenceCounts[$absoluteIndex] ?? 0) - 1;
+            if ($count <= 0) {
+                unset($this->outstandingReferenceCounts[$absoluteIndex]);
+            } else {
+                $this->outstandingReferenceCounts[$absoluteIndex] = $count;
+            }
+        }
+
+        unset($this->outstandingReferences[$streamId]);
+        $this->outstandingReferenceStreams--;
     }
 
     private function insert(string $name, string $value, ?int $staticNameIndex, ?int $dynamicNameIndex): int
@@ -498,7 +544,17 @@ final class QPackEncoder
             }
 
             $byte = \ord($data[$position++]);
-            $value += ($byte & 0x7F) << $shift;
+            $bits = $byte & 0x7F;
+
+            if ($shift > 56 || ($shift === 56 && $bits > 0x3F)) {
+                throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_DECODER_STREAM_ERROR);
+            }
+
+            $value += $bits << $shift;
+
+            if ($value > \Renesans\Quic\VarInt::MAX) {
+                throw new Http3Exception('QPACK integer is too large', 0, null, Http3ErrorCode::QPACK_DECODER_STREAM_ERROR);
+            }
 
             if (($byte & 0x80) === 0) {
                 $next = $position;
@@ -507,10 +563,6 @@ final class QPackEncoder
             }
 
             $shift += 7;
-
-            if ($shift > 56) {
-                throw new Http3Exception('QPACK integer is too large');
-            }
         }
     }
 }

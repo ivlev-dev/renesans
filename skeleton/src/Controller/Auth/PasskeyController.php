@@ -12,13 +12,21 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Auth\PasskeyException;
 use Renesans\Auth\PasskeyLoginService;
+use Renesans\WebAuthn\CborDecoder;
+use Renesans\WebAuthn\CredentialStoreInterface;
+use Renesans\WebAuthn\Internal\AuthenticatorData;
+use Renesans\WebAuthn\Internal\Base64Url;
+use Renesans\WebAuthn\RegistrationResponse;
 use Renesans\WebAuthn\WebAuthnException;
+use Renesans\WebAuthn\WebAuthnOptions;
 
 final class PasskeyController extends ApiController
 {
     public function __construct(
         private readonly PasskeyLoginService $passkeys,
         private readonly OrmUserProvider $users,
+        private readonly CredentialStoreInterface $credentials,
+        private readonly WebAuthnOptions $webauthnOptions,
     ) {
     }
 
@@ -50,11 +58,26 @@ final class PasskeyController extends ApiController
         }
 
         $payload = $this->responsePayload($input);
+        $candidateCredentialId = $this->candidateCredentialId($payload);
+        $candidateExisted = $candidateCredentialId !== null
+            && $this->credentials->findByCredentialId($candidateCredentialId) !== null;
 
         try {
             $credential = $this->passkeys->finishRegistrationFromJson($payload);
-        } catch (WebAuthnException|PasskeyException|InvalidArgumentException $exception) {
-            return $this->error('passkey_registration_failed', 400, $exception->getMessage());
+        } catch (WebAuthnException|PasskeyException|InvalidArgumentException) {
+            if ($candidateCredentialId !== null && !$candidateExisted) {
+                $this->credentials->delete($candidateCredentialId);
+            }
+
+            return $this->error('passkey_registration_failed', 400, 'Passkey registration failed.');
+        }
+
+        $contextUserId = $context->id();
+
+        if ($contextUserId === null || $credential->userId !== $contextUserId) {
+            $this->credentials->delete($credential->credentialId);
+
+            return $this->error('passkey_registration_failed', 400, 'Passkey registration failed.');
         }
 
         return $this->json([
@@ -116,10 +139,14 @@ final class PasskeyController extends ApiController
 
         try {
             $result = $this->passkeys->finishAuthenticationFromJson($request, $payload, $remember);
-        } catch (WebAuthnException|PasskeyException $exception) {
+        } catch (WebAuthnException|PasskeyException) {
             return $this->error('passkey_authentication_failed', 401, 'Passkey authentication failed.');
-        } catch (InvalidArgumentException $exception) {
-            return $this->error('invalid_request', 400, $exception->getMessage());
+        } catch (InvalidArgumentException) {
+            return $this->error('invalid_request', 400, 'Invalid passkey request.');
+        }
+
+        if ($this->webauthnOptions->userVerification === 'required' && !$result->credential->userVerified) {
+            return $this->error('passkey_authentication_failed', 401, 'Passkey authentication failed.');
         }
 
         return $this->json([
@@ -158,5 +185,29 @@ final class PasskeyController extends ApiController
         }
 
         return $result;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function candidateCredentialId(array $payload): ?string
+    {
+        try {
+            $response = RegistrationResponse::fromArray($payload);
+            $decoder = new CborDecoder(maxDepth: 32, maxBytes: 1048576);
+            $attestation = $decoder->decode(Base64Url::decode($response->attestationObject));
+
+            if (!is_array($attestation) || !is_string($attestation['authData'] ?? null)) {
+                return null;
+            }
+
+            $authData = AuthenticatorData::parseRegistration($attestation['authData'], $decoder);
+
+            return $authData->credentialId === null
+                ? null
+                : Base64Url::encode($authData->credentialId);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

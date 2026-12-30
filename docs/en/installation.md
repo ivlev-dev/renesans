@@ -2,7 +2,7 @@
 
 Renesans is a monorepo of Composer packages `renesans/*` for PHP 8.6, licensed under **MIT**.
 It is **API-only** (no template engine), and production deployment is supported only through the
-built-in [`renesans/runtime`](../../packages/runtime/README.md) (no PHP-FPM/RoadRunner adapters).
+built-in [`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md) (no PHP-FPM/RoadRunner adapters).
 
 ## Requirements
 
@@ -61,7 +61,9 @@ make composer ARGS="require renesans/coroutine"
 cd skeleton
 composer install
 cp .env.example .env
-# set APP_KEY (>=32 chars) for 2FA secret encryption; without it 2FA fails closed
+# set APP_KEY (>=32 chars) for 2FA secret encryption and recovery pepper; without it 2FA fails closed
+# for existing SQL databases run AuthSchema::upgrade($connection) and QueueSchema::upgrade()/create()
+# (TOTP recovery codes use HMAC r1$ with pepper; legacy Argon2 hashes remain verifiable)
 php bin/console migrate
 php bin/console list
 php bin/console serve
@@ -76,7 +78,7 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 ## Package versions
 
 All 76 packages are on the `0.1.0` line; unreleased changes are tracked in `[Unreleased]`
-([`CHANGELOG.md`](../../CHANGELOG.md)). Package manifests do not duplicate `version` and rely on
+([`CHANGELOG.md`](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)). Package manifests do not duplicate `version` and rely on
 Semantic Versioning via Composer path/version resolution.
 
 ## Local PHP 8.6 (without Docker)

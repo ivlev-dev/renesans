@@ -11,10 +11,12 @@ use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Http\HttpServer;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\Response;
+use Renesans\Http\Tests\Support\ForeignResponse;
 use Renesans\Http\Tests\Support\UnboundedStream;
 
 require_once __DIR__ . '/HttpTestCase.php';
 require_once __DIR__ . '/Support/UnboundedStream.php';
+require_once __DIR__ . '/Support/ForeignResponse.php';
 
 final class ResponseSerializationTest extends HttpTestCase
 {
@@ -157,6 +159,44 @@ final class ResponseSerializationTest extends HttpTestCase
             $this->assertFalse($response->hasHeader('Content-Length'));
             $this->assertSame('close', \strtolower((string) $response->getHeader('Connection')));
             $this->assertSame('raw-until-close', $response->body);
+        });
+    }
+
+    #[Test]
+    public function foreignResponseHeadersAreValidatedBeforeSerialization(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static function (ServerRequestInterface $request): ResponseInterface {
+            if ($request->getUri()->getPath() !== '/foreign') {
+                return new Response(200, [], 'next-ok');
+            }
+
+            return new ForeignResponse(
+                200,
+                [
+                    'X-Good' => ['ok'],
+                    'X-Bad' => ["value\r\nInjected: yes"],
+                    'Bad Name' => ['drop'],
+                    'X-Nul' => ["bad\0value"],
+                ],
+                'foreign-body',
+            );
+        });
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connect($server->getAddress());
+            $host = $server->getHost() . ':' . $server->getPort();
+            $client->write("GET /foreign HTTP/1.1\r\nHost: $host\r\n\r\n");
+            $response = $client->readResponse();
+            $this->assertSame(200, $response->status);
+            $this->assertSame('ok', $response->getHeader('X-Good'));
+            $this->assertFalse($response->hasHeader('Injected'));
+            $this->assertFalse($response->hasHeader('X-Bad'));
+            $this->assertFalse($response->hasHeader('X-Nul'));
+            $this->assertSame('foreign-body', $response->body);
+
+            $client->write("GET /next HTTP/1.1\r\nHost: $host\r\n\r\n");
+            $this->assertSame('next-ok', $client->readResponse()->body);
         });
     }
 

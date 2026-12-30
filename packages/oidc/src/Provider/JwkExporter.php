@@ -30,13 +30,13 @@ final class JwkExporter
     /**
      * @return array<string, mixed>
      */
-    public static function export(KeyInterface $key, ?string $defaultAlgorithm = null): array
+    public static function export(KeyInterface $key, ?string $defaultAlgorithm = null, bool $includeDefaultAlgorithm = true): array
     {
         if ($key instanceof HmacKey) {
             throw new OidcException('Symmetric keys must not be exported to a public JWKS');
         }
 
-        $cacheKey = $defaultAlgorithm ?? "\0";
+        $cacheKey = ($defaultAlgorithm ?? "\0") . ($includeDefaultAlgorithm ? '1' : '0');
 
         if (self::$cache === null) {
             self::$cache = new \WeakMap();
@@ -49,11 +49,11 @@ final class JwkExporter
         }
 
         if ($key instanceof RsaKey) {
-            $exported = self::exportRsa($key, $defaultAlgorithm);
+            $exported = self::exportRsa($key, $defaultAlgorithm, $includeDefaultAlgorithm);
         } elseif ($key instanceof EcKey) {
-            $exported = self::exportEc($key, $defaultAlgorithm);
+            $exported = self::exportEc($key, $defaultAlgorithm, $includeDefaultAlgorithm);
         } elseif ($key instanceof EdDsaKey) {
-            $exported = self::exportEdDsa($key, $defaultAlgorithm);
+            $exported = self::exportEdDsa($key, $defaultAlgorithm, $includeDefaultAlgorithm);
         } else {
             throw new OidcException('Unsupported key type for JWKS export');
         }
@@ -68,13 +68,13 @@ final class JwkExporter
     /**
      * @return array{keys: list<array<string, mixed>>}
      */
-    public static function exportKeys(KeyInterface|KeySet $keys, ?string $defaultAlgorithm = null): array
+    public static function exportKeys(KeyInterface|KeySet $keys, ?string $defaultAlgorithm = null, bool $includeDefaultAlgorithm = true): array
     {
         $list = $keys instanceof KeySet ? $keys->keys() : [$keys];
         $exported = [];
 
         foreach ($list as $key) {
-            $exported[] = self::export($key, $defaultAlgorithm);
+            $exported[] = self::export($key, $defaultAlgorithm, $includeDefaultAlgorithm);
         }
 
         return ['keys' => $exported];
@@ -83,7 +83,7 @@ final class JwkExporter
     /**
      * @return array<string, mixed>
      */
-    private static function exportRsa(RsaKey $key, ?string $defaultAlgorithm): array
+    private static function exportRsa(RsaKey $key, ?string $defaultAlgorithm, bool $includeDefaultAlgorithm): array
     {
         $details = self::details($key->publicKey());
         $rsa = $details['rsa'] ?? null;
@@ -101,21 +101,28 @@ final class JwkExporter
         ]);
 
         $algorithm = $key->algorithm();
-
-        return [
+        $alg = $algorithm !== null
+            ? $algorithm->value
+            : ($includeDefaultAlgorithm ? ($defaultAlgorithm ?? 'RS256') : null);
+        $exported = [
             'kty' => 'RSA',
             'use' => 'sig',
-            'alg' => $algorithm !== null ? $algorithm->value : ($defaultAlgorithm ?? 'RS256'),
             'kid' => $kid,
             'n' => $n,
             'e' => $e,
         ];
+
+        if ($alg !== null) {
+            $exported['alg'] = $alg;
+        }
+
+        return $exported;
     }
 
     /**
      * @return array<string, mixed>
      */
-    private static function exportEc(EcKey $key, ?string $defaultAlgorithm): array
+    private static function exportEc(EcKey $key, ?string $defaultAlgorithm, bool $includeDefaultAlgorithm): array
     {
         $curve = $key->curve();
         $size = self::EC_SIZES[$curve] ?? null;
@@ -140,29 +147,35 @@ final class JwkExporter
             'P-521' => 'ES512',
             default => 'ES256',
         };
-        $alg = $keyAlgorithm !== null ? $keyAlgorithm->value : $fallbackAlgorithm;
+        $alg = $keyAlgorithm !== null
+            ? $keyAlgorithm->value
+            : ($includeDefaultAlgorithm ? $fallbackAlgorithm : null);
         $kid = $key->kid() ?? self::thumbprint([
             'crv' => $curve,
             'kty' => 'EC',
             'x' => $x,
             'y' => $y,
         ]);
-
-        return [
+        $exported = [
             'kty' => 'EC',
             'use' => 'sig',
-            'alg' => $alg,
             'kid' => $kid,
             'crv' => $curve,
             'x' => $x,
             'y' => $y,
         ];
+
+        if ($alg !== null) {
+            $exported['alg'] = $alg;
+        }
+
+        return $exported;
     }
 
     /**
      * @return array<string, mixed>
      */
-    private static function exportEdDsa(EdDsaKey $key, ?string $defaultAlgorithm): array
+    private static function exportEdDsa(EdDsaKey $key, ?string $defaultAlgorithm, bool $includeDefaultAlgorithm): array
     {
         $publicKey = $key->publicKey();
         $x = Base64Url::encode($publicKey);
@@ -173,15 +186,22 @@ final class JwkExporter
         ]);
 
         $algorithm = $key->algorithm();
-
-        return [
+        $alg = $algorithm !== null
+            ? $algorithm->value
+            : ($includeDefaultAlgorithm ? ($defaultAlgorithm ?? 'EdDSA') : null);
+        $exported = [
             'kty' => 'OKP',
             'use' => 'sig',
-            'alg' => $algorithm !== null ? $algorithm->value : ($defaultAlgorithm ?? 'EdDSA'),
             'kid' => $kid,
             'crv' => 'Ed25519',
             'x' => $x,
         ];
+
+        if ($alg !== null) {
+            $exported['alg'] = $alg;
+        }
+
+        return $exported;
     }
 
     /**

@@ -17,6 +17,26 @@ use Renesans\OpenApi\Internal\Reference;
  */
 final class JsonSchemaValidator
 {
+    private const int REGEX_CACHE_LIMIT = 512;
+
+    /** @var array<string, string> */
+    private static array $regexCache = [];
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return \is_int($result) ? $result : false;
+        } finally {
+            \restore_error_handler();
+        }
+    }
+
     /**
      * @param array<string, mixed> $document
      */
@@ -238,15 +258,26 @@ final class JsonSchemaValidator
         $pattern = $schema['pattern'] ?? null;
 
         if (is_string($pattern) && $pattern !== '') {
-            $regex = '~' . str_replace('~', '\\~', $pattern) . '~u';
-            // Invalid caller-supplied pattern is expected; failure is reported via false.
-            $matched = @preg_match($regex, $value);
+            $regex = self::$regexCache[$pattern] ?? null;
 
-            if ($matched === 0) {
+            if ($regex === null) {
+                if (count(self::$regexCache) >= self::REGEX_CACHE_LIMIT) {
+                    self::$regexCache = [];
+                }
+
+                $regex = '~' . str_replace('~', '\\~', $pattern) . '~u';
+                self::$regexCache[$pattern] = $regex;
+            }
+
+            $matched = self::quietIntOrFalse(static fn (): int|false => preg_match($regex, $value));
+
+            if ($matched !== 1) {
                 $errors[] = $this->error(
                     $pointer,
                     $field,
-                    'String does not match pattern "' . $pattern . '"',
+                    $matched === false
+                        ? 'String cannot be validated against pattern "' . $pattern . '"'
+                        : 'String does not match pattern "' . $pattern . '"',
                 );
             }
         }

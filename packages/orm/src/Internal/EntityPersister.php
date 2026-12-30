@@ -123,10 +123,12 @@ final class EntityPersister
         $result = $connection->execute($sql, $params);
 
         if ($result->affectedRows() === 0 && $metadata->versionProperty !== null) {
-            throw new OptimisticLockException(
-                "Optimistic lock failed for entity '{$metadata->className}'"
-                . ' with identifier ' . $this->formatValues($idValues),
-            );
+            if (!$this->versionRowExists($metadata, $idValues, $record['oldVersion'])) {
+                throw new OptimisticLockException(
+                    "Optimistic lock failed for entity '{$metadata->className}'"
+                    . ' with identifier ' . $this->formatValues($idValues),
+                );
+            }
         }
 
         if ($metadata->versionProperty !== null) {
@@ -146,6 +148,39 @@ final class EntityPersister
         unset($this->state->scheduledUpdates[spl_object_id($entity)]);
         $this->state->lastAffected[] = $entity;
         $events->dispatch(EventManager::POST_UPDATE, $entity, $this->entityManager);
+    }
+
+    /**
+     * @param array<string, mixed> $idValues
+     */
+    private function versionRowExists(ClassMetadata $metadata, array $idValues, mixed $oldVersion): bool
+    {
+        $driver = $this->entityManager->driverName();
+        $where = [];
+
+        foreach ($metadata->idProperties as $property) {
+            $where[] = SqlHelper::quoteColumn($metadata->properties[$property]->columnName, $driver) . ' = ?';
+        }
+
+        $params = [];
+
+        foreach ($metadata->idProperties as $property) {
+            $params[] = TypeConverter::toDatabase(
+                $idValues[$property] ?? null,
+                $metadata->properties[$property]->type,
+            );
+        }
+
+        if ($metadata->versionProperty !== null) {
+            $versionMetadata = $metadata->properties[$metadata->versionProperty];
+            $where[] = SqlHelper::quoteColumn($versionMetadata->columnName, $driver) . ' = ?';
+            $params[] = $oldVersion;
+        }
+
+        $sql = 'SELECT COUNT(*) FROM ' . SqlHelper::quoteTable($metadata->tableName, $driver)
+            . ' WHERE ' . implode(' AND ', $where);
+
+        return (int) $this->entityManager->getConnection()->query($sql, $params)->scalar() > 0;
     }
 
     /**

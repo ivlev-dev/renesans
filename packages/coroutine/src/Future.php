@@ -194,12 +194,14 @@ final class Future
 
         $results = \array_fill_keys(\array_keys($items), null);
         $remaining = $count;
+        $subscriptions = [];
 
         foreach ($items as $key => $future) {
-            $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
+            $subscription = $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
                 $key,
                 &$results,
                 &$remaining,
+                &$subscriptions,
                 $deferred,
             ): void {
                 if ($deferred->isSettled()) {
@@ -207,6 +209,11 @@ final class Future
                 }
 
                 if (!$fulfilled) {
+                    foreach ($subscriptions as [$targetDeferred, $handlerId]) {
+                        $targetDeferred->unsubscribeHandler($handlerId);
+                    }
+
+                    $subscriptions = [];
                     $deferred->reject($payload);
                     return;
                 }
@@ -215,9 +222,18 @@ final class Future
                 $remaining--;
 
                 if ($remaining === 0) {
+                    foreach ($subscriptions as [$targetDeferred, $handlerId]) {
+                        $targetDeferred->unsubscribeHandler($handlerId);
+                    }
+
+                    $subscriptions = [];
                     $deferred->resolve($results);
                 }
             });
+
+            if ($subscription > 0) {
+                $subscriptions[] = [$future->deferred, $subscription];
+            }
         }
 
         return new Future($deferred);
@@ -237,12 +253,22 @@ final class Future
 
         $deferred = new Deferred(self::resolveLoop());
         self::inheritUnhandledReporting($deferred, $items);
+        $subscriptions = [];
 
         foreach ($items as $future) {
-            $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use ($deferred): void {
+            $subscription = $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
+                &$subscriptions,
+                $deferred,
+            ): void {
                 if ($deferred->isSettled()) {
                     return;
                 }
+
+                foreach ($subscriptions as [$targetDeferred, $handlerId]) {
+                    $targetDeferred->unsubscribeHandler($handlerId);
+                }
+
+                $subscriptions = [];
 
                 if ($fulfilled) {
                     $deferred->resolve($payload);
@@ -250,6 +276,10 @@ final class Future
                     $deferred->reject($payload);
                 }
             });
+
+            if ($subscription > 0) {
+                $subscriptions[] = [$future->deferred, $subscription];
+            }
         }
 
         return new Future($deferred);
@@ -271,17 +301,25 @@ final class Future
         self::inheritUnhandledReporting($deferred, $items);
         $errors = [];
         $remaining = \count($items);
+        $subscriptions = [];
 
         foreach ($items as $key => $future) {
-            $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
+            $subscription = $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
                 $key,
                 &$errors,
                 &$remaining,
+                &$subscriptions,
                 $deferred,
             ): void {
                 if ($deferred->isSettled()) {
                     return;
                 }
+
+                foreach ($subscriptions as [$targetDeferred, $handlerId]) {
+                    $targetDeferred->unsubscribeHandler($handlerId);
+                }
+
+                $subscriptions = [];
 
                 if ($fulfilled) {
                     $deferred->resolve($payload);
@@ -295,13 +333,17 @@ final class Future
                     $deferred->reject(new AggregateException($errors));
                 }
             });
+
+            if ($subscription > 0) {
+                $subscriptions[] = [$future->deferred, $subscription];
+            }
         }
 
         return new Future($deferred);
     }
 
     /**
-     * @param iterable<mixed, Future<mixed>> $futures
+     * @param iterable<mixed, mixed> $futures
      * @return array<int|string, Future<mixed>>
      */
     private static function collect(iterable $futures): array
@@ -309,6 +351,10 @@ final class Future
         $items = [];
 
         foreach ($futures as $key => $future) {
+            if (!$future instanceof self) {
+                throw new \InvalidArgumentException('All combinator inputs must be Future instances');
+            }
+
             $items[$key] = $future;
         }
 

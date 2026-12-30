@@ -129,6 +129,20 @@ final class PacketCodec
             return [];
         }
 
+        $firstByte = \ord($datagram[0]);
+
+        if (($firstByte & 0x80) === 0) {
+            if (1 + $shortDestinationIdLength > $length) {
+                throw new QuicException('Truncated QUIC short header');
+            }
+
+            return [$datagram];
+        }
+
+        if (self::longPacketEndOffset($datagram, 0) === $length) {
+            return [$datagram];
+        }
+
         $packets = [];
         $offset = 0;
 
@@ -423,12 +437,12 @@ final class PacketCodec
 
         if ($type === LongPacketType::Initial) {
             $tokenLength = VarInt::decode($datagram, $position);
-            $token = \substr($datagram, $position, $tokenLength);
 
-            if (\strlen($token) !== $tokenLength) {
+            if ($position + $tokenLength > $length) {
                 throw new QuicException('Truncated QUIC Initial token');
             }
 
+            $token = $tokenLength === 0 ? '' : \substr($datagram, $position, $tokenLength);
             $position += $tokenLength;
         }
 
@@ -447,7 +461,8 @@ final class PacketCodec
 
         $packetNumber = self::readPacketNumber($datagram, $position, $packetNumberLength);
         $position += $packetNumberLength;
-        $payload = \substr($datagram, $position, $packetEnd - $position);
+        $payloadLength = $packetEnd - $position;
+        $payload = $payloadLength === 0 ? '' : \substr($datagram, $position, $payloadLength);
         $offset = $packetEnd;
 
         return match ($type) {
@@ -503,7 +518,7 @@ final class PacketCodec
 
         $packetNumber = self::readPacketNumber($datagram, $position, $packetNumberLength);
         $position += $packetNumberLength;
-        $payload = \substr($datagram, $position);
+        $payload = $position === $length ? '' : \substr($datagram, $position);
         $offset = $length;
 
         return new ShortPacket(
@@ -535,7 +550,7 @@ final class PacketCodec
             throw new QuicException('Truncated QUIC connection ID');
         }
 
-        $bytes = \substr($datagram, $position, $length);
+        $bytes = $length === 0 ? '' : \substr($datagram, $position, $length);
         $position += $length;
 
         return new ConnectionId($bytes);

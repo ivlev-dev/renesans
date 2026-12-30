@@ -239,6 +239,57 @@ final class HttpLifecycleEventsTest extends HttpTestCase
     }
 
     #[Test]
+    public function fastPathErrorHandlerAndHandledEventSeeRouteContext(): void
+    {
+        $captured = [];
+        $router = new Router();
+        $router->get('/fail/{id}', static function (): ResponseInterface {
+            throw new RuntimeException('boom');
+        });
+        $router->get('/users/{id}', static fn (ServerRequestInterface $request): array => [
+            'id' => $request->getAttribute('id'),
+        ]);
+
+        $server = $this->startHttpServer();
+        $server->setHandler($router);
+        $server->setErrorHandler(static function (\Throwable $error, ?ServerRequestInterface $request) use (&$captured): ResponseInterface {
+            $captured = [
+                $request?->getAttribute('_route'),
+                $request?->getAttribute('_route_params'),
+            ];
+
+            return new Response(503, [], 'handled');
+        });
+
+        $this->inCoroutine(function () use ($server, &$captured): void {
+            $errorResponse = $this->httpRequest($server, 'GET', '/fail/9');
+            self::assertSame(503, $errorResponse->status);
+            self::assertSame(['/fail/{id}', ['id' => '9']], $captured);
+        });
+
+        $eventDispatcher = new EventDispatcher();
+        $handled = [];
+        $eventDispatcher->listen(RequestHandled::class, static function (RequestHandled $event) use (&$handled): void {
+            $handled[] = [
+                'route' => $event->getRoute(),
+                'id' => $event->getRequest()->getAttribute('id'),
+                'route_params' => $event->getRequest()->getAttribute('_route_params'),
+            ];
+        });
+        $eventServer = $this->startEventServer($eventDispatcher);
+        $eventServer->setHandler($router);
+
+        $this->inCoroutine(function () use ($eventServer): void {
+            $response = $this->httpRequest($eventServer, 'GET', '/users/42');
+            self::assertSame(200, $response->status);
+        });
+
+        self::assertSame([
+            ['route' => '/users/{id}', 'id' => '42', 'route_params' => ['id' => '42']],
+        ], $handled);
+    }
+
+    #[Test]
     public function serverWorksWithoutEventDispatcher(): void
     {
         $server = $this->startEventServer();

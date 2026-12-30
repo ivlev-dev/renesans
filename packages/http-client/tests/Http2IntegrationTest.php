@@ -555,7 +555,7 @@ final class Http2IntegrationTest extends HttpClientTestCase
 
             $h2->sendHeaders($request['streamId'], [
                 [':status', '200'],
-                ['content-length', '10'],
+                ['content-length', '100000'],
             ]);
             $h2->sendData($request['streamId'], 'abc');
             delay(0.1);
@@ -581,7 +581,7 @@ final class Http2IntegrationTest extends HttpClientTestCase
 
             $h2->sendHeaders($request['streamId'], [
                 [':status', '200'],
-                ['content-length', '10'],
+                ['content-length', '100000'],
             ]);
             $h2->sendData($request['streamId'], 'abc');
             delay(0.3);

@@ -65,5 +65,9 @@ final class Column
         if ($generated && !$primary) {
             throw new MappingException('Generated column must be a primary key');
         }
+
+        if ($generated && !in_array($type, ['int', 'bigint', 'smallint'], true)) {
+            throw new MappingException('Generated column must have an integer type');
+        }
     }
 }

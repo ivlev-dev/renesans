@@ -356,7 +356,8 @@ final class Http2HardeningTest extends HttpTestCase
                 $client->open(false);
                 $streamId = $client->nextStreamId();
                 $client->sendRequest($streamId, 'GET', '/');
-                delay(0.05);
+                $response = $client->readResponse($streamId);
+                $this->assertSame(500, $response->status);
                 $client->getTransport()->close();
                 $running->await();
             });

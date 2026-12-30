@@ -1,6 +1,6 @@
 # Сериализация JSON/XML и маппинг запросов
 
-Пакет: [`renesans/serializer`](../../packages/serializer/README.md). Пространство имён
+Пакет: [`renesans/serializer`](https://github.com/ivlev-dev/renesans/blob/main/packages/serializer/README.md). Пространство имён
 `Renesans\Serializer`. Типизированная сериализация/десериализация DTO и маппинг PSR-7
 `ServerRequestInterface` с опциональной валидацией.
 

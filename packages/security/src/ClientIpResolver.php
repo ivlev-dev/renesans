@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Security;
 
+use InvalidArgumentException;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Security\Internal\Host;
 use Renesans\Security\Internal\IpAddress;
@@ -12,16 +13,43 @@ final class ClientIpResolver
 {
     public const string UNKNOWN = 'unknown';
 
+    public const string HEADER_STRICT = 'strict';
+
+    public const string HEADER_FORWARDED = 'forwarded';
+
+    public const string HEADER_X_FORWARDED = 'x-forwarded';
+
+    public const string HEADER_X_REAL_IP = 'x-real-ip';
+
+    private const array HEADER_MODES = [
+        self::HEADER_STRICT,
+        self::HEADER_FORWARDED,
+        self::HEADER_X_FORWARDED,
+        self::HEADER_X_REAL_IP,
+    ];
+
     private readonly TrustedProxies $trustedProxies;
+
+    /**
+     * @var \WeakMap<ServerRequestInterface, array{family: ?string, elements: list<ForwardedElement>|null}>
+     */
+    private \WeakMap $requestCache;
 
     /**
      * @param TrustedProxies|array<array-key, mixed> $trustedProxies
      */
-    public function __construct(TrustedProxies|array $trustedProxies = [])
-    {
+    public function __construct(
+        TrustedProxies|array $trustedProxies = [],
+        private readonly string $headerMode = self::HEADER_STRICT,
+    ) {
+        if (!in_array($this->headerMode, self::HEADER_MODES, true)) {
+            throw new InvalidArgumentException('Unsupported forwarded header trust mode.');
+        }
+
         $this->trustedProxies = $trustedProxies instanceof TrustedProxies
             ? $trustedProxies
             : new TrustedProxies($trustedProxies);
+        $this->requestCache = new \WeakMap();
     }
 
     public function trustedProxies(): TrustedProxies
@@ -49,30 +77,29 @@ final class ClientIpResolver
             return self::UNKNOWN;
         }
 
-        if (!$this->trustedProxies->isTrusted($remote)) {
+        if ($this->trustedProxies->isEmpty() || !$this->trustedProxies->isTrusted($remote)) {
             return $remote;
         }
 
-        $forwardedChain = $this->forwardedForChain($request);
+        $family = $this->headerFamily($request);
 
-        if ($forwardedChain !== null && $forwardedChain !== []) {
-            return $this->resolveChain($forwardedChain, $remote);
+        if ($family === self::HEADER_FORWARDED) {
+            $chain = $this->forwardedForChain($request);
+
+            return $chain !== null && $chain !== [] ? $this->resolveChain($chain, $remote) : $remote;
         }
 
-        $xffChain = $this->xForwardedForChain($request);
+        if ($family === self::HEADER_X_FORWARDED) {
+            $chain = $this->xForwardedForChain($request);
 
-        if ($xffChain !== null && $xffChain !== []) {
-            return $this->resolveChain($xffChain, $remote);
+            return $chain !== null && $chain !== [] ? $this->resolveChain($chain, $remote) : $remote;
         }
 
-        $realIp = trim($request->getHeaderLine('X-Real-IP'));
+        if ($family === self::HEADER_X_REAL_IP) {
+            $raw = $request->getHeaderLine('X-Real-IP');
+            $node = IpAddress::parseNode($raw);
 
-        if ($realIp !== '') {
-            $node = IpAddress::parseNode($realIp);
-
-            if ($node !== null) {
-                return $this->resolveChain([$node['ip']], $remote);
-            }
+            return $node !== null ? $this->resolveChain([$node['ip']], $remote) : $remote;
         }
 
         return $remote;
@@ -86,25 +113,29 @@ final class ClientIpResolver
             return $base;
         }
 
-        $elements = $this->forwardedElements($request);
+        $family = $this->headerFamily($request);
 
-        if ($elements !== null) {
-            for ($index = count($elements) - 1; $index >= 0; $index--) {
-                $proto = $elements[$index]->proto;
+        if ($family === self::HEADER_FORWARDED) {
+            $elements = $this->forwardedElements($request);
 
-                if ($proto !== null) {
-                    return $proto === 'http' || $proto === 'https' ? $proto : $base;
-                }
+            if ($elements === null || $elements === []) {
+                return $base;
             }
+
+            $proto = $elements[count($elements) - 1]->proto;
+
+            return $proto === 'http' || $proto === 'https' ? $proto : $base;
         }
 
-        $forwardedProto = self::lastHeaderToken($request, 'X-Forwarded-Proto');
+        if ($family === self::HEADER_X_FORWARDED) {
+            $forwardedProto = self::lastHeaderToken($request, 'X-Forwarded-Proto');
 
-        if ($forwardedProto !== null) {
-            $normalized = strtolower($forwardedProto);
+            if ($forwardedProto !== null) {
+                $normalized = strtolower($forwardedProto);
 
-            if ($normalized === 'http' || $normalized === 'https') {
-                return $normalized;
+                if ($normalized === 'http' || $normalized === 'https') {
+                    return $normalized;
+                }
             }
         }
 
@@ -124,23 +155,31 @@ final class ClientIpResolver
             return $base;
         }
 
-        $forwardedHost = $this->forwardedHost($request);
+        $family = $this->headerFamily($request);
 
-        if ($forwardedHost !== null) {
-            $parts = Host::split($forwardedHost);
+        if ($family === self::HEADER_FORWARDED) {
+            $forwardedHost = $this->forwardedLastHost($request);
 
-            if ($parts !== null) {
-                return $parts['host'];
+            if ($forwardedHost !== null) {
+                $parts = Host::split($forwardedHost);
+
+                if ($parts !== null) {
+                    return $parts['host'];
+                }
             }
+
+            return $base;
         }
 
-        $xForwardedHost = self::lastHeaderToken($request, 'X-Forwarded-Host');
+        if ($family === self::HEADER_X_FORWARDED) {
+            $xForwardedHost = self::lastHeaderToken($request, 'X-Forwarded-Host');
 
-        if ($xForwardedHost !== null) {
-            $parts = Host::split($xForwardedHost);
+            if ($xForwardedHost !== null) {
+                $parts = Host::split($xForwardedHost);
 
-            if ($parts !== null) {
-                return $parts['host'];
+                if ($parts !== null) {
+                    return $parts['host'];
+                }
             }
         }
 
@@ -152,33 +191,43 @@ final class ClientIpResolver
         $base = $this->baseParts($request);
 
         if (!$this->trustedProxies->isEmpty() && $this->isTrustedProxy($request)) {
-            $forwardedHost = $this->forwardedHost($request);
+            $family = $this->headerFamily($request);
 
-            if ($forwardedHost !== null) {
-                $parts = Host::split($forwardedHost);
+            if ($family === self::HEADER_FORWARDED) {
+                $forwardedHost = $this->forwardedLastHost($request);
 
-                if ($parts !== null && $parts['port'] !== null) {
-                    return $parts['port'];
+                if ($forwardedHost !== null) {
+                    $parts = Host::split($forwardedHost);
+
+                    if ($parts !== null && $parts['port'] !== null) {
+                        return $parts['port'];
+                    }
                 }
-            }
+            } elseif ($family === self::HEADER_X_FORWARDED) {
+                $xForwardedHostRaw = $request->getHeader('X-Forwarded-Host');
+                $allowPortFallback = true;
 
-            $xForwardedHost = self::lastHeaderToken($request, 'X-Forwarded-Host');
+                if ($xForwardedHostRaw !== []) {
+                    $xForwardedHost = self::lastHeaderToken($request, 'X-Forwarded-Host');
+                    $hostParts = $xForwardedHost !== null ? Host::split($xForwardedHost) : null;
 
-            if ($xForwardedHost !== null) {
-                $parts = Host::split($xForwardedHost);
-
-                if ($parts !== null && $parts['port'] !== null) {
-                    return $parts['port'];
+                    if ($hostParts === null) {
+                        $allowPortFallback = false;
+                    } elseif ($hostParts['port'] !== null) {
+                        return $hostParts['port'];
+                    }
                 }
-            }
 
-            $xForwardedPort = self::lastHeaderToken($request, 'X-Forwarded-Port');
+                if ($allowPortFallback) {
+                    $xForwardedPort = self::lastHeaderToken($request, 'X-Forwarded-Port');
 
-            if ($xForwardedPort !== null) {
-                $port = IpAddress::parsePort($xForwardedPort);
+                    if ($xForwardedPort !== null) {
+                        $port = IpAddress::parsePort($xForwardedPort);
 
-                if ($port !== null) {
-                    return $port;
+                        if ($port !== null) {
+                            return $port;
+                        }
+                    }
                 }
             }
         }
@@ -201,10 +250,70 @@ final class ClientIpResolver
         return IpAddress::normalize($value);
     }
 
+    private function headerFamily(ServerRequestInterface $request): ?string
+    {
+        $cached = $this->requestCache[$request] ?? null;
+
+        if ($cached !== null) {
+            return $cached['family'];
+        }
+
+        $family = $this->resolveHeaderFamily($request);
+        $elements = $family === self::HEADER_FORWARDED ? $this->parseForwardedElements($request) : null;
+        $this->requestCache[$request] = ['family' => $family, 'elements' => $elements];
+
+        return $family;
+    }
+
+    private function resolveHeaderFamily(ServerRequestInterface $request): ?string
+    {
+        if ($this->headerMode !== self::HEADER_STRICT) {
+            return $this->headerMode;
+        }
+
+        $families = [];
+
+        if ($request->getHeader('Forwarded') !== []) {
+            $families[] = self::HEADER_FORWARDED;
+        }
+
+        if (
+            $request->getHeader('X-Forwarded-For') !== []
+            || $request->getHeader('X-Forwarded-Proto') !== []
+            || $request->getHeader('X-Forwarded-Host') !== []
+            || $request->getHeader('X-Forwarded-Port') !== []
+        ) {
+            $families[] = self::HEADER_X_FORWARDED;
+        }
+
+        if ($request->getHeader('X-Real-IP') !== []) {
+            $families[] = self::HEADER_X_REAL_IP;
+        }
+
+        return count($families) === 1 ? $families[0] : null;
+    }
+
     /**
      * @return list<ForwardedElement>|null
      */
     private function forwardedElements(ServerRequestInterface $request): ?array
+    {
+        $cached = $this->requestCache[$request] ?? null;
+
+        if ($cached !== null) {
+            return $cached['elements'];
+        }
+
+        $this->headerFamily($request);
+        $cached = $this->requestCache[$request] ?? null;
+
+        return $cached === null ? null : $cached['elements'];
+    }
+
+    /**
+     * @return list<ForwardedElement>|null
+     */
+    private function parseForwardedElements(ServerRequestInterface $request): ?array
     {
         $headers = $request->getHeader('Forwarded');
 
@@ -242,23 +351,15 @@ final class ClientIpResolver
         return $chain;
     }
 
-    private function forwardedHost(ServerRequestInterface $request): ?string
+    private function forwardedLastHost(ServerRequestInterface $request): ?string
     {
         $elements = $this->forwardedElements($request);
 
-        if ($elements === null) {
+        if ($elements === null || $elements === []) {
             return null;
         }
 
-        for ($index = count($elements) - 1; $index >= 0; $index--) {
-            $host = $elements[$index]->host;
-
-            if ($host !== null) {
-                return $host;
-            }
-        }
-
-        return null;
+        return $elements[count($elements) - 1]->host;
     }
 
     /**
@@ -276,12 +377,6 @@ final class ClientIpResolver
 
         if ($combined === '') {
             return null;
-        }
-
-        if (!str_contains($combined, ',')) {
-            $node = IpAddress::parseNode($combined);
-
-            return $node === null ? null : [$node['ip']];
         }
 
         $chain = [];

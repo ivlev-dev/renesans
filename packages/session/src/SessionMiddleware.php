@@ -30,9 +30,18 @@ final class SessionMiddleware implements MiddlewareInterface
     {
         $session = $this->manager->start($request);
         $request = $request->withAttribute(Session::class, $session);
-        $response = $handler->handle($request);
+
+        try {
+            $response = $handler->handle($request);
+        } catch (\Throwable $error) {
+            $this->manager->release($session);
+
+            throw $error;
+        }
 
         if ($response->hasHeader(self::ERROR_RESPONSE_HEADER)) {
+            $this->manager->release($session);
+
             return $response->withoutHeader(self::ERROR_RESPONSE_HEADER);
         }
 

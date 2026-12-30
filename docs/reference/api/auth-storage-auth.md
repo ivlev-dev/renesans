@@ -15,7 +15,7 @@ Namespace: `Renesans\AuthStorage\Auth`. Публичных типов: 4.
 
 **Methods**
 
-- `public function __construct(Renesans\Database\ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null)`
+- `public function __construct(Renesans\Database\ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null, int $touchIntervalSeconds = 60)`
 - `public function count(): int`
 - `public function findById(string $id): ?Renesans\Auth\ApiToken`
 - `public function findBySelector(string $selector): ?Renesans\Auth\ApiToken`

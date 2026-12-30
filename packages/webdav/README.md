@@ -1,5 +1,7 @@
 # renesans/webdav
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 WebDAV Class 2 сервер (RFC 4918) как PSR-15 `RequestHandlerInterface`. Пакет не работает с файлами сам: содержимое и структуру хранит ваш [`DavBackendInterface`](src/DavBackendInterface.php), dead properties — [`PropertyStoreInterface`](src/PropertyStoreInterface.php), блокировки — [`LockStoreInterface`](src/LockStoreInterface.php). По умолчанию для свойств и блокировок используются in-memory хранилища.
 
 Пространство имён: `Renesans\WebDav`.
@@ -178,7 +180,7 @@ $adapter = new AtomicLockStoreAdapter(
 );
 ```
 
-Для SQL-хранилища transaction runner должен открывать транзакцию/брать строковую или advisory-блокировку и коммитить/откатывать её вместе с `$operation()`. Без `AtomicLockStoreInterface` `LockManager` координирует только локальные запросы через файловый mutex (`Internal\FileMutex`, `flock`, по умолчанию в `sys_get_temp_dir()`) — этого недостаточно для нескольких хостов.
+Для SQL-хранилища transaction runner должен открывать транзакцию/брать строковую или advisory-блокировку и коммитить/откатывать её вместе с `$operation()`. Проверка write-lock и операции изменения ресурса (`PUT`/`DELETE`/`MKCOL`/`COPY`/`MOVE`/`PROPPATCH`/`LOCK`/`UNLOCK`) сериализуются через тот же mutex `LockManager::exclusive()`. По умолчанию `Internal\FileMutex::default()` использует абсолютный cwd-независимый путь `<sys_get_temp_dir()>/renesans-webdav-locks-<uid>/default.lock`; при абсолютном `RENESANS_WEBDAV_LOCK_DIR` — `<dir>/renesans-webdav-locks/default.lock` (единый путь для воркеров/хостов на общей ФС); каталог создаётся `0700`, lock-файл `0600`, проверяются symlink/inode, есть coroutine-aware reentrancy. Путь можно явно задать через `new FileMutex($path)`, `new LockManager(..., mutex: $mutex)` или `new DavServer(..., mutex: $mutex)`. Без `AtomicLockStoreInterface` координация ограничена процессами на одном хосте (или хостами с общей ФС для `RENESANS_WEBDAV_LOCK_DIR`/same path); для нескольких хостов нужно shared-хранилище с `AtomicLockStoreInterface`. Предыдущие версии привязывали default-lock к `getcwd()` — при rolling deploy старые и новые воркеры могли использовать разные lock-файлы; обновите все воркеры/задайте общий `RENESANS_WEBDAV_LOCK_DIR`.
 
 ## Поддерживаемые методы
 
@@ -186,13 +188,25 @@ $adapter = new AtomicLockStoreAdapter(
 
 `COPY`/`MOVE` выполняются через staging-транзакцию (`Internal\TransferTransaction`): копия сначала
 пишется во временный путь рядом с назначением и проверяется. Если бэкенд реализует
-`AtomicDavBackendInterface`, staging атомарно заменяет назначение через `replace()` без окна, в
-котором destination отсутствует: `COPY` не делает backup-перенос, а `MOVE` сначала удаляет
-исходник (с восстановлением из staging при сбое) и лишь затем атомарно заменяет destination. Для
-бэкендов без интерфейса сохраняется fallback: перенос существующего назначения в backup, затем
-перенос staging и откат/восстановление при ошибке. Dead properties и блокировки destination
-очищаются после успешной замены, блокировки исходника при `MOVE` переносятся/удаляются после
-успешного удаления исходника.
+`AtomicDavBackendInterface`, staging атомарно заменяет назначение через `replace()`; для `MOVE`
+сначала делается копия существующего destination во временный backup, затем atomic `replace()`
+staging → destination, и только после успешной замены удаляется исходник (при сбое удаления
+исходник и destination восстанавливаются). Это исключает окно, в котором source уже удалён, а
+destination ещё не заменён. Для бэкендов без интерфейса сохраняется fallback: перенос
+существующего назначения в backup, затем перенос staging и откат/восстановление при ошибке.
+Dead properties и блокировки destination очищаются после успешной замены, блокировки исходника
+при `MOVE` переносятся/удаляются после успешного удаления исходника.
+
+`LocalDavBackend`: ETag файла вычисляется из метаданных (`dev/ino/size/mtime/ctime`) без чтения
+содержимого; запись потока идёт чанками в эксклюзивно созданный temp-файл с проверкой
+symlink/containment, `DavServerOptions::$maxUploadBytes` (по умолчанию 64 MiB) и
+`Content-Length`/`LimitedStream` дают `413 Payload Too Large`, `LocalDavBackend` принимает
+необязательный `maxUploadBytes`. Служебные `.renesans-write-*`, `.renesans-replace-*`,
+`.renesans-transfer-*` скрываются из `list()`, запрещены в HTTP-путях/Destination и старые
+временные файлы очищаются; `Destination` проверяет схему, host (включая `Host`-заголовок) и
+effective port; `PathNormalizer` отклоняет `%5c`, C0-контролы и traversal; `PropertyName`
+валидирует XML NCName/namespace; `PROPPATCH` использует атомарный `update()` для
+`AtomicPropertyStoreInterface`.
 
 Поддерживаются заголовки `Depth`, `Overwrite`, `Destination`, `Lock-Token`, `Timeout`, `If` (untagged и tagged списки, `Not`, lock-токены, ETag). Ответы `207 Multi-Status` формируются для `PROPFIND` и `PROPPATCH`. `LOCK` на несуществующем пути создаёт пустой ресурс (lock-null), если включена опция `createLockNullResources`.
 

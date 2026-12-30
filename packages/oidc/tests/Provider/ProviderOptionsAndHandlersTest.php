@@ -263,7 +263,10 @@ final class ProviderOptionsAndHandlersTest extends OidcTestCase
         self::assertSame(['RS256'], $json['id_token_signing_alg_values_supported']);
         self::assertSame(['openid', 'profile', 'email'], $json['scopes_supported']);
         self::assertSame(['client_secret_basic', 'client_secret_post', 'none'], $json['token_endpoint_auth_methods_supported']);
-        self::assertSame(['S256', 'plain'], $json['code_challenge_methods_supported']);
+        self::assertSame(['S256'], $json['code_challenge_methods_supported']);
+        self::assertFalse($json['request_parameter_supported']);
+        self::assertFalse($json['request_uri_parameter_supported']);
+        self::assertArrayNotHasKey('authorization_signing_alg_values_supported', $json);
         self::assertContains('sub', $json['claims_supported']);
         self::assertSame($json, $handler->metadata());
         self::assertSame($json, (new OidcProvider($options))->metadata());
@@ -271,6 +274,25 @@ final class ProviderOptionsAndHandlersTest extends OidcTestCase
         $metadata = ProviderMetadata::fromArray($json, 'https://op.example.com');
         self::assertSame('https://op.example.com', $metadata->issuer);
         self::assertTrue($metadata->supportsCodeFlow());
+    }
+
+    #[Test]
+    public function discoveryMetadataReflectsConfiguredPlainPkceJarmAndRequestOptions(): void
+    {
+        $key = $this->rsaKey();
+        $options = $this->providerOptions($key, overrides: [
+            'allowPlainPkce' => true,
+            'authorizationResponseJwtManager' => $this->jwtManager($key),
+            'requestParameterSupported' => true,
+            'requestUriParameterSupported' => true,
+        ]);
+        $metadata = (new DiscoveryHandler($options))->metadata();
+
+        self::assertSame(['S256', 'plain'], $metadata['code_challenge_methods_supported']);
+        self::assertContains('jwt', $metadata['response_modes_supported']);
+        self::assertSame(['RS256'], $metadata['authorization_signing_alg_values_supported']);
+        self::assertTrue($metadata['request_parameter_supported']);
+        self::assertTrue($metadata['request_uri_parameter_supported']);
     }
 
     #[Test]
@@ -453,6 +475,8 @@ final class ProviderOptionsAndHandlersTest extends OidcTestCase
 
         self::assertSame($options, $provider->options());
         self::assertSame('https://op.example.com', $provider->oauth2Options()->issuer);
+        self::assertSame($options->deviceVerificationEndpoint, $provider->oauth2Options()->deviceVerificationUri);
+        self::assertSame($options->allowPlainPkce, $provider->oauth2Options()->allowPlainPkce);
         self::assertInstanceOf(IdTokenIssuer::class, $provider->idTokenIssuer());
         self::assertInstanceOf(\Renesans\Oidc\Provider\OidcIdTokenProvider::class, $provider->idTokenProvider());
         self::assertInstanceOf(DiscoveryHandler::class, $provider->discoveryHandler());

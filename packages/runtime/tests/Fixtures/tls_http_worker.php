@@ -38,4 +38,11 @@ $server->setHandler(static function (ServerRequestInterface $request): ResponseI
 });
 
 $worker = new HttpServerWorker($server, $loop, 5.0);
+$worker->start();
+$readyFile = getenv('RENESANS_READY_FILE');
+
+if (is_string($readyFile) && $readyFile !== '') {
+    file_put_contents($readyFile, 'READY');
+}
+
 $worker->run();

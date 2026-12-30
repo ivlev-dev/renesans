@@ -38,17 +38,20 @@ final class RedisResponseCacheStoreTest extends HttpTestCase
         $socket = @\stream_socket_client(\sprintf('tcp://%s:%d', $host, $port), $errno, $errstr, 0.25);
 
         if (!\is_resource($socket)) {
-            self::markTestSkipped(sprintf('Redis is not available at %s:%d: [%d] %s', $host, $port, $errno, $errstr));
+            $this->skipOrFailRedis(sprintf('Redis is not available at %s:%d: [%d] %s', $host, $port, $errno, $errstr));
         }
 
         \fclose($socket);
+
+        $password = getenv('REDIS_PASSWORD');
+        $database = getenv('REDIS_DB');
 
         $client = new RedisClient(
             new RedisOptions(
                 host: $host,
                 port: $port,
-                password: null,
-                database: 0,
+                password: is_string($password) && $password !== '' ? $password : null,
+                database: is_string($database) && $database !== '' ? (int) $database : 15,
                 connectTimeout: 0.5,
                 commandTimeout: 2.0,
                 clientName: 'renesans-http-cache-test',
@@ -66,18 +69,35 @@ final class RedisResponseCacheStoreTest extends HttpTestCase
             } catch (\Throwable) {
             }
 
-            self::markTestSkipped('Redis is not available: ' . $error->getMessage());
+            $this->skipOrFailRedis('Redis is not available: ' . $error->getMessage());
         }
 
         if (!$ok) {
             $client->close();
-            self::markTestSkipped('Redis is not available');
+            $this->skipOrFailRedis('Redis is not available');
         }
 
         return [
             $client,
             new RedisResponseCacheStore($client, 'renesans:http:cache:test:' . bin2hex(random_bytes(8)) . ':'),
         ];
+    }
+
+    private function skipOrFailRedis(string $message): never
+    {
+        $required = getenv('RENESANS_TEST_REQUIRE_SERVICES');
+        $requiredList = is_string($required) ? array_map('trim', explode(',', strtolower($required))) : [];
+        $isRequired = in_array('1', $requiredList, true)
+            || in_array('true', $requiredList, true)
+            || in_array('all', $requiredList, true)
+            || in_array('*', $requiredList, true)
+            || in_array('redis', $requiredList, true);
+
+        if ($isRequired) {
+            self::fail($message);
+        }
+
+        self::markTestSkipped($message);
     }
 
     /**

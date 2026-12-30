@@ -39,6 +39,30 @@ final class PasswordPolicyTest extends TestCase
     }
 
     #[Test]
+    public function policyCanBeDerivedFromHasherAlgorithm(): void
+    {
+        $bcrypt = new \Renesans\Password\PasswordHasher(new \Renesans\Password\PasswordHasherOptions(
+            algorithm: \Renesans\Password\PasswordAlgorithm::Bcrypt,
+            bcryptCost: 4,
+        ));
+        $argon = new \Renesans\Password\PasswordHasher(new \Renesans\Password\PasswordHasherOptions(
+            memoryCost: 1024,
+            timeCost: 1,
+            threads: 1,
+        ));
+
+        $bcryptPolicy = PasswordPolicy::forHasher($bcrypt);
+        $argonPolicy = PasswordPolicy::forHasher($argon);
+
+        self::assertSame(72, $bcryptPolicy->maxBytes);
+        self::assertNull($argonPolicy->maxBytes);
+        self::assertSame(72, PasswordPolicy::fromHasherOptions($bcrypt->options())->maxBytes);
+        self::assertTrue($bcryptPolicy->validate(str_repeat('Aa1', 24))->isValid());
+        self::assertFalse($bcryptPolicy->validate(str_repeat('Aa1', 25))->isValid());
+        self::assertTrue($argonPolicy->validate(str_repeat('Aa1', 40))->isValid());
+    }
+
+    #[Test]
     public function acceptsValidPassword(): void
     {
         $policy = new PasswordPolicy();

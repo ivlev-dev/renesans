@@ -239,7 +239,48 @@ final class ConsoleKernelTest extends TestCase
             self::assertSame(1, $code);
             self::assertTrue($shutdown);
             self::assertTrue($app->isShutdown());
-            self::assertStringContainsString('boom', $this->streamContents($streams['stderr']));
+            self::assertStringContainsString('Command failed with an internal error.', $this->streamContents($streams['stderr']));
+        } finally {
+            $this->closeStreams($streams);
+        }
+    }
+
+    #[Test]
+    public function itDoesNotMaskCommandExitCodeOrPrimaryErrorWhenShutdownFails(): void
+    {
+        $app = $this->makeApp([new CodeCommand()]);
+        $app->onShutdown(static function (): void {
+            throw new \RuntimeException('secret dsn shutdown');
+        });
+        $kernel = new ConsoleKernel($app);
+        $streams = $this->makeStreams();
+
+        try {
+            $output = new Output($streams['stdout'], $streams['stderr'], false);
+            $code = $kernel->run(['bin/console', 'code', '3'], $output);
+
+            self::assertSame(3, $code);
+            self::assertTrue($app->isShutdown());
+            $stderr = $this->streamContents($streams['stderr']);
+            self::assertStringContainsString('Application shutdown failed.', $stderr);
+            self::assertStringNotContainsString('secret dsn', $stderr);
+
+            $verboseStreams = $this->makeStreams();
+
+            try {
+                $app2 = $this->makeApp([new CodeCommand()]);
+                $app2->onShutdown(static function (): void {
+                    throw new \RuntimeException('secret dsn shutdown');
+                });
+                $kernel2 = new ConsoleKernel($app2);
+                $verboseOutput = new Output($verboseStreams['stdout'], $verboseStreams['stderr'], false);
+                $verboseOutput->setVerbosity(Output::VERBOSITY_VERBOSE);
+                $verboseCode = $kernel2->run(['bin/console', 'code', '0'], $verboseOutput);
+                self::assertSame(1, $verboseCode);
+                self::assertStringContainsString('secret dsn shutdown', $this->streamContents($verboseStreams['stderr']));
+            } finally {
+                $this->closeStreams($verboseStreams);
+            }
         } finally {
             $this->closeStreams($streams);
         }

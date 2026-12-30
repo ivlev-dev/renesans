@@ -140,9 +140,52 @@ final class RouterSecurityTest extends TestCase
             self::assertStringNotContainsString($secret, (string) $response->getBody());
         }
     }
+
+    #[Test]
+    public function foreignExceptionsDoNotLeakMessagesIntoProblemDetails(): void
+    {
+        $mapper = new ExceptionMapper();
+        $secret = 'select password from users where id=1';
+        $named = new NotFoundException($secret);
+        $namedResponse = $mapper->toResponse($named);
+        self::assertSame(500, $namedResponse->getStatusCode());
+        self::assertStringNotContainsString($secret, (string) $namedResponse->getBody());
+        self::assertStringNotContainsString('NotFoundException', (string) $namedResponse->getBody());
+
+        $statusError = new class ($secret) extends \RuntimeException {
+            public function __construct(string $message)
+            {
+                parent::__construct($message);
+            }
+
+            public function getStatusCode(): int
+            {
+                return 404;
+            }
+
+            /**
+             * @return array<string, string>
+             */
+            public function getHeaders(): array
+            {
+                return ['X-Secret' => 'should-not-leak'];
+            }
+        };
+
+        $statusResponse = $mapper->toResponse($statusError);
+        self::assertSame(404, $statusResponse->getStatusCode());
+        self::assertStringNotContainsString($secret, (string) $statusResponse->getBody());
+        self::assertStringContainsString('Not Found', (string) $statusResponse->getBody());
+        self::assertFalse($statusResponse->hasHeader('X-Secret'));
+        self::assertStringContainsString($secret, (string) $mapper->toResponse($statusError, true)->getBody());
+    }
 }
 
 final class RouterSecurityDto
 {
     public string $name = '';
+}
+
+final class NotFoundException extends \RuntimeException
+{
 }

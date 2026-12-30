@@ -17,6 +17,8 @@ use WeakReference;
  */
 final class InverseOneToOneLoader
 {
+    private const QUERY_CHUNK_SIZE = 500;
+
     /** @var array<string, array{metadata: ClassMetadata, association: AssociationMetadata, targetMetadata: ClassMetadata, owningAssociation: AssociationMetadata, owners: array<string, WeakReference<object>>}> */
     private array $pendingInverseOneToOnes = [];
 
@@ -110,7 +112,11 @@ final class InverseOneToOneLoader
                 }
             }
 
-            if (($targetRow[$targetIdColumn] ?? null) === null) {
+            $softColumn = $targetMetadata->getSoftDeleteColumnName();
+
+            if (($targetRow[$targetIdColumn] ?? null) === null
+                || ($softColumn !== null && ($targetRow[$softColumn] ?? null) !== null)
+            ) {
                 if (ReflectionHelper::getProperty($entity::class, $association->propertyName) !== null) {
                     ReflectionHelper::write($entity, $association->propertyName, null);
                 }
@@ -230,19 +236,28 @@ final class InverseOneToOneLoader
 
             $rowsByOwner = [];
             $driver = $this->entityManager->driverName();
-            $placeholders = implode(', ', array_fill(0, count($uniqueParams), '?'));
-            $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
-                . ' WHERE ' . SqlHelper::quoteColumn($ownerColumn, $driver)
-                . ' IN (' . $placeholders . ')';
-            $rows = $this->entityManager->getConnection()->query($sql, array_values($uniqueParams))->rows();
+            $softColumn = $targetMetadata->getSoftDeleteColumnName();
 
-            foreach ($rows as $row) {
-                $fkRaw = $row[$ownerColumn] ?? null;
-                $paramKey = AssociationKey::associationParameterKey($fkRaw);
+            foreach (array_chunk($uniqueParams, self::QUERY_CHUNK_SIZE, true) as $chunk) {
+                $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+                $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
+                    . ' WHERE ' . SqlHelper::quoteColumn($ownerColumn, $driver)
+                    . ' IN (' . $placeholders . ')';
 
-                foreach ($ownerKeysByParam[$paramKey] ?? [] as $ownerKey) {
-                    if (!isset($rowsByOwner[$ownerKey])) {
-                        $rowsByOwner[$ownerKey] = $row;
+                if ($softColumn !== null) {
+                    $sql .= ' AND ' . SqlHelper::quoteColumn($softColumn, $driver) . ' IS NULL';
+                }
+
+                $rows = $this->entityManager->getConnection()->query($sql, array_values($chunk))->rows();
+
+                foreach ($rows as $row) {
+                    $fkRaw = $row[$ownerColumn] ?? null;
+                    $paramKey = AssociationKey::associationParameterKey($fkRaw);
+
+                    foreach ($ownerKeysByParam[$paramKey] ?? [] as $ownerKey) {
+                        if (!isset($rowsByOwner[$ownerKey])) {
+                            $rowsByOwner[$ownerKey] = $row;
+                        }
                     }
                 }
             }
@@ -316,8 +331,14 @@ final class InverseOneToOneLoader
             return null;
         }
         $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
-            . ' WHERE ' . SqlHelper::quoteColumn($ownerColumn, $driver) . ' = ? LIMIT 1';
+            . ' WHERE ' . SqlHelper::quoteColumn($ownerColumn, $driver) . ' = ?';
+        $softColumn = $targetMetadata->getSoftDeleteColumnName();
 
+        if ($softColumn !== null) {
+            $sql .= ' AND ' . SqlHelper::quoteColumn($softColumn, $driver) . ' IS NULL';
+        }
+
+        $sql .= ' LIMIT 1';
         $row = $this->entityManager->getConnection()->query($sql, [$ownerId])->first();
 
         if ($row === null) {

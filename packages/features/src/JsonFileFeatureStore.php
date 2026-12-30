@@ -72,7 +72,7 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
             }
 
             try {
-                $flags = $this->read();
+                $flags = $this->read(true);
                 $updated = $callback($flags);
                 $this->write($updated);
                 $this->remember($updated);
@@ -87,24 +87,22 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
     /**
      * @return array<string, FeatureFlag>
      */
-    private function read(): array
+    private function read(bool $fresh = false): array
     {
         clearstatcache(true, $this->path);
 
         // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $mtime = @filemtime($this->path);
-        if ($mtime === false) {
+        $stat = @stat($this->path);
+        if ($stat === false) {
             $this->cachedFlags = null;
             $this->cachedSignature = null;
 
             return [];
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $size = @filesize($this->path);
-        $signature = $mtime . ':' . ($size === false ? -1 : $size);
+        $signature = self::signature($stat);
 
-        if ($this->cachedFlags !== null && $this->cachedSignature === $signature) {
+        if (!$fresh && $this->cachedFlags !== null && $this->cachedSignature === $signature) {
             return $this->cachedFlags;
         }
 
@@ -163,14 +161,19 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
         clearstatcache(true, $this->path);
 
         // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $mtime = @filemtime($this->path);
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $size = @filesize($this->path);
+        $stat = @stat($this->path);
 
         $this->cachedFlags = $flags;
-        $this->cachedSignature = $mtime === false
-            ? null
-            : $mtime . ':' . ($size === false ? -1 : $size);
+        $this->cachedSignature = $stat === false ? null : self::signature($stat);
+    }
+
+    /**
+     * @param array<int|string, mixed> $stat
+     */
+    private static function signature(array $stat): string
+    {
+        return ($stat['ino'] ?? 0) . ':' . ($stat['mtime'] ?? 0) . ':' . ($stat['ctime'] ?? 0)
+            . ':' . ($stat['size'] ?? -1) . ':' . ($stat['dev'] ?? 0);
     }
 
     /**

@@ -39,8 +39,8 @@ final readonly class DevServerOptions
             throw new InvalidArgumentException('restartDelayMs must be greater than or equal to 0');
         }
 
-        if ($stopTimeoutSeconds <= 0.0) {
-            throw new InvalidArgumentException('stopTimeoutSeconds must be greater than 0');
+        if (!is_finite($stopTimeoutSeconds) || $stopTimeoutSeconds <= 0.0) {
+            throw new InvalidArgumentException('stopTimeoutSeconds must be a finite number greater than 0');
         }
 
         if ($signal <= 0) {
@@ -56,7 +56,7 @@ final readonly class DevServerOptions
         }
 
         foreach ($watchPaths as $path) {
-            if (trim($path) === '') {
+            if (!self::isNonEmptyString($path)) {
                 throw new InvalidArgumentException('watchPaths must contain only non-empty strings');
             }
         }
@@ -64,7 +64,7 @@ final readonly class DevServerOptions
         static $regexValidation = [];
 
         foreach ($ignorePatterns as $pattern) {
-            if (trim($pattern) === '') {
+            if (!self::isNonEmptyString($pattern)) {
                 throw new InvalidArgumentException('ignorePatterns must contain only non-empty strings');
             }
 
@@ -91,15 +91,25 @@ final readonly class DevServerOptions
         }
 
         foreach ($extensions as $extension) {
-            if (trim(ltrim($extension, '.')) === '') {
+            if (!self::isString($extension) || trim(ltrim($extension, '.')) === '') {
                 throw new InvalidArgumentException('extensions must contain only non-empty strings');
             }
         }
 
         foreach ($env as $name => $value) {
-            if ($name === '' || trim($name) === '') {
-                throw new InvalidArgumentException('env variable names must be non-empty strings');
+            if (!self::isString($name) || $name === '' || trim($name) === '' || !self::isString($value)) {
+                throw new InvalidArgumentException('env variable names must be non-empty strings and values must be strings');
             }
         }
+    }
+
+    private static function isNonEmptyString(mixed $value): bool
+    {
+        return is_string($value) && trim($value) !== '';
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
     }
 }

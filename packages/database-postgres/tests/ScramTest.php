@@ -92,4 +92,14 @@ final class ScramTest extends TestCase
         $this->expectException(ConnectionException::class);
         $scram->verifyServerFinal('v=abc');
     }
+
+    #[Test]
+    public function rejectsHugeIterationCount(): void
+    {
+        $scram = new Scram('user', 'pencil', 'nonce');
+
+        $this->expectException(ConnectionException::class);
+        $scram->handleServerFirst('r=nonce-server,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=2000000000');
+    }
+
 }

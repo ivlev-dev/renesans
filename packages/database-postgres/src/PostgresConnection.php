@@ -35,6 +35,10 @@ final class PostgresConnection implements ConnectionInterface
 
     private int $transactionDepth = 0;
 
+    private ?Coroutine $transactionOwner = null;
+
+    private bool $transactionLockHeld = false;
+
     /** @var list<string> */
     private array $savepoints = [];
 
@@ -104,107 +108,197 @@ final class PostgresConnection implements ConnectionInterface
 
     public function transaction(callable $callback): mixed
     {
+        $current = Coroutine::requireCurrent();
+        $startDepth = $this->transactionDepth > 0 && $this->transactionOwner === $current
+            ? $this->transactionDepth
+            : 0;
         $this->beginTransaction();
 
         try {
             $result = $callback($this);
         } catch (\Throwable $error) {
             try {
-                $this->rollBack();
-            } catch (\Throwable) {
-                // Best-effort rollback on failure; preserve and rethrow the original error.
+                while ($this->transactionDepth > $startDepth && $this->transactionOwner === $current) {
+                    $this->rollBack();
+                }
+            } catch (\Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
             }
 
             throw $error;
         }
 
-        $this->commit();
+        while ($this->transactionDepth > $startDepth && $this->transactionOwner === $current) {
+            $this->commit();
+        }
 
         return $result;
     }
 
     public function beginTransaction(): void
     {
-        $this->runLocked(function (): void {
+        $current = Coroutine::requireCurrent();
+        $this->assertOpen();
+
+        if ($this->transactionDepth > 0 && $this->transactionOwner === $current) {
             $deadline = $this->deadline($this->requestTimeout);
-
-            if ($this->transactionDepth === 0) {
-                $this->sendQuery('BEGIN', [], $deadline);
-                $this->transactionDepth = 1;
-                $this->savepoints = [];
-
-                return;
-            }
-
             $name = 'sp_' . $this->transactionDepth;
             $this->sendQuery('SAVEPOINT ' . $name, [], $deadline);
             $this->savepoints[] = $name;
             $this->transactionDepth++;
-        });
+
+            return;
+        }
+
+        $this->mutex->lock();
+
+        try {
+            $this->assertOpen();
+            $deadline = $this->deadline($this->requestTimeout);
+            $this->sendQuery('BEGIN', [], $deadline);
+            $this->transactionDepth = 1;
+            $this->savepoints = [];
+            $this->transactionOwner = $current;
+            $this->transactionLockHeld = true;
+        } catch (\Throwable $error) {
+            $this->transactionDepth = 0;
+            $this->savepoints = [];
+            $this->transactionOwner = null;
+
+            if ($this->transactionLockHeld) {
+                $this->transactionLockHeld = false;
+            }
+
+            try {
+                $this->mutex->unlock();
+            } catch (\Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+            }
+
+            throw $error;
+        }
     }
 
     public function commit(): void
     {
-        $this->runLocked(function (): void {
-            if ($this->transactionDepth === 0) {
-                return;
-            }
+        $current = Coroutine::requireCurrent();
+        $this->assertOpen();
 
+        if ($this->transactionDepth === 0) {
+            return;
+        }
+
+        if ($this->transactionOwner !== $current) {
+            throw new ConnectionException('No active PostgreSQL transaction for the current coroutine');
+        }
+
+        try {
             $deadline = $this->deadline($this->requestTimeout);
 
             if ($this->transactionDepth === 1) {
                 $this->sendQuery('COMMIT', [], $deadline);
                 $this->transactionDepth = 0;
                 $this->savepoints = [];
+            } else {
+                $name = \end($this->savepoints);
 
-                return;
+                if (!\is_string($name)) {
+                    throw new ConnectionException('Transaction savepoint state is corrupted');
+                }
+
+                $this->sendQuery('RELEASE SAVEPOINT ' . $name, [], $deadline);
+                \array_pop($this->savepoints);
+                $this->transactionDepth--;
+            }
+        } catch (\Throwable $error) {
+            if ($this->shouldReleaseTransactionLock($error)) {
+                $this->releaseTransactionLock();
             }
 
-            $name = \end($this->savepoints);
+            throw $error;
+        }
 
-            if (!\is_string($name)) {
-                throw new ConnectionException('Transaction savepoint state is corrupted');
-            }
-
-            $this->sendQuery('RELEASE SAVEPOINT ' . $name, [], $deadline);
-            \array_pop($this->savepoints);
-            $this->transactionDepth--;
-        });
+        if ($this->transactionDepth === 0) {
+            $this->releaseTransactionLock();
+        }
     }
 
     public function rollBack(): void
     {
-        $this->runLocked(function (): void {
-            if ($this->transactionDepth === 0) {
-                return;
-            }
+        $current = Coroutine::requireCurrent();
+        $this->assertOpen();
 
+        if ($this->transactionDepth === 0) {
+            return;
+        }
+
+        if ($this->transactionOwner !== $current) {
+            throw new ConnectionException('No active PostgreSQL transaction for the current coroutine');
+        }
+
+        try {
             $deadline = $this->deadline($this->requestTimeout);
 
             if ($this->transactionDepth === 1) {
                 $this->sendQuery('ROLLBACK', [], $deadline);
                 $this->transactionDepth = 0;
                 $this->savepoints = [];
+            } else {
+                $name = \end($this->savepoints);
 
-                return;
+                if (!\is_string($name)) {
+                    throw new ConnectionException('Transaction savepoint state is corrupted');
+                }
+
+                $this->sendQuery('ROLLBACK TO SAVEPOINT ' . $name, [], $deadline);
+                $this->sendQuery('RELEASE SAVEPOINT ' . $name, [], $deadline);
+                \array_pop($this->savepoints);
+                $this->transactionDepth--;
+            }
+        } catch (\Throwable $error) {
+            if ($this->shouldReleaseTransactionLock($error)) {
+                $this->releaseTransactionLock();
             }
 
-            $name = \end($this->savepoints);
+            throw $error;
+        }
 
-            if (!\is_string($name)) {
-                throw new ConnectionException('Transaction savepoint state is corrupted');
+        if ($this->transactionDepth === 0) {
+            $this->releaseTransactionLock();
+        }
+    }
+
+    private function shouldReleaseTransactionLock(\Throwable $error): bool
+    {
+        return $this->transactionDepth === 0 || $error instanceof ConnectionException || $this->isClosed();
+    }
+
+    private function releaseTransactionLock(): void
+    {
+        $this->transactionDepth = 0;
+        $this->savepoints = [];
+        $this->transactionOwner = null;
+
+        if ($this->transactionLockHeld) {
+            $this->transactionLockHeld = false;
+
+            try {
+                $this->mutex->unlock();
+            } catch (\Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
             }
-
-            $this->sendQuery('ROLLBACK TO SAVEPOINT ' . $name, [], $deadline);
-            $this->sendQuery('RELEASE SAVEPOINT ' . $name, [], $deadline);
-            \array_pop($this->savepoints);
-            $this->transactionDepth--;
-        });
+        }
     }
 
     public function inTransaction(): bool
     {
-        return $this->transactionDepth > 0;
+        $current = Coroutine::getCurrent();
+
+        if ($this->transactionDepth === 0) {
+            return false;
+        }
+
+        return $current === null || $this->transactionOwner === $current;
     }
 
     public function lastInsertId(): ?string
@@ -244,6 +338,7 @@ final class PostgresConnection implements ConnectionInterface
         }
 
         $this->closed = true;
+        $this->releaseTransactionLock();
         $stream = $this->stream;
         $this->stream = null;
         $this->buffer = '';
@@ -361,33 +456,14 @@ final class PostgresConnection implements ConnectionInterface
         }
     }
 
-    private function runLocked(callable $callback): mixed
-    {
-        if (Coroutine::getCurrent() === null) {
-            throw new \LogicException('PostgreSQL connection operations must be called inside a coroutine');
-        }
-
-        if ($this->isClosed()) {
-            throw new ConnectionException('Connection is closed');
-        }
-
-        $this->mutex->lock();
-
-        try {
-            $this->assertOpen();
-
-            return $callback();
-        } finally {
-            $this->mutex->unlock();
-        }
-    }
-
     /**
      * @param array<int|string, mixed> $params
      */
     private function runDirect(string $sql, array $params): Result
     {
-        if (Coroutine::getCurrent() === null) {
+        $current = Coroutine::getCurrent();
+
+        if ($current === null) {
             throw new \LogicException('PostgreSQL connection operations must be called inside a coroutine');
         }
 
@@ -395,14 +471,20 @@ final class PostgresConnection implements ConnectionInterface
             throw new ConnectionException('Connection is closed');
         }
 
-        $this->mutex->lock();
+        $ownsLock = !($this->transactionDepth > 0 && $this->transactionOwner === $current);
+
+        if ($ownsLock) {
+            $this->mutex->lock();
+        }
 
         try {
             $this->assertOpen();
 
             return $this->sendQuery($sql, $params, $this->deadline($this->requestTimeout));
         } finally {
-            $this->mutex->unlock();
+            if ($ownsLock) {
+                $this->mutex->unlock();
+            }
         }
     }
 
@@ -422,7 +504,7 @@ final class PostgresConnection implements ConnectionInterface
             return new Result($response['rows'], $response['affectedRows']);
         }
 
-        $compiled = SqlParameterCompiler::compile($sql, $params, true);
+        $compiled = SqlParameterCompiler::compile($sql, $params, true, 'pgsql');
         $encoded = [];
 
         foreach ($compiled['params'] as $param) {
@@ -570,6 +652,7 @@ final class PostgresConnection implements ConnectionInterface
         $rows = [];
         $affectedRows = 0;
         $columns = [];
+        $columnKeys = [];
         $errorFields = null;
         $parseCompleted = false;
         $ready = false;
@@ -582,6 +665,7 @@ final class PostgresConnection implements ConnectionInterface
             switch ($type) {
                 case 'T':
                     $columns = Protocol::parseRowDescription($payload);
+                    $columnKeys = self::uniqueColumnKeys($columns);
                     break;
                 case 'D':
                     if ($columns === []) {
@@ -593,7 +677,7 @@ final class PostgresConnection implements ConnectionInterface
 
                     foreach ($columns as $index => $column) {
                         $raw = $values[$index] ?? null;
-                        $row[$column['name']] = $raw === null
+                        $row[$columnKeys[$index]] = $raw === null
                             ? null
                             : TypeCodec::decodeValue($column['typeOid'], $raw, $column['format']);
                     }
@@ -615,8 +699,12 @@ final class PostgresConnection implements ConnectionInterface
                     $this->transactionStatus = Protocol::parseReadyForQuery($payload);
 
                     if ($this->transactionStatus === 'I') {
-                        $this->transactionDepth = 0;
-                        $this->savepoints = [];
+                        if ($this->transactionDepth > 0) {
+                            $this->releaseTransactionLock();
+                        } else {
+                            $this->transactionDepth = 0;
+                            $this->savepoints = [];
+                        }
                     }
 
                     $ready = true;
@@ -648,6 +736,35 @@ final class PostgresConnection implements ConnectionInterface
             'error' => $errorFields,
             'parseCompleted' => $parseCompleted,
         ];
+    }
+
+    /**
+     * @param list<array{name: string, typeOid: int, format: int}> $columns
+     * @return list<string>
+     */
+    private static function uniqueColumnKeys(array $columns): array
+    {
+        $keys = [];
+        $seen = [];
+
+        foreach ($columns as $column) {
+            $name = $column['name'];
+            $key = $name;
+
+            if (isset($seen[$key])) {
+                $suffix = 2;
+
+                do {
+                    $key = $name . '__' . $suffix;
+                    $suffix++;
+                } while (isset($seen[$key]));
+            }
+
+            $seen[$key] = true;
+            $keys[] = $key;
+        }
+
+        return $keys;
     }
 
     /**

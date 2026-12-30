@@ -20,6 +20,11 @@ final class ContentNegotiator
 {
     private const string JSON_MEDIA_TYPE = 'application/json';
 
+    private const int NEGOTIATE_CACHE_LIMIT = 1024;
+
+    /** @var array<string, string|null> */
+    private static array $negotiateCache = [];
+
     private readonly ?PayloadFormatterInterface $xmlFormatter;
 
     /** @var mixed PayloadNormalizerInterface|callable|object with normalize()|null */
@@ -105,8 +110,26 @@ final class ContentNegotiator
     {
         $acceptHeader = \trim($acceptHeader);
 
-        if ($acceptHeader === '') {
+        if (
+            $acceptHeader === ''
+            || $acceptHeader === 'application/json'
+            || $acceptHeader === '*/*'
+            || $acceptHeader === '*'
+        ) {
             return self::JSON_MEDIA_TYPE;
+        }
+
+        $xmlMediaType = $this->xmlFormatter === null ? null : \strtolower($this->xmlFormatter->mediaType());
+        $cacheKey = ($xmlMediaType === null ? '0:' : '1:' . \strlen($xmlMediaType) . ':' . $xmlMediaType) . $acceptHeader;
+
+        if (\array_key_exists($cacheKey, self::$negotiateCache)) {
+            $cached = self::$negotiateCache[$cacheKey];
+
+            if ($cached === null) {
+                throw new NotAcceptableException('No acceptable representation is available');
+            }
+
+            return $cached;
         }
 
         $ranges = $this->parseAccept($acceptHeader);
@@ -117,8 +140,8 @@ final class ContentNegotiator
 
         $candidates = [self::JSON_MEDIA_TYPE];
 
-        if ($this->xmlFormatter !== null) {
-            $candidates[] = \strtolower($this->xmlFormatter->mediaType());
+        if ($xmlMediaType !== null) {
+            $candidates[] = $xmlMediaType;
         }
 
         $bestMediaType = null;
@@ -139,9 +162,16 @@ final class ContentNegotiator
             }
         }
 
+        if (\count(self::$negotiateCache) >= self::NEGOTIATE_CACHE_LIMIT) {
+            self::$negotiateCache = [];
+        }
+
         if ($bestMediaType === null) {
+            self::$negotiateCache[$cacheKey] = null;
             throw new NotAcceptableException('No acceptable representation is available');
         }
+
+        self::$negotiateCache[$cacheKey] = $bestMediaType;
 
         return $bestMediaType;
     }
@@ -161,7 +191,7 @@ final class ContentNegotiator
             }
 
             $segments = \explode(';', $part);
-            $range = \strtolower(\trim((string) \array_shift($segments)));
+            $range = \strtolower(\trim($segments[0]));
 
             if ($range === '') {
                 continue;
@@ -181,8 +211,10 @@ final class ContentNegotiator
             }
 
             $quality = 1.0;
+            $segmentCount = \count($segments);
 
-            foreach ($segments as $parameter) {
+            for ($index = 1; $index < $segmentCount; $index++) {
+                $parameter = $segments[$index];
                 $pair = \explode('=', $parameter, 2);
 
                 if (\count($pair) !== 2) {

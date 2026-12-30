@@ -28,6 +28,7 @@ final class Http2RequestBuilder
         ?array $remote = null,
         ?array $local = null,
         ?int $maxBodyBytes = null,
+        ?int $maxFieldBytes = null,
     ): ServerRequestInterface {
         if (
             $connection->isTls()
@@ -49,6 +50,65 @@ final class Http2RequestBuilder
             throw new HttpException(400, 'Content-Length mismatch');
         }
 
+        $request = self::skeleton($head, $connection, $requestTime, $remote, $local, $body);
+        $rawFormBody = null;
+        $multipartContentType = '';
+        $multipartBody = false;
+        $contentTypes = $head->getHeaderValues('content-type');
+
+        if ($contentTypes !== []) {
+            $contentType = $contentTypes[0];
+            $mediaType = \strtolower(\trim(\explode(';', $contentType, 2)[0]));
+
+            if ($mediaType === 'application/x-www-form-urlencoded') {
+                $rawFormBody = self::readBody($body, $contentLength);
+                $request = $request->withBody(new Stream($rawFormBody));
+            } elseif ($mediaType === 'multipart/form-data') {
+                $multipartContentType = $contentType;
+                $multipartBody = true;
+                $request = $request->withBody(self::spoolBody($body, $contentLength));
+            }
+        }
+
+        if ($rawFormBody !== null && $rawFormBody !== '') {
+            $parsed = [];
+            \parse_str($rawFormBody, $parsed);
+            $request = $request->withParsedBody($parsed);
+        }
+
+        if ($multipartBody && $multipartContentType !== '') {
+            $maxFileBytes = $maxBodyBytes !== null && $maxBodyBytes > 0 ? $maxBodyBytes : null;
+
+            try {
+                $result = (new MultipartParser(maxFileBytes: $maxFileBytes, maxFieldBytes: $maxFieldBytes))
+                    ->parseFromStream($multipartContentType, $request->getBody());
+            } catch (\Renesans\Http\Exception\HttpException $error) {
+                throw new HttpException($error->getStatusCode(), $error->getMessage());
+            }
+
+            $request = $request->withParsedBody($result->getFields());
+            $files = $result->getFiles();
+
+            if ($files !== []) {
+                $request = $request->withUploadedFiles($files);
+            }
+        }
+
+        return $request;
+    }
+
+    /**
+     * @param array{string, int}|null $remote
+     * @param array{string, int}|null $local
+     */
+    public static function skeleton(
+        RequestHead $head,
+        Connection $connection,
+        float $requestTime,
+        ?array $remote = null,
+        ?array $local = null,
+        ?StreamInterface $body = null,
+    ): ServerRequestInterface {
         $headers = [];
 
         foreach ($head->headers as [$name, $value]) {
@@ -101,29 +161,11 @@ final class Http2RequestBuilder
             'SERVER_PORT' => $localPort,
         ];
 
-        $rawFormBody = null;
-        $rawMultipartBody = null;
-        $multipartContentType = '';
-
-        if (isset($headers['content-type'])) {
-            $contentType = $headers['content-type']['values'][0];
-            $mediaType = \strtolower(\trim(\explode(';', $contentType, 2)[0]));
-
-            if ($mediaType === 'application/x-www-form-urlencoded') {
-                $rawFormBody = self::readBody($body, $contentLength);
-                $body = new Stream($rawFormBody);
-            } elseif ($mediaType === 'multipart/form-data') {
-                $rawMultipartBody = self::readBody($body, $contentLength);
-                $multipartContentType = $contentType;
-                $body = new Stream($rawMultipartBody);
-            }
-        }
-
         $request = ServerRequest::fromTrustedParts(
             $head->method,
             $uri,
             $headers,
-            $body,
+            $body ?? new Stream(''),
             '2.0',
             $serverParams,
         );
@@ -133,29 +175,6 @@ final class Http2RequestBuilder
 
             if ($cookies !== []) {
                 $request = $request->withCookieParams($cookies);
-            }
-        }
-
-        if ($rawFormBody !== null && $rawFormBody !== '') {
-            $parsed = [];
-            \parse_str($rawFormBody, $parsed);
-            $request = $request->withParsedBody($parsed);
-        }
-
-        if ($rawMultipartBody !== null && $multipartContentType !== '') {
-            $maxFileBytes = $maxBodyBytes !== null && $maxBodyBytes > 0 ? $maxBodyBytes : null;
-
-            try {
-                $result = (new MultipartParser(maxFileBytes: $maxFileBytes))->parse($multipartContentType, $rawMultipartBody);
-            } catch (\Renesans\Http\Exception\HttpException $error) {
-                throw new HttpException($error->getStatusCode(), $error->getMessage());
-            }
-
-            $request = $request->withParsedBody($result->getFields());
-            $files = $result->getFiles();
-
-            if ($files !== []) {
-                $request = $request->withUploadedFiles($files);
             }
         }
 
@@ -171,6 +190,50 @@ final class Http2RequestBuilder
         }
 
         return $rawBody;
+    }
+
+    private static function spoolBody(StreamInterface $body, ?int $contentLength): StreamInterface
+    {
+        $resource = \fopen('php://temp/maxmemory:1048576', 'w+b');
+
+        if ($resource === false) {
+            throw new HttpException(500, 'Unable to buffer request body');
+        }
+
+        $total = 0;
+
+        while (!$body->eof()) {
+            $chunk = $body->read(65536);
+
+            if ($chunk === '') {
+                break;
+            }
+
+            $offset = 0;
+            $length = \strlen($chunk);
+
+            while ($offset < $length) {
+                $written = \fwrite($resource, $offset === 0 ? $chunk : \substr($chunk, $offset));
+
+                if ($written === false || $written === 0) {
+                    \fclose($resource);
+                    throw new HttpException(500, 'Unable to buffer request body');
+                }
+
+                $offset += $written;
+            }
+
+            $total += $length;
+        }
+
+        if ($contentLength !== null && $total !== $contentLength) {
+            \fclose($resource);
+            throw new HttpException(400, 'Content-Length mismatch');
+        }
+
+        \rewind($resource);
+
+        return new Stream($resource);
     }
 
     /**

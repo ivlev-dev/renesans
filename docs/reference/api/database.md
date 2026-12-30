@@ -61,10 +61,12 @@ Namespace: `Renesans\Database`, `Renesans\Database\Exception`. Публичны�
 - `public function inTransaction(): bool`
 - `public function isClosed(): bool`
 - `public function lastInsertId(): ?string`
+- `public function pin(): void`
 - `public function query(string $sql, array $params = []): Renesans\Database\Result`
 - `public function rollBack(): void`
 - `public function stats(): array`
 - `public function transaction(callable $callback): mixed`
+- `public function unpin(): void`
 
 ## `Renesans\Database\CoroutineRunner`
 

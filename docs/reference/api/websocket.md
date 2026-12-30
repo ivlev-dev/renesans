@@ -4,19 +4,28 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\WebSocket`, `Renesans\WebSocket\Broadcast`, `Renesans\WebSocket\Exception`, `Renesans\WebSocket\Hub`. Публичных типов: 25.
+Namespace: `Renesans\WebSocket`, `Renesans\WebSocket\Broadcast`, `Renesans\WebSocket\Exception`, `Renesans\WebSocket\Hub`. Публичных типов: 27.
+
+## `Renesans\WebSocket\Broadcast\ActiveSubscriptionBridgeInterface`
+
+**interface** · namespace `Renesans\WebSocket\Broadcast`
+
+**Methods**
+
+- `public function hasActiveSubscription(string $channel): bool`
 
 ## `Renesans\WebSocket\Broadcast\InMemoryBroadcastBridge`
 
 **final class** · namespace `Renesans\WebSocket\Broadcast`
 
-- Реализует: `Renesans\WebSocket\Broadcast\PubSubBroadcastBridgeInterface`
+- Реализует: `Renesans\WebSocket\Broadcast\ActiveSubscriptionBridgeInterface`, `Renesans\WebSocket\Broadcast\PubSubBroadcastBridgeInterface`
 
 **Methods**
 
 - `public function __construct(Renesans\WebSocket\Broadcast\InMemoryBroadcastBroker $broker = new \Renesans\WebSocket\Broadcast\InMemoryBroadcastBroker(...))`
 - `public function close(): void`
 - `public function getBroker(): Renesans\WebSocket\Broadcast\InMemoryBroadcastBroker`
+- `public function hasActiveSubscription(string $channel): bool`
 - `public function publish(string $channel, string $message): void`
 - `public function subscribe(string $channel, callable $onMessage): void`
 
@@ -185,14 +194,25 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\WebSocket\Hub`
 
-- Реализует: `Renesans\WebSocket\Hub\PresenceStoreInterface`
+- Реализует: `Renesans\WebSocket\Hub\PresenceLookupInterface`, `Renesans\WebSocket\Hub\PresenceStoreInterface`
 
 **Methods**
 
+- `public function get(string $room, string $participantId): ?array`
+- `public function has(string $room, string $participantId): bool`
 - `public function join(string $room, string $participantId, array $metadata = []): void`
 - `public function leave(string $room, string $participantId): void`
 - `public function snapshot(string $room): array`
 - `public function update(string $room, string $participantId, array $metadata): void`
+
+## `Renesans\WebSocket\Hub\PresenceLookupInterface`
+
+**interface** · namespace `Renesans\WebSocket\Hub`
+
+**Methods**
+
+- `public function get(string $room, string $participantId): ?array`
+- `public function has(string $room, string $participantId): bool`
 
 ## `Renesans\WebSocket\Hub\PresenceStoreInterface`
 
@@ -352,6 +372,7 @@ Room presence storage. Implementations may be backed by shared storage (for exam
 - `public function receive(?float $timeout = null): ?Renesans\WebSocket\Message`
 - `public function send(Renesans\WebSocket\Message $message): void`
 - `public function sendBinary(string $data): void`
+- `public function sendPrevalidatedText(string $text): void`
 - `public function sendText(string $text): void`
 
 ## `Renesans\WebSocket\WebSocketOptions`
@@ -361,6 +382,7 @@ Room presence storage. Implementations may be backed by shared storage (for exam
 **Properties**
 
 - `public readonly ?array $allowedOrigins`
+- `public readonly ?float $writeTimeout`
 - `public readonly ?string $tlsCaFile`
 - `public readonly ?string $tlsPeerName`
 - `public readonly array $subprotocols`
@@ -373,7 +395,7 @@ Room presence storage. Implementations may be backed by shared storage (for exam
 
 **Methods**
 
-- `public function __construct(int $maxFrameBytes = 1048576, int $maxMessageBytes = 16777216, array $subprotocols = [], bool $autoPong = true, ?array $allowedOrigins = null, bool $tlsVerifyPeer = true, bool $tlsVerifyPeerName = true, ?string $tlsCaFile = null, ?string $tlsPeerName = null, bool $tlsAllowSelfSigned = false)`
+- `public function __construct(int $maxFrameBytes = 1048576, int $maxMessageBytes = 16777216, array $subprotocols = [], bool $autoPong = true, ?array $allowedOrigins = null, bool $tlsVerifyPeer = true, bool $tlsVerifyPeerName = true, ?string $tlsCaFile = null, ?string $tlsPeerName = null, bool $tlsAllowSelfSigned = false, ?float $writeTimeout = 1.0)`
 
 ## `Renesans\WebSocket\WebSocketServer`
 

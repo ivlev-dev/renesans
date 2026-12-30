@@ -9,6 +9,8 @@ use Renesans\Quic\Congestion\CongestionController;
 use Renesans\Quic\Congestion\Pacer;
 use Renesans\Quic\Frame\AckFrame;
 use Renesans\Quic\Frame\Frame;
+use Renesans\Quic\QuicException;
+use Renesans\Quic\Internal\MonotonicClock;
 
 /**
  * Tracks sent packets, RTT estimates, loss detection, PTO timers and ACK processing.
@@ -26,6 +28,18 @@ final class ConnectionLossRecovery
 
     /** @var array<int, array<int, array{sentAt: float|null, size: int, frames: list<Frame>, level: int}>> */
     private array $sentPackets = [];
+
+    /** @var array<int, int> */
+    private array $largestSent = [
+        0 => -1,
+        1 => -1,
+        2 => -1,
+        3 => -1,
+    ];
+
+    private bool $inCongestionRecovery = false;
+
+    private float $recoveryStartTime = 0.0;
 
     /** @var array<int, int> */
     private array $ptoCount = [
@@ -66,7 +80,17 @@ final class ConnectionLossRecovery
         private readonly Closure $queuePacket,
         private readonly Closure $flushPending,
         private readonly Closure $retransmissionLevel,
+        private readonly ?Closure $clock = null,
     ) {
+    }
+
+    private function now(?float $now = null): float
+    {
+        if ($now !== null) {
+            return $now;
+        }
+
+        return $this->clock !== null ? ($this->clock)() : MonotonicClock::now();
     }
 
     /**
@@ -86,6 +110,15 @@ final class ConnectionLossRecovery
             'frames' => $frames,
             'level' => $level,
         ];
+
+        $this->recordSentPacketNumber($numberSpace, $packetNumber);
+    }
+
+    public function recordSentPacketNumber(int $numberSpace, int $packetNumber): void
+    {
+        if ($packetNumber > $this->largestSent[$numberSpace]) {
+            $this->largestSent[$numberSpace] = $packetNumber;
+        }
     }
 
     /**
@@ -136,6 +169,7 @@ final class ConnectionLossRecovery
     {
         $due = [];
         $congestionLoss = false;
+        $hasUntimed = false;
 
         foreach ($this->sentPackets as $level => $packets) {
             if ($packets === []) {
@@ -147,7 +181,20 @@ final class ConnectionLossRecovery
             foreach ($packets as $packetNumber => $packet) {
                 $sentAt = $packet['sentAt'];
 
-                if ($sentAt !== null && $sentAt + $timeout > $now) {
+                if ($sentAt === null) {
+                    if ($this->untimedPacketSince === null) {
+                        $this->untimedPacketSince = $now;
+                        $hasUntimed = true;
+
+                        continue;
+                    }
+
+                    if ($now < $this->untimedPacketSince + 0.025) {
+                        $hasUntimed = true;
+
+                        continue;
+                    }
+                } elseif ($sentAt + $timeout > $now) {
                     continue;
                 }
 
@@ -171,10 +218,10 @@ final class ConnectionLossRecovery
         }
 
         if ($congestionLoss) {
-            $this->congestion->onCongestionEvent();
+            $this->enterCongestionRecovery($now);
         }
 
-        $this->untimedPacketSince = null;
+        $this->untimedPacketSince = $hasUntimed ? $this->untimedPacketSince : null;
 
         $spaces = [];
 
@@ -202,17 +249,35 @@ final class ConnectionLossRecovery
         ($this->flushPending)($now);
     }
 
-    public function acknowledge(int $level, AckFrame $ack, ?float $now = null): void
-    {
+    public function acknowledge(
+        int $level,
+        AckFrame $ack,
+        ?float $now = null,
+        int $ackDelayExponent = 3,
+        float $maxAckDelay = 0.025,
+    ): void {
+        $largestAcknowledged = $ack->largestAcknowledged;
+
+        if ($this->largestSent[$level] >= 0 && $largestAcknowledged > $this->largestSent[$level]) {
+            throw new QuicException('ACK acknowledges an unsent packet number', 0x0A);
+        }
+
+        if ($ack->firstAckRange > $largestAcknowledged) {
+            throw new QuicException('ACK first range exceeds largest acknowledged', 0x07);
+        }
+
         if (!isset($this->sentPackets[$level]) || $this->sentPackets[$level] === []) {
             return;
         }
 
-        $largestAcknowledged = $ack->largestAcknowledged;
         $lowestAcknowledged = $largestAcknowledged - $ack->firstAckRange;
         $hasExtraRanges = $ack->ackRanges !== [];
+        $ackSampleNow = $this->now($now);
+        $ackDelay = $level === self::LEVEL_APPLICATION
+            ? \min($maxAckDelay, $ack->ackDelay * (2 ** $ackDelayExponent) / 1_000_000.0)
+            : 0.0;
 
-        if ($this->handleSingleAck($level, $ack, $largestAcknowledged, $lowestAcknowledged, $hasExtraRanges, $now)) {
+        if ($this->handleSingleAck($level, $ack, $largestAcknowledged, $lowestAcknowledged, $hasExtraRanges, $now, $ackSampleNow, $ackDelay)) {
             return;
         }
 
@@ -231,13 +296,15 @@ final class ConnectionLossRecovery
             $this->pacer->onAck($acknowledgedBytes);
         }
 
+        if ($acknowledged['latestSentAt'] !== null && $this->inCongestionRecovery
+            && $acknowledged['latestSentAt'] > $this->recoveryStartTime) {
+            $this->inCongestionRecovery = false;
+        }
+
         if ($largestSentAt !== null) {
             $this->ackSampleCounter++;
-
-            if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
-                $sampleNow = $now ?? \microtime(true);
-                $this->updateRtt(\max(0.0, $sampleNow - $largestSentAt));
-            }
+            $sample = \max(0.0, $ackSampleNow - $largestSentAt);
+            $this->updateRtt(self::applyAckDelay($sample, $ackDelay, $this->minRtt, $this->rttInitialized));
         }
 
         if ($this->sentPackets[$level] !== []) {
@@ -258,6 +325,8 @@ final class ConnectionLossRecovery
         int $lowestAcknowledged,
         bool $hasExtraRanges,
         ?float $now,
+        float $sampleNow,
+        float $ackDelay,
     ): bool {
         if ($hasExtraRanges || \count($this->sentPackets[$level]) !== 1) {
             return false;
@@ -280,10 +349,11 @@ final class ConnectionLossRecovery
 
         if ($packet['sentAt'] !== null) {
             $this->ackSampleCounter++;
+            $sample = \max(0.0, $sampleNow - $packet['sentAt']);
+            $this->updateRtt(self::applyAckDelay($sample, $ackDelay, $this->minRtt, $this->rttInitialized));
 
-            if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
-                $sampleNow = $now ?? \microtime(true);
-                $this->updateRtt(\max(0.0, $sampleNow - $packet['sentAt']));
+            if ($this->inCongestionRecovery && $packet['sentAt'] > $this->recoveryStartTime) {
+                $this->inCongestionRecovery = false;
             }
         }
 
@@ -291,6 +361,19 @@ final class ConnectionLossRecovery
         ($this->flushPending)($now);
 
         return true;
+    }
+
+    private static function applyAckDelay(float $sample, float $ackDelay, float $minRtt, bool $rttInitialized): float
+    {
+        if ($ackDelay <= 0.0 || !$rttInitialized) {
+            return $sample;
+        }
+
+        if ($sample >= $minRtt + $ackDelay) {
+            return $sample - $ackDelay;
+        }
+
+        return $sample;
     }
 
     /**
@@ -309,8 +392,8 @@ final class ConnectionLossRecovery
             $rangeLargest = $nextLargest - $range['gap'];
             $rangeSmallest = $rangeLargest - $range['length'];
 
-            if ($rangeSmallest < 0) {
-                break;
+            if ($rangeSmallest < 0 || $rangeLargest < $rangeSmallest) {
+                throw new QuicException('ACK range extends below packet number zero', 0x07);
             }
 
             $ranges[] = [$rangeSmallest, $rangeLargest];
@@ -322,7 +405,7 @@ final class ConnectionLossRecovery
 
     /**
      * @param list<array{0: int, 1: int}> $ranges
-     * @return array{bytes: int, largestSentAt: ?float}
+     * @return array{bytes: int, largestSentAt: ?float, latestSentAt: ?float}
      */
     private function removeAcknowledgedPackets(
         int $level,
@@ -333,6 +416,7 @@ final class ConnectionLossRecovery
     ): array {
         $acknowledgedBytes = 0;
         $largestSentAt = null;
+        $latestSentAt = null;
 
         foreach ($this->sentPackets[$level] as $packetNumber => $packet) {
             $acked = $packetNumber >= $lowestAcknowledged && $packetNumber <= $largestAcknowledged;
@@ -360,10 +444,14 @@ final class ConnectionLossRecovery
                 $largestSentAt = $packet['sentAt'];
             }
 
+            if ($packet['sentAt'] !== null && ($latestSentAt === null || $packet['sentAt'] > $latestSentAt)) {
+                $latestSentAt = $packet['sentAt'];
+            }
+
             unset($this->sentPackets[$level][$packetNumber]);
         }
 
-        return ['bytes' => $acknowledgedBytes, 'largestSentAt' => $largestSentAt];
+        return ['bytes' => $acknowledgedBytes, 'largestSentAt' => $largestSentAt, 'latestSentAt' => $latestSentAt];
     }
 
     private function detectLostPackets(int $level, int $largestAcknowledged, ?float $now): void
@@ -380,7 +468,7 @@ final class ConnectionLossRecovery
 
             if (!$packetLost && $packet['sentAt'] !== null && $packetNumber <= $largestAcknowledged) {
                 if ($lossNow === null) {
-                    $lossNow = \microtime(true);
+                    $lossNow = $this->now();
                 }
 
                 $packetLost = $packet['sentAt'] <= $lossNow - $lossDelay;
@@ -408,13 +496,24 @@ final class ConnectionLossRecovery
         }
 
         if ($lost !== []) {
-            $this->congestion->onCongestionEvent();
+            $this->enterCongestionRecovery($this->now($now));
 
             foreach ($lost as [$lostLevel, $frames]) {
                 $this->retransmissions++;
                 ($this->queuePacket)($lostLevel, $frames);
             }
         }
+    }
+
+    private function enterCongestionRecovery(float $now): void
+    {
+        if ($this->inCongestionRecovery) {
+            return;
+        }
+
+        $this->congestion->onCongestionEvent();
+        $this->inCongestionRecovery = true;
+        $this->recoveryStartTime = $now;
     }
 
     public function discardEarlySentPackets(): void

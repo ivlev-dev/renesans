@@ -249,7 +249,7 @@ final class MutexTest extends CoroutineTestCase
         $this->runLoop(0.5);
 
         $this->assertTrue($coroutine->isTerminated());
-        $this->assertTrue($mutex->isLocked());
+        $this->assertFalse($mutex->isLocked());
         $this->assertLoopIdle();
     }
 }

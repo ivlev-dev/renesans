@@ -109,6 +109,7 @@ final class AssociationMetadataFactory
             $owning = $attribute->mappedBy === null || $attribute->mappedBy === '';
             $targetClass = ltrim($attribute->targetEntity, '\\');
             $targetTable = $this->reflection->tableForClass($targetClass);
+            $orderBy = $this->normalizeOrderBy($ownerClass, $propertyName, $attribute->orderBy);
 
             if ($owning) {
                 $joinTable = $attribute->joinTable ?? ($ownerTable . '_' . $targetTable);
@@ -126,6 +127,7 @@ final class AssociationMetadataFactory
                     joinTable: $joinTable,
                     joinColumns: $joinColumns,
                     inverseJoinColumns: $inverseJoinColumns,
+                    orderBy: $orderBy,
                     owning: true,
                 );
             }
@@ -150,11 +152,41 @@ final class AssociationMetadataFactory
                 joinTable: $resolved['joinTable'],
                 joinColumns: $resolved['joinColumns'],
                 inverseJoinColumns: $resolved['inverseJoinColumns'],
+                orderBy: $orderBy,
                 owning: false,
             );
         }
 
         throw new MappingException("Unsupported association attribute on '{$ownerClass}::{$propertyName}'");
+    }
+
+    /**
+     * @param array<array-key, mixed> $orderBy
+     * @return array<string, string>
+     */
+    private function normalizeOrderBy(string $ownerClass, string $propertyName, array $orderBy): array
+    {
+        $normalized = [];
+
+        foreach ($orderBy as $field => $direction) {
+            if (!is_string($field) || trim($field) === '') {
+                throw new MappingException(
+                    "Association '{$ownerClass}::{$propertyName}' has an invalid orderBy field",
+                );
+            }
+
+            $upper = strtoupper((string) $direction);
+
+            if ($upper !== 'ASC' && $upper !== 'DESC') {
+                throw new MappingException(
+                    "Association '{$ownerClass}::{$propertyName}' has an invalid orderBy direction",
+                );
+            }
+
+            $normalized[$field] = $upper;
+        }
+
+        return $normalized;
     }
 
     /**
@@ -261,6 +293,7 @@ final class AssociationMetadataFactory
 
         if ($type === AssociationMetadata::MANY_TO_MANY) {
             $owning = $mappedBy === null;
+            $orderBy = $this->normalizeOrderBy($ownerClass, $propertyName, $orderBy);
 
             if ($owning) {
                 $targetTable = $this->reflection->tableForClass($targetEntity);

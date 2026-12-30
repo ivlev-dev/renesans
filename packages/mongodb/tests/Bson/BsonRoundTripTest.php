@@ -107,7 +107,9 @@ final class BsonRoundTripTest extends TestCase
         $this->assertSame('', $decoded['emptyString']);
         $this->assertSame(['nested' => ['value' => 1, 'flag' => false]], $decoded['doc']);
         $this->assertSame([1, 'two', true, null, 2.5], $decoded['list']);
-        $this->assertSame("\x00\x01\xFFbinary", $decoded['binary']);
+        $this->assertInstanceOf(Binary::class, $decoded['binary']);
+        $this->assertSame("\x00\x01\xFFbinary", $decoded['binary']->data);
+        $this->assertSame(0, $decoded['binary']->subtype);
         $this->assertInstanceOf(ObjectId::class, $decoded['objectId']);
         $this->assertTrue($objectId->equals($decoded['objectId']));
         $this->assertTrue($decoded['true']);

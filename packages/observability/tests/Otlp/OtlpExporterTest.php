@@ -56,6 +56,7 @@ final class OtlpExporterTest extends TestCase
             resourceAttributes: ['deployment.environment' => 'prod'],
             scopeName: 'renesans-observability',
             scopeVersion: '0.1.0',
+            allowInsecureHttp: true,
         );
     }
 
@@ -195,7 +196,7 @@ final class OtlpExporterTest extends TestCase
     public function endpointWithTracesPathIsNotDuplicated(): void
     {
         $client = new FakeHttpClient();
-        $exporter = new OtlpExporter($client, new OtlpExporterOptions(endpoint: 'http://collector:4318/v1/traces'));
+        $exporter = new OtlpExporter($client, new OtlpExporterOptions(endpoint: 'http://collector:4318/v1/traces', allowInsecureHttp: true));
 
         self::assertTrue($exporter->export([$this->spanWithStatus()]));
         self::assertSame('http://collector:4318/v1/traces', (string) $client->requests[0]->getUri());

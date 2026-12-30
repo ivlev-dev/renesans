@@ -9,6 +9,15 @@
         "renesans/coroutine": "^0.1.0",
         "renesans/event-loop": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/application": "^0.1.0",
+        "renesans/application-bindings": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/console": "^0.1.0",
+        "renesans/redis": "^0.1.0",
+        "renesans/testing": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Scheduler\\": "src/"

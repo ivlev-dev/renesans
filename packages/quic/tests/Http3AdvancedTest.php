@@ -100,7 +100,7 @@ final class Http3AdvancedTest extends TestCase
     public function encoderDecoderHandleBlockedStreamsDynamicReferencesAndEviction(): void
     {
         $encoder = new QPackEncoder(4096, true, 1);
-        $decoder = new QPackDecoder(4096);
+        $decoder = new QPackDecoder(4096, 1);
         $headersA = [
             ['x-custom', 'www.example.com'],
             ['x-repeat', 'value-12345'],
@@ -177,7 +177,7 @@ final class Http3AdvancedTest extends TestCase
     public function qpackStreamCancellationClearsBlockedSectionAndNotifiesPeerEncoder(): void
     {
         $encoder = new QPackEncoder(4096, false, 4);
-        $decoder = new QPackDecoder(4096);
+        $decoder = new QPackDecoder(4096, 4);
         $block = $encoder->encode([['x-dynamic', 'value']], 8);
 
         self::assertNull($decoder->tryDecode($block, 8));

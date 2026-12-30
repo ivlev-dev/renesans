@@ -198,7 +198,7 @@ final class DpopProofBuilder
 
         $issuedAt = $now ?? time();
         $claims = [
-            'jti' => $jti ?? Pkce::base64UrlEncode(random_bytes(16)),
+            'jti' => $jti ?? Base64Url::encode(random_bytes(16)),
             'htm' => $method,
             'htu' => $htu,
             'iat' => $issuedAt,

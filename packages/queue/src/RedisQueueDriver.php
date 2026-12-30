@@ -16,11 +16,21 @@ final class RedisQueueDriver implements QueueDriverInterface, FailedJobRetryInte
 local jobKey = KEYS[1]
 local readyKey = KEYS[2]
 local delayedKey = KEYS[3]
+local uniqueKey = KEYS[4]
 local data = ARGV[1]
 local availableAt = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
 local ttl = tonumber(ARGV[4])
 local id = ARGV[5]
+local uniqueId = ARGV[6]
+local jobPrefix = ARGV[7]
+if uniqueId ~= '' then
+  local existing = redis.call('GET', uniqueKey)
+  if existing and redis.call('EXISTS', jobPrefix .. existing) == 1 then
+    return existing
+  end
+  redis.call('SET', uniqueKey, id)
+end
 if ttl > 0 then
   redis.call('SET', jobKey, data, 'EX', ttl)
 else
@@ -38,18 +48,38 @@ LUA;
 local readyKey = KEYS[1]
 local delayedKey = KEYS[2]
 local reservedKey = KEYS[3]
+local failedKey = KEYS[4]
 local jobPrefix = ARGV[1]
 local now = tonumber(ARGV[2])
 local visibility = tonumber(ARGV[3])
 local token = ARGV[4]
 local ttl = tonumber(ARGV[5])
+local queueName = ARGV[6]
 local call = redis.call
 local decode = cjson.decode
 local encode = cjson.encode
 
+local function deadLetter(id, exceptionClass, exceptionMessage)
+  local failed = {
+    id = id,
+    queue = queueName,
+    jobClass = 'unknown',
+    payload = {},
+    attempts = 0,
+    maxAttempts = 1,
+    failedAt = now,
+    exceptionClass = exceptionClass,
+    exceptionMessage = exceptionMessage,
+    createdAt = 0
+  }
+  call('RPUSH', failedKey, encode(failed))
+end
+
 local function pushReady(id)
   if call('EXISTS', jobPrefix .. id) == 1 then
     call('RPUSH', readyKey, id)
+  else
+    deadLetter(id, 'ExpiredJobException', 'Job payload expired before processing')
   end
 end
 
@@ -73,17 +103,24 @@ while true do
   local key = jobPrefix .. id
   local raw = call('GET', key)
   if raw then
-    local data = decode(raw)
-    data['attempts'] = (tonumber(data['attempts']) or 0) + 1
-    data['reservationToken'] = token
-    local encoded = encode(data)
-    if ttl > 0 then
-      call('SET', key, encoded, 'EX', ttl)
+    local ok, data = pcall(decode, raw)
+    if (not ok) or type(data) ~= 'table' or type(data['id']) ~= 'string' or type(data['jobClass']) ~= 'string' then
+      call('DEL', key)
+      deadLetter(id, 'CorruptJobException', 'Unable to decode queue message payload')
     else
-      call('SET', key, encoded)
+      data['attempts'] = (tonumber(data['attempts']) or 0) + 1
+      data['reservationToken'] = token
+      local encoded = encode(data)
+      if ttl > 0 then
+        call('SET', key, encoded, 'EX', ttl)
+      else
+        call('SET', key, encoded)
+      end
+      call('ZADD', reservedKey, now + visibility, id)
+      return encoded
     end
-    call('ZADD', reservedKey, now + visibility, id)
-    return encoded
+  else
+    deadLetter(id, 'ExpiredJobException', 'Job payload expired before processing')
   end
 end
 LUA;
@@ -93,17 +130,25 @@ local jobKey = KEYS[1]
 local reservedKey = KEYS[2]
 local token = ARGV[1]
 local id = ARGV[2]
+local uniqueKey = ARGV[3]
 local raw = redis.call('GET', jobKey)
 if not raw then
   redis.call('ZREM', reservedKey, id)
   return 1
 end
-local current = cjson.decode(raw)['reservationToken']
+local ok, data = pcall(cjson.decode, raw)
+if not ok or type(data) ~= 'table' then
+  return -1
+end
+local current = data['reservationToken']
 if not current or current == cjson.null or current ~= token then
   return -1
 end
 redis.call('ZREM', reservedKey, id)
 redis.call('DEL', jobKey)
+if uniqueKey ~= '' then
+  redis.call('DEL', uniqueKey)
+end
 return 1
 LUA;
 
@@ -122,7 +167,10 @@ local raw = call('GET', jobKey)
 if not raw then
   return -1
 end
-local data = cjson.decode(raw)
+local ok, data = pcall(cjson.decode, raw)
+if not ok or type(data) ~= 'table' then
+  return -1
+end
 local current = data['reservationToken']
 if not current or current == cjson.null or current ~= token then
   return -1
@@ -155,7 +203,10 @@ local raw = redis.call('GET', jobKey)
 if not raw then
   return -1
 end
-local data = cjson.decode(raw)
+local ok, data = pcall(cjson.decode, raw)
+if not ok or type(data) ~= 'table' then
+  return -1
+end
 local current = data['reservationToken']
 if not current or current == cjson.null or current ~= token then
   return -1
@@ -178,17 +229,24 @@ local failedKey = KEYS[3]
 local token = ARGV[1]
 local id = ARGV[2]
 local failedJson = ARGV[3]
+local uniqueKey = ARGV[4]
 local raw = redis.call('GET', jobKey)
 if not raw then
   return -1
 end
-local data = cjson.decode(raw)
+local ok, data = pcall(cjson.decode, raw)
+if not ok or type(data) ~= 'table' then
+  return -1
+end
 local current = data['reservationToken']
 if not current or current == cjson.null or current ~= token then
   return -1
 end
 redis.call('ZREM', reservedKey, id)
 redis.call('DEL', jobKey)
+if uniqueKey ~= '' then
+  redis.call('DEL', uniqueKey)
+end
 redis.call('RPUSH', failedKey, failedJson)
 return 1
 LUA;
@@ -200,9 +258,14 @@ local reservedKey = KEYS[3]
 local readyKey = KEYS[4]
 local token = ARGV[1]
 local id = ARGV[2]
+local uniqueKey = ARGV[3]
 local raw = redis.call('GET', jobKey)
 if raw and token ~= '' then
-  local current = cjson.decode(raw)['reservationToken']
+  local ok, data = pcall(cjson.decode, raw)
+  if not ok or type(data) ~= 'table' then
+    return -1
+  end
+  local current = data['reservationToken']
   if current and current ~= cjson.null and current ~= token then
     return -1
   end
@@ -211,6 +274,9 @@ redis.call('ZREM', reservedKey, id)
 redis.call('ZREM', delayedKey, id)
 redis.call('LREM', readyKey, 0, id)
 redis.call('DEL', jobKey)
+if uniqueKey ~= '' then
+  redis.call('DEL', uniqueKey)
+end
 return 1
 LUA;
 
@@ -300,12 +366,16 @@ LUA;
         $stored = $message->reservationToken === null ? $message : $message->withReservationToken(null);
         $now = $stored->createdAt > 0 ? $stored->createdAt : time();
         $keys = $this->keysFor($stored->queue);
-        $this->evalScript(
+        $uniqueKey = $stored->uniqueId === null || $stored->uniqueId === ''
+            ? $this->jobPrefix . $stored->id
+            : $this->uniqueKey($stored->queue, $stored->uniqueId);
+        $result = $this->evalScript(
             self::PUSH_SCRIPT,
             [
                 $this->jobPrefix . $stored->id,
                 $keys[0],
                 $keys[1],
+                $uniqueKey,
             ],
             [
                 $this->serializer->encode($stored),
@@ -313,10 +383,12 @@ LUA;
                 $now,
                 $this->ttl(),
                 $stored->id,
+                $stored->uniqueId ?? '',
+                $this->jobPrefix,
             ],
         );
 
-        return $stored->id;
+        return is_string($result) && $result !== '' ? $result : $stored->id;
     }
 
     public function reserve(string $queue, int $now, int $visibilityTimeout): ?ReservedJob
@@ -331,13 +403,14 @@ LUA;
         $keys = $this->keysFor($queue);
         $raw = $this->evalScript(
             self::RESERVE_SCRIPT,
-            [$keys[0], $keys[1], $keys[2]],
+            [$keys[0], $keys[1], $keys[2], $this->failedKey($queue)],
             [
                 $this->jobPrefix,
                 $now,
                 $visibilityTimeout,
                 $token,
                 $this->ttl(),
+                $queue,
             ],
         );
 
@@ -361,7 +434,7 @@ LUA;
         $result = (int) $this->evalScript(
             self::ACK_SCRIPT,
             [$this->jobPrefix . $message->id, $keys[2]],
-            [$token, $message->id],
+            [$token, $message->id, $this->messageUniqueKey($message)],
         );
 
         if ($result !== 1) {
@@ -436,7 +509,7 @@ LUA;
                 $keys[2],
                 $this->failedKey($message->queue),
             ],
-            [$token, $message->id, $encoded],
+            [$token, $message->id, $encoded, $this->messageUniqueKey($message)],
         );
 
         if ($result !== 1) {
@@ -455,7 +528,7 @@ LUA;
                 $keys[2],
                 $keys[0],
             ],
-            [$message->reservationToken ?? '', $message->id],
+            [$message->reservationToken ?? '', $message->id, $this->messageUniqueKey($message)],
         );
 
         if ($result !== 1) {
@@ -625,6 +698,20 @@ LUA;
     private function ttl(): int
     {
         return $this->payloadTtlSeconds ?? 0;
+    }
+
+    private function uniqueKey(string $queue, string $uniqueId): string
+    {
+        return $this->prefix . 'unique:' . hash('sha256', $queue . "\0" . $uniqueId);
+    }
+
+    private function messageUniqueKey(QueueMessage $message): string
+    {
+        if ($message->uniqueId === null || $message->uniqueId === '') {
+            return '';
+        }
+
+        return $this->uniqueKey($message->queue, $message->uniqueId);
     }
 
     private function assertQueue(string $queue): void

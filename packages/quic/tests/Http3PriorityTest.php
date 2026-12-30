@@ -43,12 +43,9 @@ final class Http3PriorityTest extends TestCase
         self::assertFalse($empty->incremental);
 
         foreach (['u=8', 'u=-1', 'u=abc', 'u', 'i=yes', '=1', 'u=1, "unterminated'] as $invalid) {
-            try {
-                Http3Priority::parse($invalid);
-                self::fail('Invalid priority header must be rejected: ' . $invalid);
-            } catch (Http3Exception) {
-                $this->addToAssertionCount(1);
-            }
+            $parsedInvalid = Http3Priority::parse($invalid);
+            self::assertSame(3, $parsedInvalid->urgency);
+            self::assertFalse($parsedInvalid->incremental);
         }
     }
 
@@ -100,7 +97,7 @@ final class Http3PriorityTest extends TestCase
         self::assertSame(0, $serverRequests[$streamB]->priority?->urgency);
         self::assertTrue($serverRequests[$streamB]->priority->incremental);
         self::assertSame(['urgency' => 0, 'incremental' => true], $serverPriorities[$streamB]);
-        self::assertSame(['urgency' => 3, 'incremental' => false], $serverPriorities[$streamD]);
+        self::assertSame(['urgency' => 0, 'incremental' => false], $serverPriorities[$streamD]);
 
         $responses = [];
         $fresh = $client->request(

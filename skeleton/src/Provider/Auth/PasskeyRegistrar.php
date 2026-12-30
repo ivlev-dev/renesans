@@ -47,7 +47,7 @@ final class PasskeyRegistrar
                 timeout: ConfigHelper::intConfig($app, 'auth.webauthn.timeout', 60000),
                 challengeBytes: ConfigHelper::intConfig($app, 'auth.webauthn.challenge_bytes', 32),
                 attestation: ConfigHelper::stringConfig($app, 'auth.webauthn.attestation', 'none'),
-                userVerification: ConfigHelper::stringConfig($app, 'auth.webauthn.user_verification', 'preferred'),
+                userVerification: ConfigHelper::stringConfig($app, 'auth.webauthn.user_verification', 'required'),
                 residentKey: ConfigHelper::stringConfig($app, 'auth.webauthn.resident_key', 'preferred'),
             );
         });

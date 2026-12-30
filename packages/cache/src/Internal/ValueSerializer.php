@@ -57,8 +57,11 @@ final class ValueSerializer
      */
     public function decode(string $raw): array
     {
-        // Cached payload may be corrupt or stale; failure is reported via false.
-        $value = @unserialize($raw, ['allowed_classes' => array_values($this->allowedClasses)]);
+        try {
+            $value = self::quietMixed(fn (): mixed => unserialize($raw, ['allowed_classes' => array_values($this->allowedClasses)]));
+        } catch (Throwable) {
+            return ['valid' => false, 'value' => null];
+        }
 
         if ($value === false && $raw !== serialize(false)) {
             return ['valid' => false, 'value' => null];
@@ -125,5 +128,18 @@ final class ValueSerializer
         }
 
         return null;
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+        }
     }
 }

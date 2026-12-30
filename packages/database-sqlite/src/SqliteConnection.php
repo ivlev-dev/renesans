@@ -46,6 +46,10 @@ final class SqliteConnection implements ConnectionInterface
 
     private int $transactionDepth = 0;
 
+    private ?Coroutine $transactionOwner = null;
+
+    private bool $transactionLockHeld = false;
+
     private bool $closed = false;
 
     private readonly Mutex $mutex;
@@ -117,23 +121,26 @@ final class SqliteConnection implements ConnectionInterface
     public function transaction(callable $callback): mixed
     {
         $this->requireCoroutine();
-        $startDepth = $this->transactionDepth;
+        $current = Coroutine::requireCurrent();
+        $startDepth = $this->transactionDepth > 0 && $this->transactionOwner === $current
+            ? $this->transactionDepth
+            : 0;
         $this->beginTransaction();
 
         try {
             $result = $callback($this);
 
-            if ($this->transactionDepth > $startDepth) {
+            while ($this->transactionDepth > $startDepth && $this->transactionOwner === $current) {
                 $this->commit();
             }
 
             return $result;
         } catch (\Throwable $error) {
-            while ($this->transactionDepth > $startDepth) {
+            while ($this->transactionDepth > $startDepth && $this->transactionOwner === $current) {
                 try {
                     $this->rollBack();
                 } catch (\Throwable) {
-                    $this->transactionDepth = $startDepth;
+                    $this->releaseTransactionLock();
                     break;
                 }
             }
@@ -145,63 +152,150 @@ final class SqliteConnection implements ConnectionInterface
     public function beginTransaction(): void
     {
         $this->requireCoroutine();
+        $current = Coroutine::requireCurrent();
         $this->assertOpen();
 
-        if ($this->transactionDepth === 0) {
-            $this->executeControl('BEGIN');
-            $this->transactionDepth = 1;
+        if ($this->transactionDepth > 0 && $this->transactionOwner === $current) {
+            $savepoint = 'sp_' . $this->transactionDepth;
+            $this->executeControl('SAVEPOINT ' . $savepoint);
+            $this->transactionDepth++;
+
             return;
         }
 
-        $savepoint = 'sp_' . $this->transactionDepth;
-        $this->executeControl('SAVEPOINT ' . $savepoint);
-        $this->transactionDepth++;
+        $this->mutex->lock();
+
+        try {
+            $this->assertOpen();
+            $this->transactionDepth = 1;
+            $this->transactionOwner = $current;
+            $this->transactionLockHeld = true;
+            $this->executeControl('BEGIN');
+        } catch (\Throwable $error) {
+            if ($this->transactionLockHeld) {
+                $this->releaseTransactionLock();
+            } else {
+                try {
+                    $this->mutex->unlock();
+                } catch (\Throwable $error) {
+                    \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+                }
+            }
+
+            throw $error;
+        }
     }
 
     public function commit(): void
     {
         $this->requireCoroutine();
+        $current = Coroutine::requireCurrent();
         $this->assertOpen();
 
         if ($this->transactionDepth === 0) {
             throw new ConnectionException('No active SQLite transaction to commit');
         }
 
-        if ($this->transactionDepth === 1) {
-            $this->executeControl('COMMIT');
-            $this->transactionDepth = 0;
-            return;
+        if ($this->transactionOwner !== $current) {
+            throw new ConnectionException('No active SQLite transaction for the current coroutine');
         }
 
-        $savepoint = 'sp_' . ($this->transactionDepth - 1);
-        $this->executeControl('RELEASE SAVEPOINT ' . $savepoint);
-        $this->transactionDepth--;
+        try {
+            if ($this->transactionDepth === 1) {
+                $this->executeControl('COMMIT');
+                $this->transactionDepth = 0;
+            } else {
+                $savepoint = 'sp_' . ($this->transactionDepth - 1);
+                $this->executeControl('RELEASE SAVEPOINT ' . $savepoint);
+                $this->transactionDepth--;
+            }
+        } catch (\Throwable $error) {
+            if ($this->shouldReleaseTransactionLock($error)) {
+                $this->releaseTransactionLock();
+            }
+
+            throw $error;
+        }
+
+        if ($this->transactionDepth === 0) {
+            $this->releaseTransactionLock();
+        }
+    }
+
+    private function shouldReleaseTransactionLock(\Throwable $error): bool
+    {
+        return $this->transactionDepth === 0 || $error instanceof ConnectionException || $this->isClosed();
     }
 
     public function rollBack(): void
     {
         $this->requireCoroutine();
+        $current = Coroutine::requireCurrent();
         $this->assertOpen();
 
         if ($this->transactionDepth === 0) {
             throw new ConnectionException('No active SQLite transaction to roll back');
         }
 
-        if ($this->transactionDepth === 1) {
-            $this->executeControl('ROLLBACK');
-            $this->transactionDepth = 0;
-            return;
+        if ($this->transactionOwner !== $current) {
+            throw new ConnectionException('No active SQLite transaction for the current coroutine');
         }
 
-        $savepoint = 'sp_' . ($this->transactionDepth - 1);
-        $this->executeControl('ROLLBACK TO SAVEPOINT ' . $savepoint);
-        $this->executeControl('RELEASE SAVEPOINT ' . $savepoint);
-        $this->transactionDepth--;
+        try {
+            if ($this->transactionDepth === 1) {
+                $this->executeControl('ROLLBACK');
+                $this->transactionDepth = 0;
+            } else {
+                $savepoint = 'sp_' . ($this->transactionDepth - 1);
+                $this->executeControl('ROLLBACK TO SAVEPOINT ' . $savepoint);
+                $this->executeControl('RELEASE SAVEPOINT ' . $savepoint);
+                $this->transactionDepth--;
+            }
+        } catch (\Throwable $error) {
+            if ($this->transactionDepth === 0 || $error instanceof ConnectionException || $this->isClosed()) {
+                $this->releaseTransactionLock();
+            }
+
+            throw $error;
+        }
+
+        if ($this->transactionDepth === 0) {
+            $this->releaseTransactionLock();
+        }
+    }
+
+    private function releaseTransactionLock(): void
+    {
+        $this->transactionDepth = 0;
+        $this->transactionOwner = null;
+
+        if ($this->transactionLockHeld) {
+            $this->transactionLockHeld = false;
+
+            try {
+                $this->mutex->unlock();
+            } catch (\Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+            }
+        }
+    }
+
+    private function ownsTransactionLock(): bool
+    {
+        return $this->transactionDepth > 0
+            && $this->transactionOwner === Coroutine::getCurrent()
+            && $this->transactionLockHeld;
     }
 
     public function inTransaction(): bool
     {
-        return $this->transactionDepth > 0;
+        if ($this->transactionDepth === 0) {
+            return false;
+        }
+
+        $current = Coroutine::getCurrent();
+
+        return $current === null || $this->transactionOwner === $current;
     }
 
     public function lastInsertId(): ?string
@@ -221,7 +315,7 @@ final class SqliteConnection implements ConnectionInterface
         }
 
         $this->closed = true;
-        $this->transactionDepth = 0;
+        $this->releaseTransactionLock();
 
         if (!\is_resource($this->process)) {
             $this->cleanupResources();
@@ -266,8 +360,12 @@ final class SqliteConnection implements ConnectionInterface
     {
         $this->requireCoroutine();
         $this->assertOpen();
-        $compiled = SqlParameterCompiler::compile($sql, $params, false);
-        $this->mutex->lock();
+        $compiled = SqlParameterCompiler::compile($sql, $params, false, 'sqlite');
+        $ownsLock = $this->ownsTransactionLock();
+
+        if (!$ownsLock) {
+            $this->mutex->lock();
+        }
 
         try {
             $this->assertOpen();
@@ -277,7 +375,9 @@ final class SqliteConnection implements ConnectionInterface
                 'params' => $compiled['params'],
             ]);
         } finally {
-            $this->mutex->unlock();
+            if (!$ownsLock) {
+                $this->mutex->unlock();
+            }
         }
 
         if (($response['ok'] ?? false) !== true) {
@@ -308,7 +408,11 @@ final class SqliteConnection implements ConnectionInterface
 
     private function executeControl(string $sql): void
     {
-        $this->mutex->lock();
+        $ownsLock = $this->ownsTransactionLock();
+
+        if (!$ownsLock) {
+            $this->mutex->lock();
+        }
 
         try {
             $this->assertOpen();
@@ -318,7 +422,9 @@ final class SqliteConnection implements ConnectionInterface
                 'params' => [],
             ]);
         } finally {
-            $this->mutex->unlock();
+            if (!$ownsLock) {
+                $this->mutex->unlock();
+            }
         }
 
         if (($response['ok'] ?? false) !== true) {
@@ -555,7 +661,7 @@ final class SqliteConnection implements ConnectionInterface
     private function forceShutdown(): void
     {
         $this->closed = true;
-        $this->transactionDepth = 0;
+        $this->releaseTransactionLock();
 
         if (\is_resource($this->stdin)) {
             \fclose($this->stdin);

@@ -30,6 +30,12 @@ $notes = [
     'openswoole' => 'OpenSwoole native C coroutine, one Coroutine::sleep(0) per round',
     'renesans' => 'Renesans\\Coroutine async() + delay(0) on Renesans\\EventLoop',
 ];
+$mechanisms = [
+    'revolt' => ['mechanism' => 'fiber_defer_baseline', 'semantics_normalized' => false],
+    'workerman' => ['mechanism' => 'fiber_coroutine_suspend_resume', 'semantics_normalized' => false],
+    'openswoole' => ['mechanism' => 'native_coroutine_sleep_zero', 'semantics_normalized' => false],
+    'renesans' => ['mechanism' => 'coroutine_delay_zero_queue', 'semantics_normalized' => false],
+];
 
 try {
     $ticks = 0;
@@ -153,7 +159,7 @@ try {
         'ticks' => $ticks,
         'completed' => $completed,
         'note' => $notes[$runtime] ?? 'coroutine yield/resume',
-    ]);
+    ] + ($mechanisms[$runtime] ?? ['mechanism' => 'unknown', 'semantics_normalized' => false]));
 } catch (Throwable $e) {
     Result::skipped('coroutine', $runtime, $e->getMessage());
 }

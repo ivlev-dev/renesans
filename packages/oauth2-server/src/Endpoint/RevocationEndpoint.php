@@ -31,7 +31,7 @@ final class RevocationEndpoint implements RequestHandlerInterface
         private readonly RefreshTokenStoreInterface $refreshTokens,
         private readonly ServerOptions $options = new ServerOptions(),
     ) {
-        $this->authenticator = new ClientAuthenticator($clients);
+        $this->authenticator = new ClientAuthenticator($clients, $this->options->clientSecretPepper);
         $this->tokens = new TokenService($accessTokens, $refreshTokens, $this->options);
     }
 
@@ -95,8 +95,7 @@ final class RevocationEndpoint implements RequestHandlerInterface
             return true;
         }
 
-        $this->refreshTokens->revokeByHash($token->tokenHash);
-        $this->accessTokens->revokeFamily($token->familyId);
+        $this->tokens->revokeFamily($token->familyId);
 
         return true;
     }

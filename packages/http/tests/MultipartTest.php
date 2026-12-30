@@ -293,6 +293,63 @@ final class MultipartTest extends HttpTestCase
         });
     }
 
+    #[Test]
+    public function parserParsesSeekableStreamWithoutStringCopies(): void
+    {
+        $binary = $this->binaryPayload(self::BOUNDARY);
+        $body = $this->buildPayload(self::BOUNDARY, $binary);
+        $resource = \fopen('php://temp/maxmemory:1048576', 'w+b');
+        $this->assertIsResource($resource);
+        \fwrite($resource, $body);
+        \rewind($resource);
+
+        $result = (new MultipartParser())->parseFromStream(
+            'multipart/form-data; boundary=' . self::BOUNDARY,
+            new \Renesans\Http\Message\Stream($resource),
+        );
+
+        $this->assertSame('Hello world', $result->getFields()['title'] ?? null);
+        $files = $result->getFiles();
+        $this->assertIsArray($files['files'] ?? null);
+        $this->assertSame($binary, $files['files'][0]->getStream()->getContents());
+    }
+
+    #[Test]
+    public function serverEnforcesMultipartFieldLimitAndUsesErrorPipeline(): void
+    {
+        $server = $this->startUploadServer(new HttpServerOptions(maxMultipartFieldBytes: 4));
+        $server->use(static function (ServerRequestInterface $request, \Psr\Http\Server\RequestHandlerInterface $next): ResponseInterface {
+            return $next->handle($request)->withHeader('X-Outer', 'yes');
+        });
+
+        $binary = $this->binaryPayload(self::BOUNDARY);
+        $body = $this->buildPayload(self::BOUNDARY, $binary);
+
+        $this->inCoroutine(function () use ($server, $body): void {
+            $response = $this->httpRequest(
+                $server,
+                'POST',
+                '/upload',
+                ['Content-Type' => 'multipart/form-data; boundary=' . self::BOUNDARY],
+                $body,
+            );
+            $this->assertSame(413, $response->status);
+            $this->assertSame('application/problem+json', $response->getHeader('Content-Type'));
+
+            $transport = $this->connect($server->getAddress());
+            $client = new Http2TestClient($transport, $server->getHost() . ':' . $server->getPort());
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendRequest($streamId, 'POST', '/upload', [
+                'content-type' => 'multipart/form-data; boundary=' . self::BOUNDARY,
+            ], $body);
+            $h2 = $client->readResponse($streamId);
+            $this->assertSame(413, $h2->status);
+            $this->assertSame('application/problem+json', $h2->getHeader('content-type'));
+            $this->assertSame('yes', $h2->getHeader('x-outer'));
+        });
+    }
+
     private function startUploadServer(?HttpServerOptions $options = null): HttpServer
     {
         $server = $this->startHttpServer($options);

@@ -46,31 +46,55 @@ final class Tls13Server
 
     private ?PacketKeys $earlyKeys = null;
 
+    private ?string $clientHpKey = null;
+
+    private ?string $serverHpKey = null;
+
     private bool $earlyDataAccepted = false;
 
     private int $earlyDataLimit = 0;
 
     private int $nextTicketNonce = 0;
 
-    private readonly string $certificateDer;
+    /** @var list<string> */
+    private readonly array $certificateDers;
+
+    private string $certificateRequestContext = '';
+
 
     /**
      * @param OpenSSLAsymmetricKey|string $privateKey PEM or OpenSSL private key
+     * @param string|list<string> $certificate
      */
     public function __construct(
         private readonly OpenSSLAsymmetricKey|string $privateKey,
-        string $certificate,
+        string|array $certificate,
         private readonly int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         private readonly ?string $alpn = 'h3',
         private readonly string $quicTransportParameters = '',
         private readonly ?CertificateValidator $clientCertificateValidator = null,
         private readonly ?ServerTicketStore $ticketStore = null,
     ) {
-        $this->certificateDer = \str_contains($certificate, '-----BEGIN CERTIFICATE-----')
-            ? X509::derFromPem($certificate)
-            : $certificate;
+        $certificates = \is_array($certificate) ? $certificate : [$certificate];
+        $ders = [];
 
-        if ($this->certificateDer === '') {
+        foreach ($certificates as $entry) {
+            if (!self::isString($entry) || $entry === '') {
+                continue;
+            }
+
+            if (\str_contains($entry, '-----BEGIN CERTIFICATE-----')) {
+                foreach (X509::dersFromPem($entry) as $der) {
+                    $ders[] = $der;
+                }
+            } else {
+                $ders[] = $entry;
+            }
+        }
+
+        $this->certificateDers = $ders;
+
+        if ($this->certificateDers === [] || $this->certificateDers[0] === '') {
             throw new InvalidArgumentException('Server certificate must not be empty');
         }
 
@@ -93,42 +117,52 @@ final class Tls13Server
     {
         $outputs = [];
 
-        foreach ($this->buffer->push($cryptoData) as $message) {
-            if ($this->state === 'complete') {
-                if ($message->type === HandshakeType::KEY_UPDATE) {
-                    $this->processPeerKeyUpdate(KeyUpdate::fromMessage($message));
+        try {
+            $messages = $this->buffer->push($cryptoData);
+        } catch (\InvalidArgumentException|\ValueError $exception) {
+            throw new QuicException($exception->getMessage(), 0x132);
+        }
+
+        try {
+            foreach ($messages as $message) {
+                if ($this->state === 'complete') {
+                    if ($message->type === HandshakeType::KEY_UPDATE) {
+                        $this->processPeerKeyUpdate(KeyUpdate::fromMessage($message));
+
+                        continue;
+                    }
+
+                    throw new QuicException('Unexpected TLS handshake message after completion');
+                }
+
+                if ($this->state === 'client_hello') {
+                    $this->handleClientHello($message, $outputs);
 
                     continue;
                 }
 
-                throw new QuicException('Unexpected TLS handshake message after completion');
+                if ($this->state === 'client_certificate') {
+                    $this->handleClientCertificate($message);
+
+                    continue;
+                }
+
+                if ($this->state === 'client_certificate_verify') {
+                    $this->handleClientCertificateVerify($message);
+
+                    continue;
+                }
+
+                if ($this->state === 'client_finished') {
+                    $this->handleClientFinished($message);
+
+                    continue;
+                }
+
+                throw new QuicException('Unexpected TLS server handshake state');
             }
-
-            if ($this->state === 'client_hello') {
-                $this->handleClientHello($message, $outputs);
-
-                continue;
-            }
-
-            if ($this->state === 'client_certificate') {
-                $this->handleClientCertificate($message);
-
-                continue;
-            }
-
-            if ($this->state === 'client_certificate_verify') {
-                $this->handleClientCertificateVerify($message);
-
-                continue;
-            }
-
-            if ($this->state === 'client_finished') {
-                $this->handleClientFinished($message);
-
-                continue;
-            }
-
-            throw new QuicException('Unexpected TLS server handshake state');
+        } catch (\InvalidArgumentException|\ValueError $exception) {
+            throw new QuicException($exception->getMessage(), 0x132);
         }
 
         return $outputs;
@@ -166,6 +200,21 @@ final class Tls13Server
 
         $this->serverApplicationSecret = Tls13KeySchedule::nextTrafficSecret($this->serverApplicationSecret);
         $this->refreshApplicationSecrets();
+    }
+
+    public function nextPeerApplicationKeys(): ?PacketKeys
+    {
+        if ($this->clientApplicationSecret === null) {
+            return null;
+        }
+
+        $secret = Tls13KeySchedule::nextTrafficSecret($this->clientApplicationSecret);
+
+        if ($this->clientHpKey === null) {
+            return Tls13KeySchedule::packetKeys($secret);
+        }
+
+        return Tls13KeySchedule::updatedPacketKeys($secret, $this->clientHpKey);
     }
 
     public function consumeKeyUpdateRequest(): bool
@@ -214,11 +263,21 @@ final class Tls13Server
             return;
         }
 
+        if ($this->clientHpKey === null || $this->serverHpKey === null) {
+            $clientKeys = Tls13KeySchedule::packetKeys($clientSecret);
+            $serverKeys = Tls13KeySchedule::packetKeys($serverSecret);
+            $this->clientHpKey = $clientKeys->hpKey;
+            $this->serverHpKey = $serverKeys->hpKey;
+        } else {
+            $clientKeys = Tls13KeySchedule::updatedPacketKeys($clientSecret, $this->clientHpKey);
+            $serverKeys = Tls13KeySchedule::updatedPacketKeys($serverSecret, $this->serverHpKey);
+        }
+
         $this->applicationSecrets = new TrafficSecrets(
             $clientSecret,
             $serverSecret,
-            Tls13KeySchedule::packetKeys($clientSecret),
-            Tls13KeySchedule::packetKeys($serverSecret),
+            $clientKeys,
+            $serverKeys,
         );
     }
 
@@ -277,11 +336,15 @@ final class Tls13Server
             throw new QuicException('ClientHello has no quic_transport_parameters extension');
         }
 
-        $this->peerTransportParameters = TransportParameters::decode($clientTransportParameters);
+        $this->peerTransportParameters = TransportParameters::decode($clientTransportParameters, 'client');
         $selected = $this->selectResumptionPsk($hello, $message);
         $selectedPsk = $selected['psk'] ?? null;
         $selectedTicket = $selected['ticket'] ?? null;
         $selectedMaxEarlyData = $selected['maxEarlyData'] ?? 0;
+
+        if ($selectedPsk === null && !\in_array($this->signatureScheme, $hello->signatureAlgorithms(), true)) {
+            throw new QuicException('ClientHello does not offer configured signature scheme');
+        }
         $earlyDataExtension = $hello->extension(ExtensionType::EARLY_DATA);
         $earlyDataOffered = $earlyDataExtension !== null;
 
@@ -363,11 +426,18 @@ final class Tls13Server
         if ($selectedPsk === null) {
             if ($this->clientCertificateValidator !== null) {
                 $certificateRequestMessage = CertificateRequest::default()->toMessage();
+                $this->certificateRequestContext = '';
                 $this->transcript->update($certificateRequestMessage->encode());
                 $handshakeMessages[] = $certificateRequestMessage;
             }
 
-            $certificateMessage = new CertificateMessage([new CertificateEntry($this->certificateDer)])->toMessage();
+            $certificateEntries = [];
+
+            foreach ($this->certificateDers as $der) {
+                $certificateEntries[] = new CertificateEntry($der);
+            }
+
+            $certificateMessage = new CertificateMessage($certificateEntries)->toMessage();
             $this->transcript->update($certificateMessage->encode());
             $handshakeMessages[] = $certificateMessage;
             $certificateVerify = CertificateSigner::sign(
@@ -379,6 +449,11 @@ final class Tls13Server
             $certificateVerifyMessage = $certificateVerify->toMessage();
             $this->transcript->update($certificateVerifyMessage->encode());
             $handshakeMessages[] = $certificateVerifyMessage;
+        } elseif ($this->clientCertificateValidator !== null) {
+            $certificateRequestMessage = CertificateRequest::default()->toMessage();
+            $this->certificateRequestContext = '';
+            $this->transcript->update($certificateRequestMessage->encode());
+            $handshakeMessages[] = $certificateRequestMessage;
         }
 
         $serverFinished = new Finished(
@@ -398,9 +473,12 @@ final class Tls13Server
         $this->refreshApplicationSecrets();
 
         $outputs[] = new HandshakeOutput(EncryptionLevel::HANDSHAKE, $handshakeMessages);
-        $this->state = $selectedPsk === null && $this->clientCertificateValidator !== null
-            ? 'client_certificate'
-            : 'client_finished';
+
+        if ($this->clientCertificateValidator !== null) {
+            $this->state = 'client_certificate';
+        } else {
+            $this->state = 'client_finished';
+        }
     }
 
     public function issueNewSessionTicket(int $lifetime = 86_400, int $ageAdd = 0, int $maxEarlyData = 0): NewSessionTicket
@@ -415,6 +493,10 @@ final class Tls13Server
             throw new QuicException('Resumption master secret is unavailable');
         }
 
+        if ($lifetime < 0 || $lifetime > 604_800) {
+            throw new QuicException('Session ticket lifetime must not exceed 7 days');
+        }
+
         $nonce = \pack('N', $this->nextTicketNonce++);
         $ticket = \random_bytes(32);
         $psk = Tls13KeySchedule::resumptionPsk($resumptionMasterSecret, $nonce);
@@ -424,7 +506,7 @@ final class Tls13Server
             $extensions[] = new TlsExtension(ExtensionType::EARLY_DATA, \pack('N', $maxEarlyData));
         }
 
-        $this->ticketStore?->store($ticket, $psk, $lifetime, $maxEarlyData);
+        $this->ticketStore?->store($ticket, $psk, $lifetime, $maxEarlyData, $ageAdd);
 
         return new NewSessionTicket($lifetime, $ageAdd, $nonce, $ticket, $extensions);
     }
@@ -437,6 +519,10 @@ final class Tls13Server
         $data = $hello->extension(ExtensionType::PRE_SHARED_KEY);
 
         if ($data === null || $this->ticketStore === null) {
+            return null;
+        }
+
+        if (!\in_array(1, $hello->pskKeyExchangeModes(), true)) {
             return null;
         }
 
@@ -463,6 +549,14 @@ final class Tls13Server
                 throw new QuicException('Invalid TLS 1.3 PSK binder');
             }
 
+            $expectedAge = (((\time() - $entry['issuedAt']) * 1000 + $entry['ageAdd']) & 0xFFFF_FFFF);
+            $difference = \abs($identity['age'] - $expectedAge);
+            $difference = \min($difference, 0x1_0000_0000 - $difference);
+
+            if ($difference > 120_000) {
+                continue;
+            }
+
             $earlySecret = Tls13KeySchedule::earlySecret($entry['psk']);
 
             if (!\hash_equals(Tls13KeySchedule::binderWithEarlySecret($earlySecret, $truncated), $binder)) {
@@ -487,6 +581,10 @@ final class Tls13Server
         }
 
         $certificate = CertificateMessage::fromMessage($message);
+
+        if ($certificate->requestContext !== $this->certificateRequestContext) {
+            throw new QuicException('Client Certificate request context mismatch');
+        }
 
         if ($certificate->entries === []) {
             throw new QuicException('Client Certificate message is empty');
@@ -553,5 +651,10 @@ final class Tls13Server
         $this->resumptionMasterSecret = Tls13KeySchedule::resumptionMasterSecret($masterSecret, $this->transcript->hash());
         $this->complete = true;
         $this->state = 'complete';
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return \is_string($value);
     }
 }

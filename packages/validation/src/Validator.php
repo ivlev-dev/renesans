@@ -6,7 +6,6 @@ namespace Renesans\Validation;
 
 use Closure;
 use InvalidArgumentException;
-use ReflectionClass;
 use Renesans\Reflection\ReflectionCache;
 use Renesans\Validation\Attribute\Groups;
 use Renesans\Validation\Attribute\Nullable;
@@ -20,15 +19,23 @@ final class Validator
     /** @var array<string, array{properties: list<array{name: string, public: bool, getter: Closure, constraints: list<ConstraintInterface>, valid: bool, nullable: bool, groups: array<string, true>}>, classConstraints: list<ConstraintInterface>}> */
     private array $metadata = [];
 
+    private readonly ReflectionCache $reflection;
+
+    private static ?ReflectionCache $defaultReflection = null;
+
+    /** @var \WeakMap<ReflectionCache, array<string, array{properties: list<array{name: string, public: bool, getter: Closure, constraints: list<ConstraintInterface>, valid: bool, nullable: bool, groups: array<string, true>}>, classConstraints: list<ConstraintInterface>}>>|null */
+    private static ?\WeakMap $metadataByReflection = null;
+
     private readonly ?MessageTranslatorInterface $messageTranslator;
 
     private readonly ?PresenceCheckerInterface $presenceChecker;
 
     public function __construct(
-        private readonly ?ReflectionCache $reflection = null,
+        ?ReflectionCache $reflection = null,
         MessageTranslatorInterface|callable|null $translator = null,
         PresenceCheckerInterface|callable|null $presenceChecker = null,
     ) {
+        $this->reflection = $reflection ?? (self::$defaultReflection ??= new ReflectionCache());
         $this->messageTranslator = self::normalizeTranslator($translator);
         $this->presenceChecker = self::normalizePresenceChecker($presenceChecker);
     }
@@ -280,18 +287,34 @@ final class Validator
             return $this->metadata[$class];
         }
 
+        self::$metadataByReflection ??= new \WeakMap();
+        $cache = self::$metadataByReflection[$this->reflection] ?? [];
+
+        if (isset($cache[$class])) {
+            return $this->metadata[$class] = $cache[$class];
+        }
+
         $hierarchy = [];
-        $current = new ReflectionClass($class);
-        while ($current !== false) {
+        $current = $this->reflection->class($class);
+
+        while (true) {
             array_unshift($hierarchy, $current);
-            $current = $current->getParentClass();
+
+            if ($current->parent === null) {
+                break;
+            }
+
+            try {
+                $current = $this->reflection->class($current->parent);
+            } catch (\Throwable) {
+                break;
+            }
         }
 
         $properties = [];
         foreach ($hierarchy as $currentClass) {
-            $currentName = $currentClass->getName();
-            foreach ($currentClass->getProperties() as $reflection) {
-                if ($reflection->isStatic() || $reflection->getDeclaringClass()->getName() !== $currentName) {
+            foreach ($currentClass->properties as $property) {
+                if ($property->isStatic) {
                     continue;
                 }
 
@@ -300,8 +323,9 @@ final class Validator
                 $nullable = false;
                 $groups = [];
 
-                foreach ($reflection->getAttributes() as $attribute) {
-                    $attributeName = $attribute->getName();
+                foreach ($property->attributes as $attributeMetadata) {
+                    $attributeName = ltrim($attributeMetadata->name, '\\');
+
                     if ($attributeName === Valid::class) {
                         $valid = true;
 
@@ -315,7 +339,7 @@ final class Validator
                     }
 
                     if ($attributeName === Groups::class) {
-                        $instance = $attribute->newInstance();
+                        $instance = $attributeMetadata->instantiate();
                         if ($instance instanceof Groups) {
                             foreach ($instance->groups as $group) {
                                 $groups[$group] = true;
@@ -329,17 +353,22 @@ final class Validator
                         continue;
                     }
 
-                    $instance = $attribute->newInstance();
+                    $instance = $attributeMetadata->instantiate();
                     if ($instance instanceof ConstraintInterface) {
                         $constraints[] = $instance;
                     }
                 }
 
-                $name = $reflection->getName();
-                $declaring = $reflection->getDeclaringClass()->getName();
+                $name = $property->name;
+                $declaring = $property->declaringClass;
+
+                if (!class_exists($declaring)) {
+                    continue;
+                }
+
                 $properties[] = [
                     'name' => $name,
-                    'public' => $reflection->isPublic(),
+                    'public' => $property->isPublic,
                     'getter' => Closure::bind(
                         static function (object $object) use ($name): mixed {
                             return $object->$name ?? null;
@@ -356,14 +385,16 @@ final class Validator
         }
 
         $classConstraints = [];
-        $reflectionClass = new ReflectionClass($class);
-        foreach ($reflectionClass->getAttributes() as $attribute) {
-            $attributeName = $attribute->getName();
+        $classMetadata = $this->reflection->class($class);
+
+        foreach ($classMetadata->attributes as $attributeMetadata) {
+            $attributeName = ltrim($attributeMetadata->name, '\\');
+
             if (!class_exists($attributeName) || !is_a($attributeName, ConstraintInterface::class, true)) {
                 continue;
             }
 
-            $instance = $attribute->newInstance();
+            $instance = $attributeMetadata->instantiate();
             if ($instance instanceof ConstraintInterface) {
                 $classConstraints[] = $instance;
             }
@@ -373,6 +404,8 @@ final class Validator
             'properties' => $properties,
             'classConstraints' => $classConstraints,
         ];
+        $cache[$class] = $metadata;
+        self::$metadataByReflection[$this->reflection] = $cache;
         $this->metadata[$class] = $metadata;
 
         return $metadata;

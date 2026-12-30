@@ -22,7 +22,7 @@ use Renesans\Http\Message\StreamFactory;
 use SplFileInfo;
 use Throwable;
 
-final class LocalFilesystem implements FilesystemInterface
+final class LocalFilesystem implements FilesystemInterface, ExclusiveFilesystemInterface
 {
     private const MIME_CACHE_LIMIT = 1024;
 
@@ -170,6 +170,64 @@ final class LocalFilesystem implements FilesystemInterface
     public function writeStream(string $path, StreamInterface $stream, array $options = []): void
     {
         $this->put($path, $stream, $options);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    public function writeStreamExclusive(string $path, StreamInterface $stream, array $options = []): bool
+    {
+        $normalized = PathNormalizer::normalizeFile($path);
+        $full = $this->absolute($normalized);
+
+        if (file_exists($full) || is_link($full) || is_dir($full)) {
+            return false;
+        }
+
+        if (!$stream->isReadable()) {
+            throw new UnableToWriteFileException('Source stream is not readable');
+        }
+
+        $target = $this->resolveForWrite($path);
+        $mode = $this->resolveFileMode($options);
+        $handle = self::quietMixed(fn (): mixed => fopen($target, 'xb'));
+
+        if ($handle === false) {
+            if (file_exists($target) || is_link($target)) {
+                return false;
+            }
+
+            throw new UnableToWriteFileException('Unable to open file for exclusive write: ' . $path);
+        }
+
+        try {
+            $this->writeToHandle($handle, $stream);
+
+            if (!self::quietBool(fn (): bool => fflush($handle))) {
+                throw new UnableToWriteFileException('Unable to flush file for: ' . $path);
+            }
+
+            fclose($handle);
+            $handle = null;
+
+            if (!self::quietBool(fn (): bool => chmod($target, $mode))) {
+                throw new UnableToWriteFileException('Unable to set permissions for: ' . $path);
+            }
+
+            return true;
+        } catch (Throwable $exception) {
+            if (is_resource($handle)) {
+                fclose($handle);
+            }
+
+            self::quietBool(fn (): bool => unlink($target));
+
+            if ($exception instanceof FilesystemException) {
+                throw $exception;
+            }
+
+            throw new UnableToWriteFileException('Unable to write file: ' . $path, 0, $exception);
+        }
     }
 
     /**
@@ -812,5 +870,31 @@ final class LocalFilesystem implements FilesystemInterface
     private function finfo(): finfo
     {
         return $this->finfo ??= new finfo(FILEINFO_MIME_TYPE);
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+        }
     }
 }

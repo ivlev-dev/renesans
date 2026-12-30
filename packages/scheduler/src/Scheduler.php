@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Renesans\Scheduler;
 
 use Psr\Log\LoggerInterface;
+use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Exception\TimeoutException;
 use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -14,6 +17,8 @@ use Renesans\EventLoop\Timer;
 use Renesans\Scheduler\Exception\InvalidCronExpressionException;
 use Renesans\Scheduler\Exception\InvalidSchedulerException;
 
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
 use function Renesans\Coroutine\timeout;
 
 final class Scheduler
@@ -215,31 +220,6 @@ final class Scheduler
                 continue;
             }
 
-            try {
-                if (!$store->claimRun($task->name, $timestamp)) {
-                    $results[] = new TaskResult(
-                        $task->name,
-                        TaskStatus::Skipped,
-                        $timestamp,
-                        0.0,
-                    );
-                    continue;
-                }
-            } catch (\Throwable $error) {
-                $logger?->error('Scheduled task run claim failed', [
-                    'task' => $task->name,
-                    'exception' => $error,
-                ]);
-                $results[] = new TaskResult(
-                    $task->name,
-                    TaskStatus::Failed,
-                    $timestamp,
-                    0.0,
-                    $error,
-                );
-                continue;
-            }
-
             $owner = '';
             $locked = false;
 
@@ -274,11 +254,123 @@ final class Scheduler
                 }
             }
 
+            try {
+                if (!$store->claimRun($task->name, $timestamp)) {
+                    if ($locked) {
+                        try {
+                            $store->releaseLock($task->name, $owner);
+                        } catch (\Throwable $error) {
+                            $logger?->error('Scheduled task lock release failed', [
+                                'task' => $task->name,
+                                'exception' => $error,
+                            ]);
+                        }
+                    }
+
+                    $results[] = new TaskResult(
+                        $task->name,
+                        TaskStatus::Skipped,
+                        $timestamp,
+                        0.0,
+                    );
+                    continue;
+                }
+            } catch (\Throwable $error) {
+                if ($locked) {
+                    try {
+                        $store->releaseLock($task->name, $owner);
+                    } catch (\Throwable $releaseError) {
+                        $logger?->error('Scheduled task lock release failed', [
+                            'task' => $task->name,
+                            'exception' => $releaseError,
+                        ]);
+
+                        if ($logger === null) {
+                            \error_log(sprintf(
+                                'Scheduled task lock release failed for "%s": %s: %s',
+                                $task->name,
+                                $releaseError::class,
+                                $releaseError->getMessage(),
+                            ));
+                        }
+                    }
+                }
+
+                $logger?->error('Scheduled task run claim failed', [
+                    'task' => $task->name,
+                    'exception' => $error,
+                ]);
+                $results[] = new TaskResult(
+                    $task->name,
+                    TaskStatus::Failed,
+                    $timestamp,
+                    0.0,
+                    $error,
+                );
+                continue;
+            }
+
+            $renewCancellation = null;
+            $renewFuture = null;
+
+            if ($locked && $store instanceof SchedulerLockRenewalInterface && Coroutine::getCurrent() !== null) {
+                $renewCancellation = new CancellationSource();
+                $renewToken = $renewCancellation->getToken();
+                $interval = max(0.05, min($task->lockTtlSeconds / 3.0, 5.0));
+                $taskName = $task->name;
+                $lockTtl = $task->lockTtlSeconds;
+                $renewLogger = $logger;
+                $renewFuture = async(static function () use (
+                    $store,
+                    $taskName,
+                    $owner,
+                    $lockTtl,
+                    $interval,
+                    $renewToken,
+                    $renewLogger,
+                ): void {
+                    try {
+                        while (!$renewToken->isCancelled()) {
+                            delay($interval, $renewToken);
+
+                            if (!$store->renewLock($taskName, $owner, $lockTtl)) {
+                                return;
+                            }
+                        }
+                    } catch (OperationCancelledException) {
+                        $renewFuture = null;
+                    } catch (\Throwable $renewError) {
+                        $renewLogger?->error('Scheduled task lock renewal failed', [
+                            'task' => $taskName,
+                            'exception' => $renewError,
+                        ]);
+
+                        if ($renewLogger === null) {
+                            \error_log(sprintf(
+                                'Scheduled task lock renewal failed for "%s": %s: %s',
+                                $taskName,
+                                $renewError::class,
+                                $renewError->getMessage(),
+                            ));
+                        }
+                    }
+                });
+            }
+
             $start = \hrtime(true);
 
             try {
                 $this->invoke($task, $taskTimeoutSeconds);
                 $duration = (\hrtime(true) - $start) / 1_000_000_000;
+
+                if ($taskTimeoutSeconds !== null && $duration > $taskTimeoutSeconds) {
+                    throw new TimeoutException(\sprintf(
+                        "Scheduled task '%s' timed out after %.3f seconds",
+                        $task->name,
+                        $taskTimeoutSeconds,
+                    ));
+                }
+
                 $results[] = new TaskResult(
                     $task->name,
                     TaskStatus::Success,
@@ -299,6 +391,48 @@ final class Scheduler
                     $error,
                 );
             } finally {
+                if ($renewCancellation !== null) {
+                    try {
+                        $renewCancellation->cancel();
+                    } catch (\Throwable $cancelError) {
+                        $logger?->error('Scheduled task lock renewal cancellation failed', [
+                            'task' => $task->name,
+                            'exception' => $cancelError,
+                        ]);
+
+                        if ($logger === null) {
+                            \error_log(sprintf(
+                                'Scheduled task lock renewal cancellation failed for "%s": %s: %s',
+                                $task->name,
+                                $cancelError::class,
+                                $cancelError->getMessage(),
+                            ));
+                        }
+                    }
+                }
+
+                if ($renewFuture instanceof Future) {
+                    try {
+                        $renewFuture->await();
+                    } catch (OperationCancelledException) {
+                        $renewFuture = null;
+                    } catch (\Throwable $renewError) {
+                        $logger?->error('Scheduled task lock renewal failed', [
+                            'task' => $task->name,
+                            'exception' => $renewError,
+                        ]);
+
+                        if ($logger === null) {
+                            \error_log(sprintf(
+                                'Scheduled task lock renewal failed for "%s": %s: %s',
+                                $task->name,
+                                $renewError::class,
+                                $renewError->getMessage(),
+                            ));
+                        }
+                    }
+                }
+
                 if ($locked) {
                     try {
                         $store->releaseLock($task->name, $owner);

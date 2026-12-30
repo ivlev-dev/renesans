@@ -213,4 +213,159 @@ final class UploadedFileTest extends TestCase
         $this->expectException(RuntimeException::class);
         $file->moveTo($this->tempDir . '/no-such-dir/target.txt');
     }
+
+    #[Test]
+    public function moveToFromStreamHandlesShortReads(): void
+    {
+        $stream = new ShortReadStream('stream-data-with-short-reads');
+        $file = new UploadedFile($stream, \strlen('stream-data-with-short-reads'), UPLOAD_ERR_OK);
+        $target = $this->tempDir . '/short-read-target.txt';
+        $file->moveTo($target);
+
+        self::assertSame('stream-data-with-short-reads', file_get_contents($target));
+    }
+
+    #[Test]
+    public function moveToFromStreamCompletesPartialWrites(): void
+    {
+        if (!\in_array('renesans-partial-write', \stream_get_wrappers(), true)) {
+            \stream_wrapper_register('renesans-partial-write', PartialWriteWrapper::class);
+        }
+
+        PartialWriteWrapper::$written = '';
+        $stream = new Stream('partial-write-payload');
+        $file = new UploadedFile($stream, \strlen('partial-write-payload'), UPLOAD_ERR_OK);
+        $file->moveTo('renesans-partial-write://target');
+
+        self::assertSame('partial-write-payload', PartialWriteWrapper::$written);
+    }
+}
+
+final class ShortReadStream implements StreamInterface
+{
+    private int $position = 0;
+
+    private bool $closed = false;
+
+    public function __construct(private readonly string $content)
+    {
+    }
+
+    public function __toString(): string
+    {
+        return $this->content;
+    }
+
+    public function close(): void
+    {
+        $this->closed = true;
+    }
+
+    public function detach()
+    {
+        $this->close();
+
+        return null;
+    }
+
+    public function getSize(): int
+    {
+        return \strlen($this->content);
+    }
+
+    public function tell(): int
+    {
+        return $this->position;
+    }
+
+    public function eof(): bool
+    {
+        return $this->position >= \strlen($this->content);
+    }
+
+    public function isSeekable(): bool
+    {
+        return true;
+    }
+
+    public function seek(int $offset, int $whence = \SEEK_SET): void
+    {
+        $this->position = $offset;
+    }
+
+    public function rewind(): void
+    {
+        $this->position = 0;
+    }
+
+    public function isWritable(): bool
+    {
+        return false;
+    }
+
+    public function write(string $string): int
+    {
+        throw new RuntimeException('Not writable');
+    }
+
+    public function isReadable(): bool
+    {
+        return !$this->closed;
+    }
+
+    public function read(int $length): string
+    {
+        $take = \min(2, $length);
+        $chunk = \substr($this->content, $this->position, $take);
+        $this->position += \strlen($chunk);
+
+        return $chunk;
+    }
+
+    public function getContents(): string
+    {
+        $chunk = \substr($this->content, $this->position);
+        $this->position = \strlen($this->content);
+
+        return $chunk;
+    }
+
+    public function getMetadata(?string $key = null)
+    {
+        return $key === null ? [] : null;
+    }
+}
+
+final class PartialWriteWrapper
+{
+    public static string $written = '';
+
+    /** @var resource|null */
+    public $context;
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        self::$written .= \substr($data, 0, 1);
+
+        return \min(1, \strlen($data));
+    }
+
+    public function stream_close(): void
+    {
+    }
+
+    public function stream_eof(): bool
+    {
+        return true;
+    }
+
+    public function stream_flush(): bool
+    {
+        return true;
+    }
 }

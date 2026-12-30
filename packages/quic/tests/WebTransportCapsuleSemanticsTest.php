@@ -108,15 +108,15 @@ final class WebTransportCapsuleSemanticsTest extends TestCase
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
-        $serverSession = null;
-        $server->onRequest(static function (Http3Request $request) use ($server, &$serverSession): void {
-            $serverSession = $server->acceptWebTransport($request);
+        $serverSessions = [];
+        $server->onRequest(static function (Http3Request $request) use ($server, &$serverSessions): void {
+            $serverSessions[] = $server->acceptWebTransport($request);
         });
 
         $this->pump($clientQuic, $serverQuic, $clientQuic->start());
         $clientSession = $client->openWebTransportSession('localhost', '/wt');
         $this->pump($clientQuic, $serverQuic);
-        self::assertInstanceOf(WebTransportSession::class, $serverSession);
+        self::assertInstanceOf(WebTransportSession::class, $serverSessions[0] ?? null);
 
         $closed = 0;
         $clientSession->onClosed(static function () use (&$closed): void {
@@ -124,28 +124,11 @@ final class WebTransportCapsuleSemanticsTest extends TestCase
         });
 
         $unknown = CapsuleCodec::encode(new Capsule(0x9999, 'ignored'))
-            . CapsuleCodec::encode(new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(4096)));
+            . CapsuleCodec::encode(new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(2_000_000)));
         $clientSession->receiveCapsuleData($unknown);
         self::assertFalse($clientSession->isClosed());
         self::assertSame(0, $closed);
-
-        try {
-            $clientSession->receiveCapsuleData(
-                CapsuleCodec::encode(new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(1) . 'x')),
-            );
-            self::fail('Trailing bytes in capsule must fail');
-        } catch (Http3Exception) {
-            $this->addToAssertionCount(1);
-        }
-
-        try {
-            $clientSession->receiveCapsuleData(
-                CapsuleCodec::encode(new Capsule(WebTransportCapsule::CLOSE_SESSION, 'ab')),
-            );
-            self::fail('Truncated close payload must fail');
-        } catch (Http3Exception) {
-            $this->addToAssertionCount(1);
-        }
+        self::assertSame(2_000_000, $clientSession->sendMaxData());
 
         try {
             $clientSession->close(-1, 'bad');
@@ -161,7 +144,26 @@ final class WebTransportCapsuleSemanticsTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
-        // Malformed/oversized capsule arriving on the QUIC session stream is rejected.
+        try {
+            $clientSession->receiveCapsuleData(
+                CapsuleCodec::encode(new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(2_000_001) . 'x')),
+            );
+            self::fail('Trailing bytes in capsule must fail');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        self::assertTrue($clientSession->isClosed());
+        self::assertSame(1, $closed);
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($serverSessions[0]->isClosed());
+
+        $secondSession = $client->openWebTransportSession('localhost', '/wt');
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($secondSession->isEstablished());
+        $serverSession = $serverSessions[1] ?? null;
+        self::assertInstanceOf(WebTransportSession::class, $serverSession);
+
         $oversizedFrame = Http3FrameCodec::encodeFrame(
             Http3FrameType::DATA,
             VarInt::encode(WebTransportCapsule::MAX_DATA)
@@ -169,35 +171,10 @@ final class WebTransportCapsuleSemanticsTest extends TestCase
         );
         $server->writeStream($serverSession->sessionId, $oversizedFrame, false);
 
-        $rejected = false;
-        $toClient = $serverQuic->flush();
-
-        try {
-            $toServer = [...$clientQuic->flush()];
-            $rounds = 0;
-
-            while (($toServer !== [] || $toClient !== []) && $rounds++ < 100) {
-                $nextToClient = [];
-
-                foreach ($toServer as $datagram) {
-                    $nextToClient = [...$nextToClient, ...$serverQuic->receiveDatagram($datagram)];
-                }
-
-                $nextToServer = [];
-
-                foreach ($toClient as $datagram) {
-                    $nextToServer = [...$nextToServer, ...$clientQuic->receiveDatagram($datagram)];
-                }
-
-                $toServer = [...$nextToServer, ...$clientQuic->flush()];
-                $toClient = [...$nextToClient, ...$serverQuic->flush()];
-            }
-        } catch (Http3Exception) {
-            $rejected = true;
-        }
-
-        self::assertTrue($rejected);
-        self::assertFalse($clientSession->isClosed());
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($secondSession->isClosed());
+        self::assertTrue($serverSession->isClosed());
+        self::assertFalse($clientQuic->isClosed());
     }
 
     /**

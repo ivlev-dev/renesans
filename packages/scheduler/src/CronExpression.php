@@ -202,14 +202,45 @@ final class CronExpression
             }
 
             $date = \gmdate('Y-m-d', $dayTs);
-            $dayAnchor = new \DateTimeImmutable($date . ' 00:00:00', $tz);
+            $dayAnchor = null;
             $minimumWallMinute = null;
+            $offsets = [0];
 
-            if ($date === $firstDate && $dayAnchor->getOffset() === $dayAnchor->setTime(23, 59, 0)->getOffset()) {
+            if ($tz->getName() !== 'UTC') {
+                $dayAnchor = new \DateTimeImmutable($date . ' 00:00:00', $tz);
+                $dayStartOffset = $dayAnchor->getOffset();
+                $dayEndOffset = $dayAnchor->setTime(23, 59, 59)->getOffset();
+                $offsets = [$dayStartOffset];
+
+                if ($dayEndOffset !== $dayStartOffset || $dayAnchor->modify('+1 day')->getOffset() !== $dayStartOffset) {
+                    $dayStartTs = $dayAnchor->getTimestamp();
+                    $transitions = $tz->getTransitions($dayStartTs - 3600, $dayStartTs + 90000);
+
+                    $offsets = [];
+
+                    foreach ($transitions as $transition) {
+                        $offsets[$transition['offset']] = $transition['offset'];
+                    }
+
+                    $offsets = $offsets === [] ? [$dayStartOffset] : \array_values($offsets);
+                }
+
+                if ($date === $firstDate && $dayEndOffset === $dayStartOffset) {
+                    $minimumWallMinute = $firstWallMinute;
+                }
+            } elseif ($date === $firstDate) {
                 $minimumWallMinute = $firstWallMinute;
             }
 
-            $best = $this->findCandidateOnDay($dayAnchor, $date, $minimumWallMinute, $firstCandidateTs, $startTs);
+            $best = $this->findCandidateOnDay(
+                $dayTs,
+                $date,
+                $tz,
+                $offsets,
+                $minimumWallMinute,
+                $firstCandidateTs,
+                $startTs,
+            );
 
             if ($best !== null) {
                 return $best->setTimezone($tz);
@@ -226,41 +257,70 @@ final class CronExpression
         return $this->nextRunAfter($timestamp, $timezone)->getTimestamp();
     }
 
+    /**
+     * @param list<int> $offsets
+     */
+    /**
+     * @param list<int> $offsets
+     */
     private function findCandidateOnDay(
-        \DateTimeImmutable $dayAnchor,
+        int $dayTs,
         string $date,
+        \DateTimeZone $tz,
+        array $offsets,
         ?int $minimumWallMinute,
         int $firstCandidateTs,
         int $startTs,
     ): ?\DateTimeImmutable {
+        $bestTs = null;
+        $singleOffset = \count($offsets) === 1;
+
         foreach ($this->hours as $hour) {
             foreach ($this->minutes as $minute) {
-                if ($minimumWallMinute !== null && $hour * 60 + $minute < $minimumWallMinute) {
+                $wallMinute = $hour * 60 + $minute;
+
+                if ($minimumWallMinute !== null && $wallMinute < $minimumWallMinute) {
                     continue;
                 }
 
-                $candidate = $dayAnchor->setTime($hour, $minute, 0);
-                $expected = \sprintf('%s %02d:%02d', $date, $hour, $minute);
+                $expected = $singleOffset ? '' : \sprintf('%s %02d:%02d', $date, $hour, $minute);
+                $wallTs = $dayTs + $wallMinute * 60;
 
-                if ($candidate->format('Y-m-d H:i') !== $expected) {
-                    continue;
+                foreach ($offsets as $offset) {
+                    $candidateTs = $wallTs - $offset;
+
+                    if ($candidateTs < $firstCandidateTs || $candidateTs <= $startTs) {
+                        continue;
+                    }
+
+                    if ($bestTs !== null && $candidateTs >= $bestTs) {
+                        continue;
+                    }
+
+                    if ($singleOffset) {
+                        return (new \DateTimeImmutable('@' . $candidateTs))->setTimezone($tz);
+                    }
+
+                    $candidate = (new \DateTimeImmutable('@' . $candidateTs))->setTimezone($tz);
+
+                    if ($candidate->format('Y-m-d H:i') !== $expected) {
+                        continue;
+                    }
+
+                    if (!$this->matchesDateTime($candidate)) {
+                        continue;
+                    }
+
+                    $bestTs = $candidateTs;
                 }
-
-                $candidateTs = $candidate->getTimestamp();
-
-                if ($candidateTs < $firstCandidateTs || $candidateTs <= $startTs) {
-                    continue;
-                }
-
-                if (!$this->matchesDateTime($candidate)) {
-                    continue;
-                }
-
-                return $candidate;
             }
         }
 
-        return null;
+        if ($bestTs === null) {
+            return null;
+        }
+
+        return (new \DateTimeImmutable('@' . $bestTs))->setTimezone($tz);
     }
 
     private function matchesDateTime(\DateTimeInterface $dateTime): bool

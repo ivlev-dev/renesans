@@ -6,11 +6,10 @@ namespace Renesans\Http\Client;
 
 use Closure;
 use InvalidArgumentException;
+use Renesans\Http\Client\Internal\HeaderValidator;
 
 final class HttpClientOptions
 {
-    private const TOKEN_PATTERN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/';
-
     /** @var list<array{name: string, values: list<string>}> */
     private readonly array $normalizedDefaultHeaders;
 
@@ -27,9 +26,13 @@ final class HttpClientOptions
      */
     public readonly ?Closure $addressFilter;
 
+    /** @var list<string> */
+    public readonly array $sensitiveHeaders;
+
     /**
      * @param array<string, string|list<string>> $defaultHeaders
      * @param (callable(string): bool)|null $addressFilter
+     * @param array<array-key, mixed>|null $sensitiveHeaders
      */
     public function __construct(
         public readonly float $connectTimeout = 5.0,
@@ -63,8 +66,25 @@ final class HttpClientOptions
         public readonly ?string $dnsNameserver = null,
         public readonly float $dnsTimeout = 2.0,
         ?callable $addressFilter = null,
+        ?array $sensitiveHeaders = null,
     ) {
         $this->addressFilter = $addressFilter === null ? null : Closure::fromCallable($addressFilter);
+        $sensitive = $sensitiveHeaders ?? ['Authorization', 'Proxy-Authorization', 'Cookie'];
+        $normalizedSensitive = [];
+
+        foreach ($sensitive as $name) {
+            if (!is_string($name) || !HeaderValidator::isToken($name)) {
+                throw new InvalidArgumentException('Invalid sensitive header name');
+            }
+
+            $lower = strtolower($name);
+
+            if (!in_array($lower, $normalizedSensitive, true)) {
+                $normalizedSensitive[] = $lower;
+            }
+        }
+
+        $this->sensitiveHeaders = $normalizedSensitive;
 
         self::validateTimeout($this->connectTimeout, 'Connect timeout');
         self::validateTimeout($this->requestTimeout, 'Request timeout');
@@ -107,8 +127,8 @@ final class HttpClientOptions
             throw new InvalidArgumentException('Response buffer threshold must not be negative');
         }
 
-        if ($this->userAgent !== null && strcspn($this->userAgent, "\r\n") !== strlen($this->userAgent)) {
-            throw new InvalidArgumentException('User-Agent must not contain CR or LF characters');
+        if ($this->userAgent !== null && !HeaderValidator::isValidValue($this->userAgent)) {
+            throw new InvalidArgumentException('User-Agent must not contain control characters');
         }
 
         if ($this->acceptEncoding !== null) {
@@ -170,6 +190,7 @@ final class HttpClientOptions
             dnsNameserver: $this->dnsNameserver,
             dnsTimeout: $this->dnsTimeout,
             addressFilter: $this->addressFilter,
+            sensitiveHeaders: $this->sensitiveHeaders,
         );
     }
 
@@ -212,6 +233,7 @@ final class HttpClientOptions
             dnsNameserver: $this->dnsNameserver,
             dnsTimeout: $this->dnsTimeout,
             addressFilter: $addressFilter,
+            sensitiveHeaders: $this->sensitiveHeaders,
         );
     }
 
@@ -241,7 +263,7 @@ final class HttpClientOptions
 
     private static function validateHeaderName(mixed $name): void
     {
-        if (!is_string($name) || $name === '' || preg_match(self::TOKEN_PATTERN, $name) !== 1) {
+        if (!is_string($name) || !HeaderValidator::isToken($name)) {
             throw new InvalidArgumentException('Invalid default header name');
         }
     }
@@ -269,15 +291,15 @@ final class HttpClientOptions
 
     private static function validateHeaderValueString(string $value, string $name): void
     {
-        if (strcspn($value, "\r\n") !== strlen($value)) {
-            throw new InvalidArgumentException('Default header value must not contain CR or LF characters: ' . $name);
+        if (!HeaderValidator::isValidValue($value)) {
+            throw new InvalidArgumentException('Default header value must not contain control characters: ' . $name);
         }
     }
 
     private static function validateAcceptEncoding(string $value): void
     {
-        if (strcspn($value, "\r\n") !== strlen($value)) {
-            throw new InvalidArgumentException('Accept-Encoding must not contain CR or LF characters');
+        if (!HeaderValidator::isValidValue($value)) {
+            throw new InvalidArgumentException('Accept-Encoding must not contain control characters');
         }
 
         if ($value === '') {
@@ -295,7 +317,7 @@ final class HttpClientOptions
             $codingSegment = array_shift($segments);
             $coding = trim($codingSegment, " \t");
 
-            if ($coding === '' || preg_match(self::TOKEN_PATTERN, $coding) !== 1) {
+            if (!HeaderValidator::isToken($coding)) {
                 throw new InvalidArgumentException('Invalid Accept-Encoding value');
             }
 
@@ -310,7 +332,7 @@ final class HttpClientOptions
                 $name = trim(substr($segment, 0, $equals), " \t");
                 $parameter = trim(substr($segment, $equals + 1), " \t");
 
-                if ($name === '' || preg_match(self::TOKEN_PATTERN, $name) !== 1 || $parameter === '') {
+                if (!HeaderValidator::isToken($name) || $parameter === '') {
                     throw new InvalidArgumentException('Invalid Accept-Encoding value');
                 }
 
@@ -318,7 +340,7 @@ final class HttpClientOptions
                     if (preg_match('/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/', $parameter) !== 1) {
                         throw new InvalidArgumentException('Invalid Accept-Encoding quality value');
                     }
-                } elseif (preg_match(self::TOKEN_PATTERN, $parameter) !== 1) {
+                } elseif (!HeaderValidator::isToken($parameter)) {
                     throw new InvalidArgumentException('Invalid Accept-Encoding value');
                 }
             }

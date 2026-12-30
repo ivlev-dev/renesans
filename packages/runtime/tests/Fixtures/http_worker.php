@@ -47,4 +47,11 @@ $server->setHandler(static function (ServerRequestInterface $request): ResponseI
 
 $graceful = getenv('TEST_GRACEFUL_TIMEOUT');
 $worker = new HttpServerWorker($server, $loop, is_string($graceful) ? (float) $graceful : 5.0);
+$worker->start();
+$readyFile = getenv('RENESANS_READY_FILE');
+
+if (is_string($readyFile) && $readyFile !== '') {
+    file_put_contents($readyFile, 'READY');
+}
+
 $worker->run();

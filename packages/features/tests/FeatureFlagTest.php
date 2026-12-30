@@ -58,15 +58,19 @@ final class FeatureFlagTest extends TestCase
     public function itRejectsInvalidConstructionValues(): void
     {
         $cases = [
-            static fn () => new FeatureFlag(''),
-            static fn () => new FeatureFlag('   '),
-            static fn () => new FeatureFlag('x', true, null, -1),
-            static fn () => new FeatureFlag('x', true, null, 101),
-            static fn () => new FeatureFlag('x', true, null, 100, ['a' => 50]),
-            static fn () => new FeatureFlag('x', true, null, 100, ['a' => -10, 'b' => 110]),
-            static fn () => new FeatureFlag('x', true, null, 100, ['' => 100]),
-            static fn () => new FeatureFlag('x', true, null, 100, [], ['']),
-            static fn () => new FeatureFlag('x', true, null, 100, [], [], ['']),
+            static fn () => self::createFlag(['']),
+            static fn () => self::createFlag(['   ']),
+            static fn () => self::createFlag(['x', true, null, -1]),
+            static fn () => self::createFlag(['x', true, null, 101]),
+            static fn () => self::createFlag(['x', true, null, 100, ['a' => 50]]),
+            static fn () => self::createFlag(['x', true, null, 100, ['a' => -10, 'b' => 110]]),
+            static fn () => self::createFlag(['x', true, null, 100, ['' => 100]]),
+            static fn () => self::createFlag(['x', true, null, 100, [], ['']]),
+            static fn () => self::createFlag(['x', true, null, 100, [], [], ['']]),
+            static fn () => self::createFlag(['x', true, null, 100, ['a' => '100']]),
+            static fn () => self::createFlag(['x', true, null, 100, ['a' => 50.0, 'b' => 50.0]]),
+            static fn () => self::createFlag(['x', true, null, 100, [], [123]]),
+            static fn () => self::createFlag(['x', true, null, 100, [], [], [null]]),
         ];
 
         foreach ($cases as $case) {
@@ -77,6 +81,16 @@ final class FeatureFlagTest extends TestCase
                 self::addToAssertionCount(1);
             }
         }
+    }
+
+    /**
+     * @param list<mixed> $arguments
+     */
+    private static function createFlag(array $arguments): FeatureFlag
+    {
+        $flag = (new \ReflectionClass(FeatureFlag::class))->newInstanceArgs($arguments);
+
+        return $flag;
     }
 
     #[Test]

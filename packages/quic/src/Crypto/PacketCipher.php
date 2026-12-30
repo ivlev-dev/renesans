@@ -63,6 +63,22 @@ final class PacketCipher
         bool $isLong,
         PacketKeys $keys,
     ): string {
+        if ($packetNumber < 0 || $packetNumber > PacketNumber::MAX) {
+            throw new InvalidArgumentException('Packet number is out of range');
+        }
+
+        if ($packetNumberLength < 1 || $packetNumberLength > 4) {
+            throw new InvalidArgumentException('Packet number length must be between 1 and 4 bytes');
+        }
+
+        if ($headerBytes === '' || \strlen($headerBytes) < $packetNumberLength) {
+            throw new InvalidArgumentException('QUIC header is shorter than the packet number field');
+        }
+
+        if ((ord($headerBytes[0]) & 0x40) === 0) {
+            throw new InvalidArgumentException('QUIC fixed bit must be set');
+        }
+
         $nonce = self::buildNonce($keys->iv, $packetNumber);
         $tag = '';
         $ciphertext = \openssl_encrypt(
@@ -87,18 +103,24 @@ final class PacketCipher
         }
 
         $ciphertext .= $tag;
-        $bytes = $headerBytes . $ciphertext;
-        $sample = \substr($bytes, $packetNumberOffset + 4, self::SAMPLE_LENGTH);
+        $sample = \substr($ciphertext, 4 - $packetNumberLength, self::SAMPLE_LENGTH);
         $mask = self::headerMaskUnchecked($sample, $keys->hpKey);
+        $protectedHeader = self::applyHeaderProtection(
+            $headerBytes,
+            $packetNumberOffset,
+            $packetNumberLength,
+            $mask,
+            $isLong,
+        );
 
-        return self::applyHeaderProtection($bytes, $packetNumberOffset, $packetNumberLength, $mask, $isLong);
+        return $protectedHeader . $ciphertext;
     }
 
     /**
      * Fast path for QuicConnection: validates/decrypts a packet without building
      * destination/token metadata and optional Packet objects.
      *
-     * @return array{payload: string, packetNumber: int, sourceConnectionId: ?ConnectionId}
+     * @return array{payload: string, packetNumber: int, sourceConnectionId: ?ConnectionId, keyPhase: bool, reservedBits: int}
      */
     public static function openRaw(
         string $protectedPacket,
@@ -162,6 +184,8 @@ final class PacketCipher
             'payload' => $plaintext,
             'packetNumber' => $packetNumber,
             'sourceConnectionId' => $sourceConnectionId,
+            'keyPhase' => !$isLong && ($unprotectedFirst & 0x04) !== 0,
+            'reservedBits' => $isLong ? (($unprotectedFirst >> 2) & 0x03) : (($unprotectedFirst >> 3) & 0x03),
         ];
     }
 
@@ -447,6 +471,14 @@ final class PacketCipher
 
         if ($plaintext === false) {
             throw new QuicException('QUIC packet authentication failed');
+        }
+
+        if (($first & 0x40) === 0) {
+            throw new QuicException('QUIC fixed bit is not set', 0x0A);
+        }
+
+        if (($isLong && ($first & 0x0C) !== 0) || (!$isLong && ($first & 0x18) !== 0)) {
+            throw new QuicException('QUIC reserved bits must be zero', 0x0A);
         }
 
         return $plaintext;

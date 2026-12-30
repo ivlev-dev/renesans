@@ -42,7 +42,6 @@ use Renesans\Http\Client\Internal\TimeoutManager;
 use Renesans\Http\Client\Internal\TransportException;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
-use Time\Duration;
 
 use function Renesans\Coroutine\await;
 
@@ -85,7 +84,7 @@ final class HttpClient implements ClientInterface
         $this->options = $options ?? new HttpClientOptions();
         $this->loop = $loop ?? Loop::get();
         $this->pool = new ConnectionPool($this->options, $this->loop);
-        $this->http2Pool = new Http2ConnectionPool($this->options);
+        $this->http2Pool = new Http2ConnectionPool($this->options, $this->loop, $this->onHttp2PoolDiscard(...));
         $this->resolver = new HostResolver($this->options, $this->loop);
         $this->timeouts = new TimeoutManager($this->loop);
         $this->reader = new Http1ResponseReader($this->options);
@@ -164,7 +163,7 @@ final class HttpClient implements ClientInterface
         $this->http2Slots[spl_object_id($connection)] = ['connection' => $connection, 'origin' => $origin];
     }
 
-    private function discardHttp2(Origin $origin, Http2Connection $connection): void
+    private function onHttp2PoolDiscard(Origin $origin, Http2Connection $connection): void
     {
         $id = spl_object_id($connection);
 
@@ -173,16 +172,27 @@ final class HttpClient implements ClientInterface
             unset($this->http2Slots[$id]);
             $this->pool->releaseReservation($entry['origin']);
         }
+    }
 
+    private function discardHttp2(Origin $origin, Http2Connection $connection): void
+    {
         $this->http2Pool->discard($origin, $connection);
+    }
+
+    private function releaseHttp2AfterError(Origin $origin, Http2Connection $connection): void
+    {
+        if ($connection->isClosed() || ($connection->isClosedToNew() && $connection->getActiveStreamCount() === 0)) {
+            $this->discardHttp2($origin, $connection);
+        }
     }
 
     private function reconcileHttp2Slots(): void
     {
-        foreach ($this->http2Slots as $id => $entry) {
+        $slots = $this->http2Slots;
+
+        foreach ($slots as $entry) {
             if ($entry['connection']->isClosed()) {
-                unset($this->http2Slots[$id]);
-                $this->pool->releaseReservation($entry['origin']);
+                $this->discardHttp2($entry['origin'], $entry['connection']);
             }
         }
     }
@@ -214,10 +224,8 @@ final class HttpClient implements ClientInterface
             throw new HttpClientException('Synchronous HTTP client queue is full');
         }
 
-        $tick = Duration::fromMicroseconds(50);
-
         while (!$result->isDone()) {
-            $this->loop->runOnce($tick);
+            $this->loop->runOnce();
 
             if (!$result->isDone() && $this->loop->isIdle()) {
                 throw new HttpClientException('Event loop became idle before HTTP request completed');
@@ -244,6 +252,8 @@ final class HttpClient implements ClientInterface
             } catch (\Throwable $error) {
                 $this->syncResult->fail($error);
             }
+
+            $this->loop->stop();
         }
     }
 
@@ -256,6 +266,7 @@ final class HttpClient implements ClientInterface
         $currentRequest = $request;
         $body = RequestBody::fromRequest($request, $this->options);
         $redirects = 0;
+        $suppressedHeaders = [];
 
         while (true) {
             $uri = $currentRequest->getUri();
@@ -274,7 +285,7 @@ final class HttpClient implements ClientInterface
             }
 
             $origin = Origin::fromUri($uri);
-            $response = $this->sendOnce($currentRequest, $body, $origin, $deadline);
+            $response = $this->sendOnce($currentRequest, $body, $origin, $deadline, array_keys($suppressedHeaders));
 
             if (!$this->options->followRedirects) {
                 return $response;
@@ -339,10 +350,10 @@ final class HttpClient implements ClientInterface
             }
 
             if (!$oldOrigin->equals($newOrigin)) {
-                $newRequest = $newRequest
-                    ->withoutHeader('Authorization')
-                    ->withoutHeader('Proxy-Authorization')
-                    ->withoutHeader('Cookie');
+                foreach ($this->options->sensitiveHeaders as $sensitiveName) {
+                    $suppressedHeaders[$sensitiveName] = true;
+                    $newRequest = $newRequest->withoutHeader($sensitiveName);
+                }
             }
 
             $currentRequest = $newRequest;
@@ -350,29 +361,36 @@ final class HttpClient implements ClientInterface
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function sendOnce(
         RequestInterface $request,
         RequestBody $body,
         Origin $origin,
         ?int $deadline,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
         if ($origin->scheme === 'http' && $this->options->http2) {
             if ($this->options->h2c) {
-                return $this->sendHttp2Cleartext($request, $body, $origin, $deadline);
+                return $this->sendHttp2Cleartext($request, $body, $origin, $deadline, $suppressedHeaders);
             }
 
             if ($this->options->h2cUpgrade) {
-                return $this->sendH2cUpgrade($request, $body, $origin, $deadline);
+                return $this->sendH2cUpgrade($request, $body, $origin, $deadline, $suppressedHeaders);
             }
         }
 
         if ($origin->scheme === 'https' && $this->options->http2) {
-            return $this->sendHttps($request, $body, $origin, $deadline);
+            return $this->sendHttps($request, $body, $origin, $deadline, $suppressedHeaders);
         }
 
-        return $this->sendHttp1Once($request, $body, $origin, $deadline);
+        return $this->sendHttp1Once($request, $body, $origin, $deadline, null, false, $suppressedHeaders);
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function sendHttp1Once(
         RequestInterface $request,
         RequestBody $body,
@@ -380,10 +398,18 @@ final class HttpClient implements ClientInterface
         ?int $deadline,
         ?Connection $presetConnection = null,
         bool $presetReused = false,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
         $length = $body->getLength();
         $chunked = $length === null;
-        $serialized = RequestSerializer::buildHead($request, $this->options, $length, $chunked, origin: $origin);
+        $serialized = RequestSerializer::buildHead(
+            $request,
+            $this->options,
+            $length,
+            $chunked,
+            origin: $origin,
+            suppressedHeaders: $suppressedHeaders,
+        );
         $method = strtoupper($request->getMethod());
         $retried = false;
         $provided = $presetConnection;
@@ -496,11 +522,15 @@ final class HttpClient implements ClientInterface
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function sendHttps(
         RequestInterface $request,
         RequestBody $body,
         Origin $origin,
         ?int $deadline,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
         $method = strtoupper($request->getMethod());
         $retried = false;
@@ -511,9 +541,9 @@ final class HttpClient implements ClientInterface
 
             if ($h2 !== null) {
                 try {
-                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline, $suppressedHeaders);
                 } catch (TransportException $error) {
-                    $this->discardHttp2($origin, $h2);
+                    $this->releaseHttp2AfterError($origin, $h2);
 
                     if (
                         !$retried
@@ -528,7 +558,7 @@ final class HttpClient implements ClientInterface
 
                     throw $this->mapTransportException($error, $request);
                 } catch (ProtocolException $error) {
-                    $this->discardHttp2($origin, $h2);
+                    $this->releaseHttp2AfterError($origin, $h2);
 
                     throw new HttpClientException($error->getMessage(), 0, $error);
                 }
@@ -537,7 +567,7 @@ final class HttpClient implements ClientInterface
             $connection = $this->pool->acquire($origin);
 
             if ($connection !== null) {
-                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true, $suppressedHeaders);
             }
 
             $key = $origin->getKey();
@@ -607,6 +637,7 @@ final class HttpClient implements ClientInterface
                             $this->loop,
                             $this->dispatchPush(...),
                             $origin,
+                            $this->timeouts,
                         );
                         $h2->start($connectDeadline);
                         $this->registerHttp2($origin, $h2);
@@ -642,27 +673,39 @@ final class HttpClient implements ClientInterface
 
             if ($h2 !== null) {
                 try {
-                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline, $suppressedHeaders);
                 } catch (TransportException $error) {
-                    $this->discardHttp2($origin, $h2);
+                    $this->releaseHttp2AfterError($origin, $h2);
 
                     throw $this->mapTransportException($error, $request);
                 } catch (ProtocolException $error) {
-                    $this->discardHttp2($origin, $h2);
+                    $this->releaseHttp2AfterError($origin, $h2);
 
                     throw new HttpClientException($error->getMessage(), 0, $error);
                 }
             }
 
-            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, $reusedConnection);
+            return $this->sendHttp1Once(
+                $request,
+                $body,
+                $origin,
+                $deadline,
+                $connection,
+                $reusedConnection,
+                $suppressedHeaders,
+            );
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function sendHttp2Cleartext(
         RequestInterface $request,
         RequestBody $body,
         Origin $origin,
         ?int $deadline,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
         $method = strtoupper($request->getMethod());
         $retried = false;
@@ -730,6 +773,7 @@ final class HttpClient implements ClientInterface
                         $this->loop,
                         $this->dispatchPush(...),
                         $origin,
+                        $this->timeouts,
                     );
                     $h2->start($connectDeadline);
                     $this->registerHttp2($origin, $h2);
@@ -760,9 +804,9 @@ final class HttpClient implements ClientInterface
             }
 
             try {
-                return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline, $suppressedHeaders);
             } catch (TransportException $error) {
-                $this->discardHttp2($origin, $h2);
+                $this->releaseHttp2AfterError($origin, $h2);
 
                 if (
                     $isReused
@@ -778,24 +822,36 @@ final class HttpClient implements ClientInterface
 
                 throw $this->mapTransportException($error, $request);
             } catch (ProtocolException $error) {
-                $this->discardHttp2($origin, $h2);
+                $this->releaseHttp2AfterError($origin, $h2);
 
                 throw new HttpClientException($error->getMessage(), 0, $error);
             }
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function sendH2cUpgrade(
         RequestInterface $request,
         RequestBody $body,
         Origin $origin,
         ?int $deadline,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
         $method = strtoupper($request->getMethod());
         $retried = false;
 
         while (true) {
-            $response = $this->trySendPooledH2c($request, $body, $origin, $deadline, $method, $retried);
+            $response = $this->trySendPooledH2c(
+                $request,
+                $body,
+                $origin,
+                $deadline,
+                $method,
+                $retried,
+                $suppressedHeaders,
+            );
 
             if ($response !== null) {
                 return $response;
@@ -804,7 +860,7 @@ final class HttpClient implements ClientInterface
             $connection = $this->pool->acquire($origin);
 
             if ($connection !== null) {
-                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true, $suppressedHeaders);
             }
 
             $key = $origin->getKey();
@@ -821,10 +877,13 @@ final class HttpClient implements ClientInterface
                 continue;
             }
 
-            return $this->performH2cUpgrade($request, $body, $origin, $deadline, $method, $key);
+            return $this->performH2cUpgrade($request, $body, $origin, $deadline, $method, $key, $suppressedHeaders);
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function trySendPooledH2c(
         RequestInterface $request,
         RequestBody $body,
@@ -832,6 +891,7 @@ final class HttpClient implements ClientInterface
         ?int $deadline,
         string $method,
         bool &$retried,
+        array $suppressedHeaders = [],
     ): ?ResponseInterface {
         while (true) {
             $h2 = $this->http2Pool->acquire($origin);
@@ -842,9 +902,9 @@ final class HttpClient implements ClientInterface
             }
 
             try {
-                return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline, $suppressedHeaders);
             } catch (TransportException $error) {
-                $this->discardHttp2($origin, $h2);
+                $this->releaseHttp2AfterError($origin, $h2);
 
                 if (
                     !$retried
@@ -859,13 +919,16 @@ final class HttpClient implements ClientInterface
 
                 throw $this->mapTransportException($error, $request);
             } catch (ProtocolException $error) {
-                $this->discardHttp2($origin, $h2);
+                $this->releaseHttp2AfterError($origin, $h2);
 
                 throw new HttpClientException($error->getMessage(), 0, $error);
             }
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function performH2cUpgrade(
         RequestInterface $request,
         RequestBody $body,
@@ -873,6 +936,7 @@ final class HttpClient implements ClientInterface
         ?int $deadline,
         string $method,
         string $key,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
         $pending = new Deferred($this->loop);
         $this->pendingConnections[$key] = $pending;
@@ -902,6 +966,7 @@ final class HttpClient implements ClientInterface
                     $connectDeadline,
                     $method,
                     $slotReserved,
+                    $suppressedHeaders,
                 );
                 $connection = $opened['connection'];
                 $head = $opened['head'];
@@ -963,7 +1028,7 @@ final class HttpClient implements ClientInterface
         }
 
         if ($reusedConnection) {
-            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
+            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true, $suppressedHeaders);
         }
 
         return $this->buildResponseFromSource(
@@ -1012,6 +1077,7 @@ final class HttpClient implements ClientInterface
     }
 
     /**
+     * @param list<string> $suppressedHeaders
      * @return array{
      *     connection: Connection,
      *     head: Http1ResponseHead,
@@ -1027,6 +1093,7 @@ final class HttpClient implements ClientInterface
         ?int $connectDeadline,
         string $method,
         bool &$slotReserved,
+        array $suppressedHeaders = [],
     ): array {
         try {
             $connection = Connection::connect(
@@ -1060,6 +1127,7 @@ final class HttpClient implements ClientInterface
                 'h2c',
                 $encodedSettings,
                 $origin,
+                $suppressedHeaders,
             );
             $connection->writeAll($serialized->data, $deadline);
             [$head, $bodyWritten] = $this->exchangeH2cUpgradeHead(
@@ -1126,6 +1194,7 @@ final class HttpClient implements ClientInterface
             $this->loop,
             $this->dispatchPush(...),
             $origin,
+            $this->timeouts,
         );
         $response = $this->awaitH2cUpgrade($request, $origin, $h2, $connectDeadline, $deadline, $key, $pending, $slotReserved);
 
@@ -1250,14 +1319,18 @@ final class HttpClient implements ClientInterface
         }
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     private function sendHttp2Attempt(
         RequestInterface $request,
         RequestBody $body,
         Origin $origin,
         Http2Connection $connection,
         ?int $deadline,
+        array $suppressedHeaders = [],
     ): ResponseInterface {
-        $response = $connection->sendRequest($request, $body, $deadline);
+        $response = $connection->sendRequest($request, $body, $deadline, $suppressedHeaders);
 
         return $this->buildHttp2Response($request, $origin, $connection, $response, $deadline);
     }
@@ -1280,7 +1353,7 @@ final class HttpClient implements ClientInterface
                 $deadline,
             );
         } catch (\Throwable $error) {
-            $this->discardHttp2($origin, $connection);
+            $this->releaseHttp2AfterError($origin, $connection);
 
             throw $error;
         }
@@ -1293,7 +1366,7 @@ final class HttpClient implements ClientInterface
                     $result = $result->withBody(new Stream($bodyStream->getContents()));
                 }
             } catch (\Throwable $error) {
-                $this->discardHttp2($origin, $connection);
+                $this->releaseHttp2AfterError($origin, $connection);
 
                 throw $error;
             }
@@ -1367,11 +1440,13 @@ final class HttpClient implements ClientInterface
         ResponseBodySource $source,
         ?int $deadline,
     ): ResponseInterface {
-        if (ResponseDecoder::shouldDecode($headers, $this->options)) {
+        $codings = ResponseDecoder::codingsForResponse($headers, $this->options, $request->getMethod(), $status);
+
+        if ($codings !== null) {
             $raw = $this->readSourceEager($source, $request, $deadline);
 
             try {
-                $decoded = ResponseDecoder::decode($headers, $raw, $this->options);
+                $decoded = ResponseDecoder::decodeWithCodings($headers, $raw, $this->options, $codings);
             } catch (ProtocolException $error) {
                 $source->close();
 
@@ -1384,10 +1459,12 @@ final class HttpClient implements ClientInterface
         $threshold = $this->options->responseBufferThreshold;
         $prefetched = '';
         $prefetchedLength = 0;
+        $knownLength = $source->getLength();
+        $waitForBody = $knownLength !== null && $knownLength <= $threshold;
 
         try {
             while ($prefetchedLength < $threshold && !$source->isComplete()) {
-                $chunk = $source->readChunk($threshold - $prefetchedLength, false, $deadline);
+                $chunk = $source->readChunk($threshold - $prefetchedLength, $waitForBody, $deadline);
 
                 if ($chunk === '') {
                     break;

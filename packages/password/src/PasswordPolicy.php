@@ -91,6 +91,20 @@ final readonly class PasswordPolicy
         return new self(maxBytes: self::BCRYPT_MAX_BYTES);
     }
 
+    public static function fromHasherOptions(PasswordHasherOptions $options): self
+    {
+        if ($options->algorithm === PasswordAlgorithm::Bcrypt) {
+            return new self(maxBytes: self::BCRYPT_MAX_BYTES);
+        }
+
+        return new self();
+    }
+
+    public static function forHasher(PasswordHasher $hasher): self
+    {
+        return self::fromHasherOptions($hasher->options());
+    }
+
     public function validate(string $password): PasswordPolicyResult
     {
         $errors = [];

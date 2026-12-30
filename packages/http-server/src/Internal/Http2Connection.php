@@ -7,18 +7,22 @@ namespace Renesans\Http\Internal;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
+use Renesans\Coroutine\CancellationSource;
+use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\Coroutine\Future;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\ReasonPhrases;
 use Renesans\Http\RequestScopeInterface;
 use Renesans\Http\Message\Response;
+use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Message\Stream;
+use Renesans\Http\Message\Uri;
 use Renesans\Http2\Connection\ConnectionCore;
 use Renesans\Http2\Connection\ConnectionError;
 use Renesans\Http2\Connection\FlowControl;
 use Renesans\Http2\Connection\FlowControlConfig;
 use Renesans\Http2\Connection\FrameValidator;
-use Renesans\Http2\Connection\HpackBlockScanner;
+use Renesans\Http2\Connection\HeaderValidator;
 use Renesans\Http2\Connection\Role;
 use Renesans\Http2\Connection\SettingsState;
 use Renesans\Http2\Connection\SettingsUpdate;
@@ -26,6 +30,7 @@ use Renesans\Http2\ConnectionPreface;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Exception\CompressionException;
 use Renesans\Http2\Exception\FrameSizeException;
+use Renesans\Http2\Exception\HeaderListLimitException;
 use Renesans\Http2\Exception\HeaderException;
 use Renesans\Http2\Exception\ProtocolException;
 use Renesans\Http2\Flags;
@@ -48,6 +53,7 @@ use Throwable;
 
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
+use function Renesans\Coroutine\delay;
 
 final class Http2Connection
 {
@@ -107,6 +113,13 @@ final class Http2Connection
 
     private readonly float $headerTimeout;
 
+    private readonly float $bodyTimeout;
+
+    /** @var (\Closure(Throwable, ServerRequestInterface): ResponseInterface)|null */
+    private readonly ?\Closure $errorDispatch;
+
+    private ?int $trailingStreamId = null;
+
     private bool $closing = false;
 
     private bool $goAwaySent = false;
@@ -126,12 +139,15 @@ final class Http2Connection
         ?float $headerTimeout = null,
         private readonly ?RequestScopeInterface $requestScope = null,
         private readonly ?LoggerInterface $logger = null,
+        ?callable $errorDispatch = null,
     ) {
         $defaultTimeout = $options->keepAliveTimeout > 0.0 ? $options->keepAliveTimeout : null;
         $resolvedFrameTimeout = $frameTimeout ?? $defaultTimeout ?? self::DEFAULT_FRAME_TIMEOUT;
         $resolvedHeaderTimeout = $headerTimeout ?? $defaultTimeout ?? self::DEFAULT_HEADER_TIMEOUT;
         $this->frameTimeout = $resolvedFrameTimeout > 0.0 ? $resolvedFrameTimeout : 0.0;
         $this->headerTimeout = $resolvedHeaderTimeout > 0.0 ? $resolvedHeaderTimeout : 0.0;
+        $this->bodyTimeout = $options->requestBodyTimeout > 0.0 ? $options->requestBodyTimeout : 0.0;
+        $this->errorDispatch = $errorDispatch === null ? null : \Closure::fromCallable($errorDispatch);
 
         $this->parser = new FrameParser($options->http2MaxFrameSize);
         $this->rawFrameHandler = $this->handleRawFrame(...);
@@ -206,6 +222,12 @@ final class Http2Connection
         ?string $upgradeSettingsPayload = null,
         ?ServerRequestInterface $upgradeRequest = null,
     ): void {
+        $stream = $this->connection->getStream();
+
+        if (\is_resource($stream)) {
+            self::quietBool(fn (): bool => \stream_set_blocking($stream, false));
+        }
+
         try {
             $this->writer->writeFrame($this->settingsState->initialLocalFrame());
 
@@ -438,12 +460,20 @@ final class Http2Connection
             throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HEADERS frame must not be on stream 0');
         }
 
-        if ($this->streams->has($streamId)) {
-            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HEADERS received for an existing stream');
-        }
+        $existingStream = $this->streams->get($streamId);
 
-        if (!$this->streams->isValidNewPeerStreamId($streamId)) {
+        if ($existingStream !== null) {
+            if ($existingStream->reset || $existingStream->endStreamReceived) {
+                $this->writer->sendRstStream($streamId, ErrorCode::STREAM_CLOSED);
+
+                return;
+            }
+
+            $this->trailingStreamId = $streamId;
+        } elseif (!$this->streams->isValidNewPeerStreamId($streamId)) {
             throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid stream identifier');
+        } else {
+            $this->trailingStreamId = null;
         }
 
         $block = null;
@@ -456,7 +486,11 @@ final class Http2Connection
             $block,
             $endStream,
         );
-        $this->streams->advanceClientStreamId($streamId);
+
+        if ($existingStream === null) {
+            $this->streams->advanceClientStreamId($streamId);
+        }
+
         $this->headerDeadline = null;
 
         if ($completed) {
@@ -484,14 +518,21 @@ final class Http2Connection
 
     private function finishHeaders(int $streamId, string $block, bool $endStream): void
     {
-        try {
-            HpackBlockScanner::validate($block, \max(1024, $this->options->maxHeaderCount * 4));
-        } catch (ConnectionError $error) {
-            throw new Http2ConnectionError($error->errorCode, $error->getMessage());
-        }
+        $isTrailing = $this->trailingStreamId === $streamId;
+        $this->trailingStreamId = null;
 
         try {
-            $headers = $this->decoder->decode($block);
+            $headers = $this->decoder->decode(
+                $block,
+                \max(1024, $this->options->maxHeaderCount * 4),
+            );
+        } catch (HeaderListLimitException $error) {
+            throw new Http2ConnectionError(
+                ErrorCode::ENHANCE_YOUR_CALM,
+                $error->countExceeded
+                    ? 'Header list exceeds maximum header count'
+                    : 'Header list exceeds maximum size',
+            );
         } catch (CompressionException $error) {
             throw new Http2ConnectionError(ErrorCode::COMPRESSION_ERROR, $error->getMessage());
         }
@@ -502,11 +543,58 @@ final class Http2Connection
             return;
         }
 
+        if ($isTrailing) {
+            $stream = $this->streams->get($streamId);
+
+            if ($stream === null) {
+                return;
+            }
+
+            if (
+                !$endStream
+                || $this->decoder->getLastHeaderCount() > $this->options->maxHeaderCount
+                || $this->decoder->getLastHeaderSize() > $this->options->maxHeaderBytes
+                || HeaderValidator::validateHeaderList($headers, false, false, true) !== null
+            ) {
+                $this->resetStream($stream, ErrorCode::PROTOCOL_ERROR);
+
+                return;
+            }
+
+            $stream->trailers = $headers;
+            $stream->markRemoteEnd();
+            $stream->cancelDeadline();
+            $this->flow->discardStreamCredit($stream);
+
+            if (
+                $stream->contentLength !== null
+                && $stream->contentLength !== $stream->receivedBodyBytes
+            ) {
+                $stream->bodyStream?->fail(new HttpException(400, 'Content-Length mismatch'));
+                $this->resetStream($stream, ErrorCode::PROTOCOL_ERROR);
+
+                return;
+            }
+
+            $stream->bodyStream?->finish();
+            $this->maybeCloseStream($stream);
+
+            return;
+        }
+
         if (
             $this->decoder->getLastHeaderCount() > $this->options->maxHeaderCount
             || $this->decoder->getLastHeaderSize() > $this->options->maxHeaderBytes
         ) {
-            $this->startRejectingStream($streamId, 431, $endStream);
+            $rejectionHead = null;
+
+            try {
+                $rejectionHead = RequestHeaderValidator::validate($headers);
+            } catch (HeaderException $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+            }
+
+            $this->startRejectingStream($streamId, 431, $endStream, $rejectionHead);
 
             return;
         }
@@ -547,6 +635,9 @@ final class Http2Connection
         $stream->head = $head;
         $stream->contentLength = $contentLength;
         $stream->requestTime = \microtime(true);
+        $deadline = $this->bodyTimeout > 0.0
+            ? (int) \hrtime(true) + (int) ($this->bodyTimeout * 1_000_000_000.0)
+            : null;
         $bodyStream = new Http2BodyStream(
             $contentLength,
             function (int $bytes) use ($stream): void {
@@ -554,6 +645,10 @@ final class Http2Connection
             },
             function () use ($stream): void {
                 $this->onBodyWait($stream);
+            },
+            $deadline,
+            function () use ($stream): void {
+                $this->resetStream($stream, ErrorCode::CANCEL);
             },
         );
         $stream->bodyStream = $bodyStream;
@@ -570,6 +665,8 @@ final class Http2Connection
             }
 
             $bodyStream->finish();
+        } else {
+            $this->startStreamDeadline($stream);
         }
 
         $this->startRequest($stream, $head);
@@ -592,21 +689,29 @@ final class Http2Connection
         $stream->head = $head;
         $stream->requestTime = \microtime(true);
         $this->streams->add($stream);
-        $response = new Response($status, ['Content-Type' => 'text/plain'], ReasonPhrases::get($status));
+        $request = $this->fallbackRequest($head, $stream->requestTime);
 
-        $this->spawn(function () use ($stream, $response): void {
-            try {
-                $this->sender->sendResponse($stream, $response, 'GET');
-            } catch (Throwable $error) {
-                $this->logWarning(
-                    'Failed to send HTTP/2 rejection response',
-                    $error,
-                    ['stream_id' => $stream->id, 'status' => $response->getStatusCode()],
-                );
-            } finally {
-                $stream->responseDone = true;
-                $this->maybeCloseStream($stream);
-            }
+        $this->spawn(function () use ($stream, $status, $request): void {
+            $this->runInRequestScope(function () use ($stream, $status, $request): void {
+                try {
+                    if ($this->errorDispatch !== null) {
+                        $response = ($this->errorDispatch)(new HttpException($status), $request);
+                    } else {
+                        $response = new Response($status, ['Content-Type' => 'text/plain'], ReasonPhrases::get($status));
+                    }
+
+                    $this->sender->sendResponse($stream, $response, 'GET', $request);
+                } catch (Throwable $error) {
+                    $this->logWarning(
+                        'Failed to send HTTP/2 rejection response',
+                        $error,
+                        ['stream_id' => $stream->id, 'status' => $status],
+                    );
+                } finally {
+                    $stream->responseDone = true;
+                    $this->maybeCloseStream($stream);
+                }
+            });
         });
     }
 
@@ -614,6 +719,8 @@ final class Http2Connection
     {
         $this->spawn(function () use ($stream, $head): void {
             $this->runInRequestScope(function () use ($stream, $head): void {
+                $request = null;
+
                 try {
                     $bodyStream = $stream->bodyStream;
 
@@ -621,15 +728,27 @@ final class Http2Connection
                         return;
                     }
 
-                    $request = Http2RequestBuilder::build(
-                        $head,
-                        $bodyStream,
-                        $this->connection,
-                        $stream->requestTime,
-                        $this->remoteAddress,
-                        $this->localAddress,
-                        $this->options->maxBodyBytes,
-                    );
+                    try {
+                        $request = Http2RequestBuilder::build(
+                            $head,
+                            $bodyStream,
+                            $this->connection,
+                            $stream->requestTime,
+                            $this->remoteAddress,
+                            $this->localAddress,
+                            $this->options->maxBodyBytes,
+                            $this->options->maxMultipartFieldBytes,
+                        );
+                    } catch (Throwable $error) {
+                        $request = $this->fallbackRequest($head, $stream->requestTime);
+                        $response = $this->resolveStreamError($error, $request);
+
+                        if (!$stream->reset && !$this->closing) {
+                            $this->sender->sendResponse($stream, $response, $head->method, $request);
+                        }
+
+                        return;
+                    }
 
                     $response = ($this->dispatch)($request);
 
@@ -656,14 +775,12 @@ final class Http2Connection
                 } catch (HttpException $error) {
                     if (!$stream->reset && !$this->closing) {
                         try {
+                            $fallback = $request ?? $this->fallbackRequest($head, $stream->requestTime);
                             $this->sender->sendResponse(
                                 $stream,
-                                new Response(
-                                    $error->getStatusCode(),
-                                    ['Content-Type' => 'text/plain'],
-                                    ReasonPhrases::get($error->getStatusCode()),
-                                ),
+                                $this->resolveStreamError($error, $fallback),
                                 $head->method,
+                                $fallback,
                             );
                         } catch (Throwable $sendError) {
                             $this->logWarning(
@@ -679,6 +796,21 @@ final class Http2Connection
                         $error,
                         ['stream_id' => $stream->id, 'method' => $head->method],
                     );
+
+                    if (!$stream->reset && !$this->closing) {
+                        try {
+                            $fallback = $request ?? $this->fallbackRequest($head, $stream->requestTime);
+                            $response = $this->resolveStreamError($error, $fallback);
+                            $this->sender->sendResponse($stream, $response, $head->method, $fallback);
+                        } catch (Throwable $sendError) {
+                            $this->logWarning(
+                                'Failed to send HTTP/2 internal error response',
+                                $sendError,
+                                ['stream_id' => $stream->id, 'status' => 500],
+                            );
+                            $this->resetStream($stream, ErrorCode::INTERNAL_ERROR);
+                        }
+                    }
                 } finally {
                     $stream->responseDone = true;
                     $stream->bodyStream?->close();
@@ -686,6 +818,113 @@ final class Http2Connection
                 }
             });
         });
+    }
+
+    private function startStreamDeadline(Http2Stream $stream): void
+    {
+        if ($this->bodyTimeout <= 0.0) {
+            return;
+        }
+
+        $source = new CancellationSource();
+        $stream->deadlineSource = $source;
+        $token = $source->getToken();
+        $timeout = $this->bodyTimeout;
+
+        $this->spawn(function () use ($stream, $token, $timeout): void {
+            try {
+                delay($timeout, $token);
+            } catch (OperationCancelledException) {
+                return;
+            }
+
+            if (
+                $stream->reset
+                || $stream->endStreamReceived
+                || $this->closing
+                || $this->streams->get($stream->id) !== $stream
+            ) {
+                return;
+            }
+
+            $stream->deadlineSource = null;
+            $stream->bodyStream?->fail(new HttpException(408, 'Request body timeout'));
+            $this->resetStream($stream, ErrorCode::CANCEL);
+        });
+    }
+
+    private function fallbackRequest(?RequestHead $head, float $requestTime): ServerRequestInterface
+    {
+        if ($head !== null) {
+            try {
+                return Http2RequestBuilder::skeleton(
+                    $head,
+                    $this->connection,
+                    $requestTime,
+                    $this->remoteAddress,
+                    $this->localAddress,
+                );
+            } catch (Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+            }
+        }
+
+        $scheme = $this->connection->isTls() ? 'https' : 'http';
+        $localAddress = $this->connection->getLocalAddress();
+
+        try {
+            $uri = $localAddress !== ''
+                ? Uri::fromTrustedHttpRequest($localAddress, '/', '', $scheme)
+                : new Uri($scheme . '://localhost/');
+        } catch (Throwable) {
+            $uri = new Uri($scheme . '://localhost/');
+        }
+
+        [$localHost, $localPort] = $this->localAddress;
+
+        return new ServerRequest(
+            'GET',
+            $uri,
+            [],
+            new Stream(''),
+            '2.0',
+            [
+                'REMOTE_ADDR' => $this->remoteAddress[0],
+                'REMOTE_PORT' => $this->remoteAddress[1],
+                'REQUEST_URI' => '/',
+                'REQUEST_TIME_FLOAT' => $requestTime,
+                'REQUEST_METHOD' => 'GET',
+                'SERVER_PROTOCOL' => 'HTTP/2.0',
+                'SERVER_ADDR' => $localHost,
+                'SERVER_PORT' => $localPort,
+            ],
+        );
+    }
+
+    private function resolveStreamError(Throwable $error, ServerRequestInterface $request): ResponseInterface
+    {
+        if ($this->errorDispatch !== null) {
+            try {
+                return ($this->errorDispatch)($error, $request);
+            } catch (Throwable $dispatchError) {
+                $this->logWarning(
+                    'HTTP/2 error dispatch failed',
+                    $dispatchError,
+                    ['request_path' => $request->getUri()->getPath()],
+                );
+            }
+        }
+
+        $status = $error instanceof HttpException
+            ? $error->getStatusCode()
+            : ($error instanceof HeaderException ? 400 : 500);
+        $reason = ReasonPhrases::get($status);
+
+        return new Response(
+            $status,
+            ['Content-Type' => 'text/plain'],
+            $reason !== '' ? $reason : 'Internal Server Error',
+        );
     }
 
     private function handleData(int $streamId, int $flags, string $payload): void
@@ -783,6 +1022,7 @@ final class Http2Connection
 
         if ($endStream) {
             $stream->markRemoteEnd();
+            $stream->cancelDeadline();
             $this->flow->discardStreamCredit($stream);
 
             if (
@@ -1187,6 +1427,7 @@ final class Http2Connection
         }
 
         $stream->markReset();
+        $stream->cancelDeadline();
         $this->flow->discardStreamCredit($stream);
         $this->streams->remove($stream);
         $stream->bodyStream?->fail(new RuntimeException('HTTP/2 stream reset'));
@@ -1201,12 +1442,24 @@ final class Http2Connection
 
     private function maybeCloseStream(Http2Stream $stream): void
     {
-        if ($stream->responseDone) {
-            $stream->markLocalEnd();
+        $stream->cancelDeadline();
+
+        if ($stream->reset) {
+            $this->maybeCloseAfterGoAway();
+
+            return;
         }
 
-        if ($stream->responseDone && $stream->endStreamReceived) {
-            $this->streams->remove($stream);
+        if ($stream->responseDone) {
+            $stream->markLocalEnd();
+
+            if ($stream->endStreamReceived) {
+                $this->streams->remove($stream);
+            } else {
+                $this->resetStream($stream, ErrorCode::NO_ERROR);
+
+                return;
+            }
         }
 
         $this->maybeCloseAfterGoAway();
@@ -1255,6 +1508,7 @@ final class Http2Connection
         $error = new ConnectionClosedException('Connection is closed');
 
         foreach ($this->streams->all() as $stream) {
+            $stream->cancelDeadline();
             $stream->bodyStream?->fail($error);
             $this->sender->wakeStream($stream);
         }
@@ -1321,5 +1575,18 @@ final class Http2Connection
     private function logError(string $message, Throwable $error, array $context = []): void
     {
         $this->logger?->error($message, ['exception' => $error] + $context);
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            restore_error_handler();
+        }
     }
 }

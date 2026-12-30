@@ -45,15 +45,26 @@ final readonly class Key
         return new self($decoded);
     }
 
-    public static function derive(string $secret, string $salt = ''): self
-    {
+    public static function derive(
+        string $secret,
+        string $salt = '',
+        KeyDerivation $derivation = KeyDerivation::V2,
+    ): self {
         if ($secret === '') {
             throw new InvalidKeyException('Secret must not be empty');
         }
 
-        $key = hash_hkdf('sha256', $secret, 32, 'renesans-encryption-v1' . $salt);
+        $key = match ($derivation) {
+            KeyDerivation::V2 => hash_hkdf('sha256', $secret, 32, 'renesans-encryption-v1', $salt),
+            KeyDerivation::V1Legacy => hash_hkdf('sha256', $secret, 32, 'renesans-encryption-v1' . $salt),
+        };
 
         return new self($key);
+    }
+
+    public static function deriveLegacy(string $secret, string $salt = ''): self
+    {
+        return self::derive($secret, $salt, KeyDerivation::V1Legacy);
     }
 
     public function bytes(): string

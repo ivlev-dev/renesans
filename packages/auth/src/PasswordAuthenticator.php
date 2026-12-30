@@ -46,16 +46,17 @@ final class PasswordAuthenticator
         }
 
         $hash = $user->getAuthPassword() ?? '';
+        $info = $hash !== '' ? $this->hasher->info($hash) : null;
 
-        if ($hash === '' || !$this->hasher->verify($password, $hash)) {
-            if ($hash === '') {
+        if ($info === null || !$this->hasher->verifyWithInfo($password, $hash, $info)) {
+            if ($info === null) {
                 $this->hasher->verifyDummy($password);
             }
 
             return null;
         }
 
-        if (!$this->hasher->needsRehash($hash)) {
+        if (!$this->hasher->needsRehashWithInfo($hash, $info)) {
             return $user;
         }
 

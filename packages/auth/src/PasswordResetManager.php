@@ -7,8 +7,10 @@ namespace Renesans\Auth;
 use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditLogInterface;
 use Renesans\Auth\Audit\AuditOutcome;
+use InvalidArgumentException;
 use Renesans\Auth\Audit\AuditTrail;
 use Renesans\Auth\Contracts\UserInterface;
+use Renesans\Jwt\Base64Url;
 use Renesans\Password\PasswordHasher;
 use Renesans\Password\PasswordPolicy;
 use Renesans\Password\PasswordPolicyException;
@@ -24,6 +26,14 @@ final class PasswordResetManager
 
     private readonly AuditTrail $audit;
 
+    /**
+     * @var list<\Closure(string): void>
+     */
+    private array $revokers = [];
+
+    /**
+     * @param callable|array<array-key, mixed>|null $revokers
+     */
     public function __construct(
         private readonly PasswordResetStoreInterface $store,
         private readonly UserProviderInterface $provider,
@@ -32,10 +42,30 @@ final class PasswordResetManager
         private readonly PasswordResetOptions $options = new PasswordResetOptions(),
         ?\Closure $clock = null,
         AuditLogInterface|AuditTrail|null $audit = null,
+        callable|array|null $revokers = null,
     ) {
-        $this->policy = $policy ?? PasswordPolicy::defaults();
+        $this->policy = $policy ?? PasswordPolicy::forHasher($hasher);
         $this->clock = $clock ?? static fn (): int => time();
         $this->audit = AuditTrail::resolve($audit, $this->clock);
+
+        if ($revokers !== null) {
+            if (is_callable($revokers)) {
+                $this->addRevoker($revokers);
+            } else {
+                foreach ($revokers as $revoker) {
+                    if (!is_callable($revoker)) {
+                        throw new InvalidArgumentException('Password reset revokers must be callable.');
+                    }
+
+                    $this->addRevoker($revoker);
+                }
+            }
+        }
+    }
+
+    public function addRevoker(callable $revoker): void
+    {
+        $this->revokers[] = \Closure::fromCallable($revoker);
     }
 
     public function request(string $userId): PasswordResetTokenResult
@@ -46,7 +76,7 @@ final class PasswordResetManager
 
         $user = $this->provider->retrieveById($userId);
         $now = $this->now();
-        $plainToken = self::base64UrlEncode($this->randomBytes($this->options->tokenBytes));
+        $plainToken = Base64Url::encode($this->randomBytes($this->options->tokenBytes));
         $token = new PasswordResetToken(
             $userId,
             hash('sha256', $plainToken),
@@ -164,6 +194,11 @@ final class PasswordResetManager
         $newHash = $this->hasher->hash($newPassword);
         $this->provider->updatePassword($user, $newHash);
         $userId = $token->userId;
+
+        foreach ($this->revokers as $revoker) {
+            $revoker($userId);
+        }
+
         $this->audit->record(
             AuditAction::PASSWORD_RESET_COMPLETED,
             AuditOutcome::SUCCESS,
@@ -218,10 +253,5 @@ final class PasswordResetManager
         }
 
         return random_bytes($length);
-    }
-
-    private static function base64UrlEncode(string $value): string
-    {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
     }
 }

@@ -1,5 +1,7 @@
 # renesans/auth-storage-rate-limit
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 SQL-хранилище rate limit поверх `renesans/database`, `renesans/auth-storage` и `renesans/rate-limit`: fixed window, sliding window и token bucket с optimistic CAS.
 
 ## Установка

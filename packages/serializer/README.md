@@ -1,5 +1,7 @@
 # renesans/serializer
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Типизированная сериализация и десериализация JSON/XML в DTO, а также маппинг PSR-7 `ServerRequest` в DTO с опциональной валидацией.
 
 Пространство имён: `Renesans\Serializer`.

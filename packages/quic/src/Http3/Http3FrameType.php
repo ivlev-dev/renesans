@@ -14,4 +14,6 @@ final class Http3FrameType
     public const int GOAWAY = 0x07;
     public const int MAX_PUSH_ID = 0x0D;
     public const int WT_STREAM = 0x41;
+    public const int PRIORITY_UPDATE_REQUEST = 0xF0700;
+    public const int PRIORITY_UPDATE_PUSH = 0xF0701;
 }

@@ -381,6 +381,92 @@ final class RawHttpTest extends HttpClientTestCase
     }
 
     #[Test]
+    public function rejectsControlCharactersInResponseStatusAndHeaders(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            if ($request['target'] === '/header') {
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nX-Bad: value\x00bad\r\nContent-Length: 0\r\n\r\n",
+                    2.0,
+                );
+            } else {
+                $connection->write(
+                    "HTTP/1.1 200 OK\x0Bbad\r\nContent-Length: 0\r\n\r\n",
+                    2.0,
+                );
+            }
+        });
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        try {
+            $client->sendRequest(new Request('GET', $base . '/header'));
+            self::fail('Expected HttpClientException');
+        } catch (HttpClientException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $this->expectException(HttpClientException::class);
+        $client->sendRequest(new Request('GET', $base . '/reason'));
+    }
+
+    #[Test]
+    public function preservesCompressionHeadersForNoBodyResponsesAndEmptyEncodedBody(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            while (($request = $this->readServerRequest($connection)) !== null) {
+                $response = match ($request['target']) {
+                    '/head' => "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 123\r\n\r\n",
+                    '/304' => "HTTP/1.1 304 Not Modified\r\nContent-Encoding: br\r\nContent-Length: 456\r\n\r\n",
+                    '/204' => "HTTP/1.1 204 No Content\r\nContent-Encoding: zstd\r\nContent-Length: 789\r\n\r\n",
+                    '/empty-gzip' => "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 0\r\n\r\n",
+                    '/empty-br' => "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 0\r\n\r\n",
+                    '/empty-zstd' => "HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nContent-Length: 0\r\n\r\n",
+                    default => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+                };
+                $connection->write($response, 2.0);
+            }
+        });
+        $base = $this->serverUrl($server);
+
+        foreach ([8192, 0] as $threshold) {
+            $client = $this->createClient(new HttpClientOptions(responseBufferThreshold: $threshold));
+
+            $head = $client->sendRequest(new Request('HEAD', $base . '/head'));
+            self::assertSame(200, $head->getStatusCode());
+            self::assertSame('gzip', $head->getHeaderLine('Content-Encoding'));
+            self::assertSame('123', $head->getHeaderLine('Content-Length'));
+            self::assertSame('', (string) $head->getBody());
+
+            $notModified = $client->sendRequest(new Request('GET', $base . '/304'));
+            self::assertSame(304, $notModified->getStatusCode());
+            self::assertSame('br', $notModified->getHeaderLine('Content-Encoding'));
+            self::assertSame('456', $notModified->getHeaderLine('Content-Length'));
+            self::assertSame('', (string) $notModified->getBody());
+
+            $noContent = $client->sendRequest(new Request('GET', $base . '/204'));
+            self::assertSame(204, $noContent->getStatusCode());
+            self::assertSame('zstd', $noContent->getHeaderLine('Content-Encoding'));
+            self::assertSame('789', $noContent->getHeaderLine('Content-Length'));
+            self::assertSame('', (string) $noContent->getBody());
+
+            foreach (['gzip', 'br', 'zstd'] as $coding) {
+                $empty = $client->sendRequest(new Request('GET', $base . '/empty-' . $coding));
+                self::assertSame(200, $empty->getStatusCode());
+                self::assertSame($coding, $empty->getHeaderLine('Content-Encoding'));
+                self::assertSame('0', $empty->getHeaderLine('Content-Length'));
+                self::assertSame('', (string) $empty->getBody());
+            }
+        }
+    }
+
+    #[Test]
     public function prematureConnectionCloseDuringBodyThrowsNetworkException(): void
     {
         $server = $this->startRawServer(function (Connection $connection): void {

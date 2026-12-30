@@ -10,6 +10,7 @@ use Renesans\Auth\Audit\AuditLogInterface;
 use Renesans\Auth\Audit\AuditOutcome;
 use Renesans\Auth\Audit\AuditTrail;
 use Renesans\Auth\Contracts\UserInterface;
+use Renesans\Jwt\Base64Url;
 
 final class EmailVerificationManager
 {
@@ -38,20 +39,27 @@ final class EmailVerificationManager
         $this->audit = AuditTrail::resolve($audit, $this->clock);
     }
 
-    public function request(string $userId): EmailVerificationResult
+    public function request(string $userId, ?string $email = null): EmailVerificationResult
     {
         if ($userId === '' || str_contains($userId, "\0")) {
             throw new EmailVerificationException('User id must be a non-empty string without null bytes.');
         }
 
         $user = $this->provider->retrieveById($userId);
+
+        if ($email === null && $user instanceof GenericUser) {
+            $email = $user->getEmail();
+        }
+
+        $email = self::normalizeEmail($email);
         $now = $this->now();
-        $plainToken = self::base64UrlEncode($this->randomBytes($this->options->tokenBytes));
+        $plainToken = Base64Url::encode($this->randomBytes($this->options->tokenBytes));
         $token = new EmailVerificationToken(
             $userId,
             hash('sha256', $plainToken),
             $now + $this->options->ttl,
             $now,
+            $email,
         );
 
         // Both branches generate the token above and perform the exact same store
@@ -112,9 +120,11 @@ final class EmailVerificationManager
         return $token->userId;
     }
 
-    public function verify(string $plainToken): ?UserInterface
+    public function verify(string $plainToken, ?string $expectedEmail = null): ?UserInterface
     {
         if ($plainToken === '') {
+            $this->recordVerifyFailure(null, 'invalid_token');
+
             return null;
         }
 
@@ -122,18 +132,47 @@ final class EmailVerificationManager
         $token = $this->store->consume(hash('sha256', $plainToken), $now);
 
         if ($token === null) {
+            $this->recordVerifyFailure(null, 'invalid_token');
+
             return null;
         }
 
         $user = $this->provider->retrieveById($token->userId);
 
         if ($user === null) {
+            $this->recordVerifyFailure($token->userId, 'user_not_found');
+
             return null;
+        }
+
+        if ($token->email !== null) {
+            $currentEmail = $expectedEmail;
+
+            if ($currentEmail === null && $user instanceof GenericUser) {
+                $currentEmail = $user->getEmail();
+            }
+
+            $normalizedCurrent = self::normalizeEmail($currentEmail);
+
+            if ($normalizedCurrent === null || !hash_equals($token->email, $normalizedCurrent)) {
+                $this->recordVerifyFailure($token->userId, 'email_mismatch');
+
+                return null;
+            }
         }
 
         if ($this->onVerified !== null) {
             ($this->onVerified)($user);
         }
+
+        $userId = $user->getAuthIdentifier();
+        $this->audit->record(
+            AuditAction::EMAIL_VERIFICATION_COMPLETED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+        );
 
         return $user;
     }
@@ -162,6 +201,29 @@ final class EmailVerificationManager
         return ($this->clock)();
     }
 
+    private function recordVerifyFailure(?string $userId, string $reason): void
+    {
+        $this->audit->record(
+            AuditAction::EMAIL_VERIFICATION_FAILED,
+            AuditOutcome::FAILURE,
+            actorId: $userId,
+            actorType: $userId !== null ? AuditAction::ACTOR_USER : AuditAction::ACTOR_ANONYMOUS,
+            resource: $userId !== null ? 'user:' . $userId : 'email_verification',
+            metadata: ['reason' => $reason],
+        );
+    }
+
+    private static function normalizeEmail(?string $email): ?string
+    {
+        if ($email === null) {
+            return null;
+        }
+
+        $normalized = strtolower(trim($email));
+
+        return $normalized === '' ? null : $normalized;
+    }
+
     private function randomBytes(int $length): string
     {
         if ($length < 1) {
@@ -169,10 +231,5 @@ final class EmailVerificationManager
         }
 
         return random_bytes($length);
-    }
-
-    private static function base64UrlEncode(string $value): string
-    {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
     }
 }

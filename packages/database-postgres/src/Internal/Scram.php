@@ -8,6 +8,8 @@ use Renesans\Database\Exception\ConnectionException;
 
 final class Scram
 {
+    public const MAX_ITERATIONS = 1_000_000;
+
     private readonly string $clientNonce;
 
     private readonly string $clientFirstBare;
@@ -71,7 +73,7 @@ final class Scram
 
         $iterations = (int) $iterationsRaw;
 
-        if ($iterations < 1) {
+        if ($iterations < 1 || $iterations > self::MAX_ITERATIONS) {
             throw new ConnectionException('Invalid SCRAM iteration count');
         }
 

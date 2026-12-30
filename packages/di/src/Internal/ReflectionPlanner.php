@@ -43,6 +43,12 @@ final class ReflectionPlanner
     /** @var array<string, class-string> */
     private array $simpleClasses = [];
 
+    /** @var array<string, true> */
+    private array $missingClasses = [];
+
+    /** @var array<string, true> */
+    private array $nonInstantiableClasses = [];
+
     /** @var array<string, list<ParameterDescriptor>> */
     private array $functionPlans = [];
 
@@ -70,9 +76,15 @@ final class ReflectionPlanner
             return $this->classMetadata[$key];
         }
 
+        if (isset($this->missingClasses[$key])) {
+            throw new NotFoundException("Service or class '$class' is not registered and does not exist");
+        }
+
         try {
             $metadata = $this->reflection->class($normalized);
         } catch (ClassNotFoundException $error) {
+            $this->missingClasses[$key] = true;
+
             throw new NotFoundException(
                 "Service or class '$class' is not registered and does not exist",
                 0,
@@ -87,9 +99,19 @@ final class ReflectionPlanner
 
     public function metadataFor(string $class): ClassMetadata
     {
+        $key = strtolower(ltrim($class, '\\'));
+
+        if (isset($this->nonInstantiableClasses[$key])) {
+            throw new NotFoundException(
+                "Service or class '$class' is not instantiable and is not registered in the container",
+            );
+        }
+
         $metadata = $this->lookupMetadata($class);
 
         if (!$metadata->isInstantiable) {
+            $this->nonInstantiableClasses[$key] = true;
+
             throw new NotFoundException(
                 "Service or class '$class' is not instantiable and is not registered in the container",
             );

@@ -49,12 +49,33 @@ final class RequestHead
 
         foreach ($this->headers as [$headerName, $value]) {
             if ($headerName === 'content-length') {
-                $this->contentLengthValue = (int) $value;
+                $this->contentLengthValue = self::parseContentLength($value);
 
                 return $this->contentLengthValue;
             }
         }
 
         return null;
+    }
+
+    private static function parseContentLength(string $value): ?int
+    {
+        if ($value === '' || !\ctype_digit($value)) {
+            return null;
+        }
+
+        $digits = \ltrim($value, '0');
+
+        if ($digits === '') {
+            return 0;
+        }
+
+        $length = \strlen($digits);
+
+        if ($length > 19 || ($length === 19 && \strcmp($digits, (string) \PHP_INT_MAX) > 0)) {
+            return null;
+        }
+
+        return (int) $digits;
     }
 }

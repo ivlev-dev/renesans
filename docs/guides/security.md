@@ -1,8 +1,8 @@
 # Security-заголовки, CSP и доверенные прокси
 
-Пакет: [`renesans/security`](../../packages/security/README.md). Кроме того, HTTP-усиление
+Пакет: [`renesans/security`](https://github.com/ivlev-dev/renesans/blob/main/packages/security/README.md). Кроме того, HTTP-усиление
 интегрировано в auth-стек (см. [аутентификацию](auth.md)) и готовый каркас
-[`skeleton`](../../skeleton/README.md) (health/readiness и `SecurityHeadersMiddleware`).
+[`skeleton`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) (health/readiness и `SecurityHeadersMiddleware`).
 
 ## SecurityHeadersMiddleware
 
@@ -117,10 +117,14 @@ $port = $resolver->port($request);
 
 `TrustedProxies` принимает IPv4/IPv6/CIDR, нормализует IPv4-mapped IPv6, поддерживает исключения
 (`InvalidProxyException`). Для недоверенного `REMOTE_ADDR` заголовки `Forwarded`, `X-Forwarded-For`,
-`X-Real-IP`, `X-Forwarded-Proto/Host/Port` полностью игнорируются. Для доверенного — `Forwarded`
-(RFC 7239) приоритетнее `X-Forwarded-For`, цепочка разбирается справа налево с пропуском доверенных
-hop'ов (защита от spoofing); `ForwardedHeader::parse()` строго валидирует заголовок, `tryParse()`
-возвращает `null`.
+`X-Real-IP`, `X-Forwarded-Proto/Host/Port` полностью игнорируются. Для доверенного по умолчанию
+действует `ClientIpResolver::HEADER_STRICT`: заголовки доверяются только при наличии ровно одного
+семейства (`Forwarded`, `X-Forwarded-*` или `X-Real-IP`); при конфликте семейств используются
+`REMOTE_ADDR`/URI. Явные режимы `HEADER_FORWARDED`, `HEADER_X_FORWARDED`, `HEADER_X_REAL_IP`
+фиксируют семейство. Цепочка разбирается справа налево с пропуском доверенных hop'ов (защита от
+spoofing); `ForwardedHeader::parse()` строго валидирует заголовок, `tryParse()` возвращает `null`.
+Прежнего приоритета `Forwarded`/fallback `X-Real-IP` больше нет — при нескольких семействах
+задайте режим явно, иначе `scheme`/`host`/rate-limit ключ будут строиться по `REMOTE_ADDR`.
 
 ## Интеграция с rate-limit и auth
 
@@ -309,4 +313,4 @@ reset/email verification. Дополнительно закрыты R-01 (пов
 ослабляет политику — `allowInsecureHttp` только ужесточается) и N-06 (тестовые зависимости
 `renesans/security` объявлены в `require-dev`, тесты пакета запускаются автономно). Это не
 гарантирует отсутствие других уязвимостей; о проблемах
-сообщайте приватно через [`SECURITY.md`](../../SECURITY.md).
+сообщайте приватно через [`SECURITY.md`](https://github.com/ivlev-dev/renesans/blob/main/SECURITY.md).

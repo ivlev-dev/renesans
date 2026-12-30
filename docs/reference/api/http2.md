@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Http2`, `Renesans\Http2\Connection`, `Renesans\Http2\Exception`, `Renesans\Http2\Hpack`, `Renesans\Http2\Server`. Публичных типов: 42.
+Namespace: `Renesans\Http2`, `Renesans\Http2\Connection`, `Renesans\Http2\Exception`, `Renesans\Http2\Hpack`, `Renesans\Http2\Server`. Публичных типов: 43.
 
 ## `Renesans\Http2\ConnectionPreface`
 
@@ -207,27 +207,29 @@ Shared HEADERS / PUSH\_PROMISE + CONTINUATION assembly with padding/priority str
 
 **final class** · namespace `Renesans\Http2\Connection`
 
-Shared RFC 9113 header field name/value and header list validation.
-
 **Methods**
 
 - `public static function fitsHeaderListLimits(array $headers, int $maxCount, int $maxBytes): bool`
 - `public static function headerListSize(array $headers): int`
 - `public static function isForbiddenConnectionHeader(string $name): bool`
+- `public static function isValidAuthority(string $authority): bool`
+- `public static function isValidMethod(string $method): bool`
 - `public static function isValidName(string $name): bool`
+- `public static function isValidPath(string $path, string $method = ''): bool`
+- `public static function isValidProtocol(string $protocol): bool`
 - `public static function isValidTeValue(string $value): bool`
+- `public static function isValidToken(string $value): bool`
 - `public static function isValidValue(string $value): bool`
+- `public static function normalizeAuthority(string $authority, ?string $scheme = null): string`
 - `public static function validateHeaderList(array $headers, bool $isRequest, bool $isResponse, bool $isTrailers, bool $allowExtendedConnect = true): ?string`
 
 ## `Renesans\Http2\Connection\HpackBlockScanner`
 
 **final class** · namespace `Renesans\Http2\Connection`
 
-Lightweight HPACK block scanner that counts header fields before the decoder allocates header arrays, bounding indexed-reference amplification and rejecting truncated representations early.
-
 **Methods**
 
-- `public static function validate(string $block, int $maxFieldCount): void`
+- `public static function validate(string $block, int $maxFieldCount, int $maxHeaderListBytes = Renesans\Http2\Hpack\HpackDecoder::DEFAULT_MAX_HEADER_LIST_BYTES, ?Renesans\Http2\Hpack\HpackDecoder $decoder = null): void`
 
 ## `Renesans\Http2\Connection\LocalSettingsSnapshot`
 
@@ -484,6 +486,21 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Http2\Exception\HeaderListLimitException`
+
+**final class** · namespace `Renesans\Http2\Exception`
+
+- Наследует: `Renesans\Http2\Exception\CompressionException`
+- Реализует: `Stringable`, `Throwable`
+
+**Properties**
+
+- `public readonly bool $countExceeded`
+
+**Methods**
+
+- `public function __construct(string $message, bool $countExceeded)`
+
 ## `Renesans\Http2\Exception\Http2Exception`
 
 **class** · namespace `Renesans\Http2\Exception`
@@ -608,19 +625,24 @@ _Публичных членов, объявленных в этом типе, �
 
 **Cases / Constants**
 
+- `public const int DEFAULT_MAX_FIELD_COUNT = 65536`
+- `public const int DEFAULT_MAX_HEADER_LIST_BYTES = 16777216`
 - `public const int DEFAULT_MAX_TABLE_SIZE = 4096`
 - `public const int ENTRY_OVERHEAD = 32`
 
 **Methods**
 
-- `public function __construct(int $maxTableSize = self::DEFAULT_MAX_TABLE_SIZE)`
-- `public function decode(string $headerBlock): array`
+- `public function __construct(int $maxTableSize = self::DEFAULT_MAX_TABLE_SIZE, int $maxFieldCount = self::DEFAULT_MAX_FIELD_COUNT, int $maxHeaderListBytes = self::DEFAULT_MAX_HEADER_LIST_BYTES)`
+- `public function decode(string $headerBlock, ?int $maxFieldCount = null, ?int $maxHeaderListBytes = null): array`
 - `public function getDynamicTable(): array`
 - `public function getLastHeaderCount(): int`
 - `public function getLastHeaderSize(): int`
+- `public function getMaxFieldCount(): int`
+- `public function getMaxHeaderListBytes(): int`
 - `public function getMaxTableSize(): int`
 - `public function getTableSize(): int`
 - `public function reset(): void`
+- `public function setLimits(int $maxFieldCount, int $maxHeaderListBytes): void`
 - `public function setMaxTableSize(int $size): void`
 
 ## `Renesans\Http2\Hpack\HpackEncoder`
@@ -649,11 +671,13 @@ _Публичных членов, объявленных в этом типе, �
 
 **Cases / Constants**
 
+- `public const int DECODE_CACHE_MAX_INPUT = 4096`
 - `public const int EOS = 256`
 
 **Methods**
 
 - `public static function decode(string $data): string`
+- `public static function decodeSlice(string $data, int $offset, int $length): string`
 - `public static function encode(string $data): string`
 
 ## `Renesans\Http2\Hpack\HpackInteger`
@@ -742,6 +766,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public const int MAX_CONCURRENT_STREAMS = 3`
 - `public const int MAX_FRAME_SIZE = 5`
 - `public const int MAX_HEADER_LIST_SIZE = 6`
+- `public const int UNLIMITED = 4294967295`
 
 **Properties**
 
@@ -754,7 +779,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(int $headerTableSize = 4096, bool $enablePush = true, int $maxConcurrentStreams = 0, int $initialWindowSize = 65535, int $maxFrameSize = self::MIN_MAX_FRAME_SIZE, int $maxHeaderListSize = 0)`
+- `public function __construct(int $headerTableSize = 4096, bool $enablePush = true, int $maxConcurrentStreams = self::UNLIMITED, int $initialWindowSize = 65535, int $maxFrameSize = self::MIN_MAX_FRAME_SIZE, int $maxHeaderListSize = 0)`
 - `public static function fromFrame(Renesans\Http2\Frame $frame): Renesans\Http2\Settings`
 - `public static function isAck(Renesans\Http2\Frame $frame): bool`
 - `public function toFrame(bool $ack = false): Renesans\Http2\Frame`

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Coroutine;
 
 use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Internal\CancellationMarker;
 use Renesans\Coroutine\Internal\CoroutineContext;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -232,7 +233,7 @@ final class Coroutine
 
             if ($onCancel !== null) {
                 try {
-                    $onCancel();
+                    $onCancel($error);
                 } catch (\Throwable) {
                     // Исключение в onCancel не должно ломать процесс отмены корутины.
                 }
@@ -354,6 +355,7 @@ final class Coroutine
         $error = $this->resumeError;
 
         if ($error !== null) {
+            $this->resumeScheduled = false;
             $this->resumeError = null;
             $this->resumeThrow = false;
             $this->resumeValue = null;
@@ -399,6 +401,11 @@ final class Coroutine
 
     private function executeResume(bool $throw, mixed $payload): void
     {
+        $this->resumeScheduled = false;
+        $this->resumeThrow = false;
+        $this->resumeError = null;
+        $this->resumeValue = null;
+
         if ($this->terminated || !$this->suspended) {
             return;
         }
@@ -457,7 +464,7 @@ final class Coroutine
         $this->completionValue = $error;
         $this->runCompletionCallbacks(false, $error);
 
-        if ($this->reportUnhandled && $error !== $this->cancelPendingError) {
+        if ($this->reportUnhandled && $error !== $this->cancelPendingError && !CancellationMarker::isCancellation($error)) {
             $this->loop->queue(static function () use ($error): void {
                 throw $error;
             });

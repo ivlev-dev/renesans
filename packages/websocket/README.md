@@ -1,5 +1,7 @@
 # renesans/websocket
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 WebSocket-сервер и клиент по RFC 6455 поверх `renesans/http` и `renesans/server`: рукопожатие, фрагментация, ping/pong, close-коды, subprotocols, лимиты.
 
 Пространство имён: `Renesans\WebSocket`.
@@ -85,7 +87,7 @@ Loop::run();
 - Конструктор: `new WebSocketServer(WebSocketOptions $options = new WebSocketOptions())`.
 - `attach(HttpServer $http): self` — регистрирует `WebSocketServer` (реализует `Renesans\Http\UpgradeHandlerInterface`) через `HttpServer::onUpgrade('websocket', $this)`.
 - `handleUpgrade(ServerRequestInterface $request, UpgradeContext $context): ResponseInterface` — middleware-aware handshake: возвращает `101` (с `Sec-WebSocket-Accept` и выбранным subprotocol) либо ответ отказа; после отправки `101` запускает обработчики `onConnection`.
-- `onConnection(callable(WebSocketConnection): void $handler): self` — обработчики выполняются в корутине соединения последовательно; после завершения всех handler'ов соединение закрывается с кодом `1000` (`Normal`), если не закрыто ранее.
+- `onConnection(callable(WebSocketConnection): void $handler): self` — обработчики выполняются в корутине соединения последовательно; после завершения всех handler'ов соединение закрывается с кодом `1000` (`Normal`), если не закрыто ранее; необработанное исключение handler'а закрывает соединение с кодом `1011` (`InternalError`) и пробрасывается дальше.
 - `onHandshake(callable(ServerRequestInterface): ?ResponseInterface $handler): self` — pre-upgrade hook аутентификации/валидации. Вызывается до ответа `101` уже после глобальных middleware HttpServer; возврат `ResponseInterface` (например `401`/`403`) отклоняет handshake этим ответом (добавляется `Connection: close`, если не задан), `null` — разрешает. Можно регистрировать несколько hooks.
 - `getOptions()`.
 
@@ -93,16 +95,16 @@ Loop::run();
 
 Проверки handshake: только `GET` (иначе `405`), HTTP >= 1.1 (`400`), заголовки `Upgrade: websocket` и `Connection: upgrade` (`400`), `Sec-WebSocket-Version: 13` (иначе `426` с `Sec-WebSocket-Version: 13`), корректный `Sec-WebSocket-Key` (`400`), Origin (`403`, см. ниже), затем pre-upgrade hooks, затем `101` с `Sec-WebSocket-Accept` и выбранным subprotocol (первый клиентский из списка `options->subprotocols`); если совпадений нет, заголовок `Sec-WebSocket-Protocol` не отправляется.
 
-Защита от CSWSH: если в handshake есть `Origin`, он должен быть разрешён **до** ответа `101`. По умолчанию (`allowedOrigins: null`) разрешаются только same-origin запросы: host и порт Origin должны совпадать с `Host`; запросы без `Origin` (не-браузерные клиенты) допускаются, а `Origin: null`, несколько Origin-заголовков и malformed Origin отклоняются `403`. Явный allowlist задаётся `allowedOrigins: ['https://app.example.com', ...]` (точное сравнение scheme/host/port, дефолтные порты нормализуются; пустой массив запрещает все Origin). Аутентификацию и проверку токенов выполняйте в `onHandshake`, чтобы не открывать upgrade для неавторизованных запросов.
+Защита от CSWSH: если в handshake есть `Origin`, он должен быть разрешён **до** ответа `101`. По умолчанию (`allowedOrigins: null`) разрешаются только same-origin запросы: scheme (`http`/`https`), host и порт Origin должны совпадать со схемой соединения и `Host`; `Origin` с `ws:`/`wss:` не нормализуются; запросы без `Origin` (не-браузерные клиенты) допускаются, а `Origin: null`, несколько Origin-заголовков и malformed Origin отклоняются `403`. Явный allowlist задаётся `allowedOrigins: ['https://app.example.com', ...]` (точное сравнение scheme/host/port, дефолтные порты нормализуются; пустой массив запрещает все Origin). Аутентификацию и проверку токенов выполняйте в `onHandshake`, чтобы не открывать upgrade для неавторизованных запросов.
 
 ## Клиент: WebSocketClient
 
 - `WebSocketClient::connect(string $url, array $headers = [], ?WebSocketOptions $options = null, ?float $timeout = null): WebSocketConnection`.
 - Поддерживаются схемы `ws://` (порт по умолчанию `80`) и `wss://` (порт по умолчанию `443`, TLS 1.2/1.3). Для `wss://` по умолчанию проверяются сертификат и имя хоста (`tlsVerifyPeer`, `tlsVerifyPeerName`); CA задаётся `tlsCaFile`, имя — `tlsPeerName`, самоподписанные/доверие без проверки — только явно `tlsAllowSelfSigned: true` (и при необходимости `tlsVerifyPeer: false`). Ошибки TLS-рукопожатия и таймаут — `HandshakeException`.
 - Клиент не добавляет `Origin` автоматически; при необходимости передайте его в `$headers` (сервер проверит по allowlist/same-origin).
-- `$headers` — `array<string, string|list<string>>`; пользовательские заголовки могут переопределить стандартные. Имена/значения проверяются на допустимость (без CR/LF).
+- `$headers` — `array<string, string|list<string>>`; пользовательские заголовки могут переопределить стандартные. Имена/значения проверяются на допустимость (без CR/LF/control-символов и ведущих/завершающих пробелов), path/query URL — без пробелов/control/`#`.
 - Если заголовок `Sec-WebSocket-Protocol` не задан вручную, отправляется из `$options->subprotocols`; серверный выбор проверяется на принадлежность предложенным.
-- Ответ должен быть HTTP/1.1 со статусом `101`, корректными `Upgrade`, `Connection` и `Sec-WebSocket-Accept`; иначе — `HandshakeException`.
+- Ответ должен быть строго HTTP/1.1 со статусом `101`, корректными `Upgrade`, `Connection` и `Sec-WebSocket-Accept`; непредложенные `Sec-WebSocket-Extensions` и ответ с заголовками больше 65536 байт отклоняются `HandshakeException`.
 - Вызывать только внутри корутины (иначе `LogicException`); таймаут — конечное неотрицательное число секунд (`0.0`/`null` — без таймаута).
 
 ## WebSocketConnection и Message
@@ -110,7 +112,7 @@ Loop::run();
 [`WebSocketConnection`](src/WebSocketConnection.php) (создаётся сервером/клиентом):
 
 - `receive(?float $timeout = null): ?Message` — возвращает следующее текстовое/бинарное сообщение (собирает фрагменты, автоматически отвечает `Pong` на `Ping` при `autoPong: true`, обрабатывает `Close`); при закрытии/EOF возвращает `null`; по таймауту — `TimeoutException`; нарушение протокола — `ProtocolException` (с отправкой close-кадра).
-- `send(Message $message)`, `sendText(string $text)`, `sendBinary(string $data)` — текстовый payload должен быть валидным UTF-8, иначе `InvalidArgumentException`; при закрытом соединении — `ConnectionClosedException`.
+- `send(Message $message)`, `sendText(string $text)`, `sendBinary(string $data)` — текстовый payload должен быть валидным UTF-8, иначе `InvalidArgumentException`; при закрытом соединении — `ConnectionClosedException`; сообщения больше `maxMessageBytes` отклоняются `MessageTooBigException`; исходящие сообщения больше `maxFrameBytes` автоматически фрагментируются (`Text`/`Binary` + `Continuation`, корректные `fin`).
 - `ping(string $payload = '')`, `pong(string $payload = '')` — payload до 125 байт.
 - `close(int $code = 1000, string $reason = '')` — код проверяется через `CloseCode::assertValid()`, reason <= 123 байт и валидный UTF-8; идемпотентно.
 - `isClosed()`, `getSubprotocol()`, `getRequest()` (только у сервера), `getRemoteAddress()`.
@@ -122,7 +124,7 @@ Loop::run();
 
 ## Настройки и лимиты
 
-[`WebSocketOptions`](src/WebSocketOptions.php): `maxFrameBytes` (`1_048_576`), `maxMessageBytes` (`16_777_216`), `subprotocols` (`[]`, уникальные непустые HTTP-токены), `autoPong` (`true`), `allowedOrigins` (`null` — same-origin с `Host`; список origin — явный allowlist), TLS-опции `tlsVerifyPeer` (`true`), `tlsVerifyPeerName` (`true`), `tlsCaFile` (`null`), `tlsPeerName` (`null`), `tlsAllowSelfSigned` (`false`). Значения лимитов должны быть >= 1. При превышении лимита сообщения соединение закрывается кодом `1009` (`MessageTooBigException`), при прочих нарушениях протокола — `1002`/`1007`. Парсер и соединение используют очередь кадров по индексу, блочное маскирование и инкрементальную проверку UTF-8 (включая многобайтовые символы, разбитые между фрагментами).
+[`WebSocketOptions`](src/WebSocketOptions.php): `maxFrameBytes` (`1_048_576`), `maxMessageBytes` (`16_777_216`), `subprotocols` (`[]`, уникальные непустые HTTP-токены), `autoPong` (`true`), `allowedOrigins` (`null` — same-origin scheme+host+port; список origin — явный allowlist `http`/`https`), TLS-опции `tlsVerifyPeer` (`true`), `tlsVerifyPeerName` (`true`), `tlsCaFile` (`null`), `tlsPeerName` (`null`), `tlsAllowSelfSigned` (`false`), `writeTimeout` (`1.0` сек; `null` — без таймаута). Значения лимитов должны быть >= 1, элементы `subprotocols`/`allowedOrigins` — строками. При превышении лимита сообщения соединение закрывается кодом `1009` (`MessageTooBigException`), при прочих нарушениях протокола — `1002`/`1007`; ошибка/таймаут записи помечает соединение закрытым. Парсер и соединение используют очередь кадров по индексу, блочное маскирование и инкрементальную проверку UTF-8 (включая многобайтовые символы, разбитые между фрагментами).
 
 ## Исключения
 
@@ -201,7 +203,7 @@ $server->onConnection(static function (Renesans\WebSocket\WebSocketConnection $c
 
 - `Hub\RoomManager` — комнаты (`join`/`leave`/`leaveAll`), лимиты, authorizer, хуки `enter`/`leave`/`update`, presence через `PresenceStoreInterface` и broadcast сырого текста с изоляцией ошибок доставки.
 - `Hub\WebSocketHub` — фасад с JSON-сообщениями (`{"event":"...","data":...}`), presence-событиями, жизненным циклом `attach`/`serve` и опциональным pub/sub мостом для мульти-воркерного broadcast.
-- `Hub\HubMessage` — кодирование/декодирование JSON-конверта (`event` + `data`, `data` может быть любым JSON-значением, включая `null`).
+- `Hub\HubMessage` — кодирование/декодирование JSON-конверта (`event` + `data`, `data` может быть любым JSON-значением, включая `null`; пустые JSON-объекты сохраняются как `stdClass` и round-trip `{}` не превращается в `[]`).
 - `Hub\HubOptions` — лимиты и настройки (включая `allowAnonymous: false` по умолчанию); `Hub\InMemoryPresenceStore` — встроенный in-memory presence-store.
 - `Broadcast\PubSubBroadcastBridgeInterface`, `Broadcast\InMemoryBroadcastBroker`, `Broadcast\InMemoryBroadcastBridge`, `Broadcast\RedisBroadcastBridge` — абстракция pub/sub без жёсткой зависимости на Redis.
 
@@ -281,10 +283,10 @@ $hub->send($connection, 'bad', ['n' => NAN]);                    // InvalidArgum
   передаётся в `RoomManager::onDeliveryError(callable(WebSocketConnection, string, Throwable): void)`.
   Само соединение удаляется, если после ошибки оно закрыто (например, `ConnectionClosedException`);
   при прочих ошибках (например, временный таймаут записи) оно остаётся в комнате.
-- Встроенной очереди исходящих сообщений/прикладного backpressure нет: запись синхронная через
-  `WebSocketConnection::sendText()` (с мьютексом соединения). Медленный клиент может задержать свой
-  вызов записи, но не ломает состояние hub и доставку другим клиентам; для жёстких лимитов времени
-  используйте таймауты/закрытие соединения на уровне своего обработчика.
+- Встроенной очереди исходящих сообщений/прикладного backpressure нет: запись идёт через
+  `WebSocketConnection::sendText()` с мьютексом соединения и `writeTimeout`. В корутине broadcast
+  доставляет сообщения соединениям конкурентно; медленный/залипший клиент ограничивается
+  write-timeout, закрывается и не задерживает остальных получателей.
 - Имена комнат: непустые, без control-символов, до `maxRoomNameBytes` (по умолчанию 128 байт).
   Невалидные имена/участник/metadata/UTF-8 payload дают `InvalidArgumentException`.
 - `join()` по умолчанию fail-closed: без `authorizer` вход в комнату отклоняется (`false`). Для намеренного публичного доступа задайте `HubOptions(allowAnonymous: true)` или передайте `authorizer`. Отказ authorizer (включая исключение внутри callback) также означает fail closed.
@@ -372,7 +374,9 @@ $hubB->listen();
 соединения между комнатами. Ошибки encode/publish/subscribe-сообщений сообщаются в
 `WebSocketHub::onBridgeError(callable(Throwable, string, string): void)` и не ломают локальную рассылку;
 `listen()` без bridge бросает `HubException`, а ошибка `subscribe()` — `HubException` и сбрасывает
-`isListening()` в `false`.
+`isListening()` в `false`. Если `subscribe()` блокирующий и штатно вернул управление (подписка
+завершена), `isListening()` также становится `false`, и `listen()` можно вызвать повторно; для
+in-memory bridge подписка отслеживается через `ActiveSubscriptionBridgeInterface`.
 
 Redis-адаптер не тянет зависимость в пакет: `RedisBroadcastBridge` принимает две callable-функции
 `publisher(string $channel, string $message): void` и

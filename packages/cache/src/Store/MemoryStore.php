@@ -99,15 +99,17 @@ final class MemoryStore implements BatchStoreInterface, LockingStoreInterface
      */
     public function deleteMany(array $keys): bool
     {
-        $success = true;
+        $unique = [];
 
         foreach ($keys as $key) {
-            if (!$this->delete($key)) {
-                $success = false;
-            }
+            $unique[$key] = true;
         }
 
-        return $success;
+        foreach (array_keys($unique) as $key) {
+            unset($this->entries[$key]);
+        }
+
+        return true;
     }
 
     public function clear(): bool

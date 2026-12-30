@@ -150,7 +150,11 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function introspectionErrorsAndTrustedClientRestriction(): void
     {
-        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['service']);
+        $options = new ServerOptions(
+            clock: $this->clock(),
+            introspectionClients: ['service'],
+            introspectionAllowCrossClient: true,
+        );
         [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();

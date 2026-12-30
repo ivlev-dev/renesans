@@ -31,6 +31,8 @@ final class MetadataFactory
     /** @var array<string, ClassMetadata> */
     private array $metadata = [];
 
+    private const int SHARED_CACHE_LIMIT = 1024;
+
     /** @var array<string, ClassMetadata> */
     private static array $sharedMetadata = [];
 
@@ -96,6 +98,9 @@ final class MetadataFactory
         $this->metadata[$key] = $metadata;
 
         if ($this->reflection->getXmlLoader() === null) {
+            if (count(self::$sharedMetadata) >= self::SHARED_CACHE_LIMIT) {
+                unset(self::$sharedMetadata[array_key_first(self::$sharedMetadata)]);
+            }
             self::$sharedMetadata[$key] = $metadata;
         }
 
@@ -629,6 +634,21 @@ final class MetadataFactory
         $idProperties = [];
         $versionProperty = null;
         $generatedProperties = [];
+        $softDeleteProperty = is_string($raw['softDeleteProperty'] ?? null) && trim($raw['softDeleteProperty']) !== ''
+            ? trim($raw['softDeleteProperty'])
+            : null;
+
+        foreach ($declaredProperties as $declaredName => $declaredProperty) {
+            if ($this->reflection->findAttribute($declaredProperty->getAttributes(), SoftDelete::class) === null) {
+                continue;
+            }
+
+            if ($softDeleteProperty !== null && $softDeleteProperty !== $declaredName) {
+                throw new MappingException("Entity '{$className}' declares multiple soft-delete properties");
+            }
+
+            $softDeleteProperty = $declaredName;
+        }
 
         foreach ($raw['properties'] ?? [] as $item) {
             $propertyName = (string) $item['name'];
@@ -731,6 +751,42 @@ final class MetadataFactory
             $associations[$propertyName] = $this->associationFactory->buildAssociationFromXml($className, $propertyName, $item, $tableName);
         }
 
+        if ($softDeleteProperty !== null) {
+            $softProperty = $properties[$softDeleteProperty] ?? null;
+
+            if ($softProperty === null) {
+                throw new MappingException(
+                    "Soft-delete property '{$className}::{$softDeleteProperty}' must be mapped as a column",
+                );
+            }
+
+            if (!in_array($softProperty->type, ['datetime', 'date'], true)) {
+                throw new MappingException(
+                    "Soft-delete property '{$className}::{$softDeleteProperty}' must have a datetime or date column type",
+                );
+            }
+
+            if (!$softProperty->nullable) {
+                throw new MappingException(
+                    "Soft-delete property '{$className}::{$softDeleteProperty}' must be nullable",
+                );
+            }
+
+            if ($softProperty->primary || $softProperty->generated) {
+                throw new MappingException(
+                    "Soft-delete property '{$className}::{$softDeleteProperty}' cannot be primary or generated",
+                );
+            }
+        }
+
+        $repositoryClass = is_string($raw['repositoryClass'] ?? null) && trim($raw['repositoryClass']) !== ''
+            ? ltrim(trim($raw['repositoryClass']), '\\')
+            : null;
+
+        if ($repositoryClass === null && $this->reflection->hasEntityAttribute($reflection)) {
+            [, $repositoryClass] = $this->resolveEntityConfiguration($reflection, $className);
+        }
+
         return $this->finalizeMetadata(
             $className,
             $tableName,
@@ -739,6 +795,8 @@ final class MetadataFactory
             $idProperties,
             $versionProperty,
             $generatedProperties,
+            $repositoryClass,
+            $softDeleteProperty,
         );
     }
 
@@ -761,6 +819,21 @@ final class MetadataFactory
     ): ClassMetadata {
         if ($idProperties === []) {
             throw new MappingException("Entity '{$className}' must define at least one #[Column(primary: true)] identifier");
+        }
+
+        if ($repositoryClass !== null) {
+            if (!class_exists($repositoryClass)) {
+                throw new MappingException(
+                    "Entity '{$className}' references unknown repository class '{$repositoryClass}'",
+                );
+            }
+
+            if (!is_subclass_of($repositoryClass, EntityRepositoryInterface::class)) {
+                throw new MappingException(
+                    "Repository class '{$repositoryClass}' for entity '{$className}' must implement "
+                    . EntityRepositoryInterface::class,
+                );
+            }
         }
 
         if ($generatedProperties !== []) {
@@ -820,6 +893,7 @@ final class MetadataFactory
     public function clearCache(): void
     {
         $this->metadata = [];
+        self::$sharedMetadata = [];
         $this->reflection->clearCache();
     }
 

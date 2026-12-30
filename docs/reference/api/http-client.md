@@ -86,6 +86,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?string $dnsNameserver`
 - `public readonly ?string $userAgent`
 - `public readonly array $defaultHeaders`
+- `public readonly array $sensitiveHeaders`
 - `public readonly bool $allowSelfSigned`
 - `public readonly bool $asyncDns`
 - `public readonly bool $bufferRequestBodies`
@@ -113,7 +114,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(float $connectTimeout = 5.0, float $requestTimeout = 30.0, float $idleTimeout = 30.0, int $maxRedirects = 10, bool $followRedirects = true, int $maxHeaderBytes = 65536, int $maxResponseBytes = 16777216, bool $decompress = true, bool $keepAlive = true, int $maxIdleConnectionsPerOrigin = 64, ?string $userAgent = 'Renesans HttpClient/0.1', array $defaultHeaders = [], bool $verifyPeer = true, bool $verifyPeerName = true, bool $allowSelfSigned = false, ?string $caFile = null, ?string $caPath = null, bool $http2 = true, bool $h2c = false, bool $h2cUpgrade = false, bool $bufferRequestBodies = false, int $responseBufferThreshold = 8192, bool $http2Push = false, ?string $acceptEncoding = null, int $maxConnectionsPerOrigin = 64, int $maxConnectionsTotal = 256, float $idleSweepInterval = 10.0, bool $asyncDns = true, ?string $dnsNameserver = null, float $dnsTimeout = 2.0, ?callable $addressFilter = null)`
+- `public function __construct(float $connectTimeout = 5.0, float $requestTimeout = 30.0, float $idleTimeout = 30.0, int $maxRedirects = 10, bool $followRedirects = true, int $maxHeaderBytes = 65536, int $maxResponseBytes = 16777216, bool $decompress = true, bool $keepAlive = true, int $maxIdleConnectionsPerOrigin = 64, ?string $userAgent = 'Renesans HttpClient/0.1', array $defaultHeaders = [], bool $verifyPeer = true, bool $verifyPeerName = true, bool $allowSelfSigned = false, ?string $caFile = null, ?string $caPath = null, bool $http2 = true, bool $h2c = false, bool $h2cUpgrade = false, bool $bufferRequestBodies = false, int $responseBufferThreshold = 8192, bool $http2Push = false, ?string $acceptEncoding = null, int $maxConnectionsPerOrigin = 64, int $maxConnectionsTotal = 256, float $idleSweepInterval = 10.0, bool $asyncDns = true, ?string $dnsNameserver = null, float $dnsTimeout = 2.0, ?callable $addressFilter = null, ?array $sensitiveHeaders = null)`
 - `public function getNormalizedDefaultHeaders(): array`
 - `public function withAddressFilter(?callable $addressFilter): Renesans\Http\Client\HttpClientOptions` — Returns a copy of the options with a connection-time address filter.
 - `public function withRedirectsDisabled(): Renesans\Http\Client\HttpClientOptions` — Returns a copy of the options with automatic redirects disabled.

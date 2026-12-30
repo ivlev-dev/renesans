@@ -164,9 +164,19 @@ final class WebhookSignerTest extends TestCase
             'x-webhook-signature' => $signer->sign($secret, 'evt_9', $body, $timestamp),
         ];
 
-        $verifier = new WebhookConsumerVerifier($secret, tolerance: 60, clock: static fn (): int => $timestamp);
+        $verifier = new WebhookConsumerVerifier(
+            $secret,
+            tolerance: 60,
+            clock: static fn (): int => $timestamp,
+            allowInMemoryReplayStore: true,
+        );
         self::assertTrue($verifier->verify($body, $headers));
-        $verifier->verifyOrFail($body, $headers);
+        (new WebhookConsumerVerifier(
+            $secret,
+            tolerance: 60,
+            clock: static fn (): int => $timestamp,
+            allowInMemoryReplayStore: true,
+        ))->verifyOrFail($body, $headers);
 
         // PSR-7 style list header values.
         $psrHeaders = [
@@ -174,7 +184,14 @@ final class WebhookSignerTest extends TestCase
             'X-Webhook-Timestamp' => [(string) $timestamp],
             'X-Webhook-Signature' => [$headers['x-webhook-signature']],
         ];
-        self::assertTrue($verifier->verify($body, $psrHeaders, $timestamp));
+        self::assertTrue(
+            (new WebhookConsumerVerifier(
+                $secret,
+                tolerance: 60,
+                clock: static fn (): int => $timestamp,
+                allowInMemoryReplayStore: true,
+            ))->verify($body, $psrHeaders, $timestamp),
+        );
 
         self::assertFalse($verifier->verify($body . ' ', $headers));
         self::assertFalse($verifier->verify($body, $headers, $timestamp + 61));
@@ -203,7 +220,13 @@ final class WebhookSignerTest extends TestCase
         $signer = new WebhookSigner();
         $timestamp = 1700000000;
         $body = '{}';
-        $verifier = new WebhookConsumerVerifier([$new, $old], $signer, 300, static fn (): int => $timestamp);
+        $verifier = new WebhookConsumerVerifier(
+            [$new, $old],
+            $signer,
+            300,
+            static fn (): int => $timestamp,
+            allowInMemoryReplayStore: true,
+        );
 
         self::assertTrue($verifier->verify($body, [
             'X-Webhook-Id' => 'id',
@@ -241,6 +264,7 @@ final class WebhookSignerTest extends TestCase
             tolerance: 300,
             clock: static fn (): int => $timestamp,
             replayStore: new \Renesans\Webhooks\InMemoryWebhookReplayStore(),
+            allowInMemoryReplayStore: true,
         );
         self::assertTrue($verifier->verify($body, $headers));
         self::assertFalse($verifier->verify($body, $headers), 'replay must be rejected');
@@ -252,10 +276,22 @@ final class WebhookSignerTest extends TestCase
             'X-Webhook-Timestamp' => (string) $timestamp,
             'X-Webhook-Signature' => $signer->sign($secret, 'evt_9', $mismatchBody, $timestamp),
         ];
-        $freshVerifier = new WebhookConsumerVerifier($secret, $signer, 300, static fn (): int => $timestamp);
+        $freshVerifier = new WebhookConsumerVerifier(
+            $secret,
+            $signer,
+            300,
+            static fn (): int => $timestamp,
+            allowInMemoryReplayStore: true,
+        );
         self::assertFalse($freshVerifier->verify($mismatchBody, $mismatchHeaders));
 
-        $nonJsonVerifier = new WebhookConsumerVerifier($secret, $signer, 300, static fn (): int => $timestamp);
+        $nonJsonVerifier = new WebhookConsumerVerifier(
+            $secret,
+            $signer,
+            300,
+            static fn (): int => $timestamp,
+            allowInMemoryReplayStore: true,
+        );
         $plain = 'plain text payload';
         self::assertTrue($nonJsonVerifier->verify($plain, [
             'X-Webhook-Id' => 'evt_plain',

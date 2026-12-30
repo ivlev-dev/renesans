@@ -125,7 +125,9 @@ final class MetadataAndOptionsTest extends TestCase
             'urn:ietf:params:oauth:grant-type:device_code',
         ], $data['grant_types_supported']);
         self::assertSame(['client_secret_basic', 'client_secret_post', 'none'], $data['token_endpoint_auth_methods_supported']);
-        self::assertSame(['S256', 'plain'], $data['code_challenge_methods_supported']);
+        self::assertSame(['S256'], $data['code_challenge_methods_supported']);
+        self::assertFalse($data['request_parameter_supported']);
+        self::assertFalse($data['request_uri_parameter_supported']);
         self::assertSame(['openid', 'profile'], $data['scopes_supported']);
 
         $decoded = json_decode($metadata->toJson(), true, 512, JSON_THROW_ON_ERROR);

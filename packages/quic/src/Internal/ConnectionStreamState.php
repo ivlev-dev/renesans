@@ -22,8 +22,20 @@ use Renesans\Quic\Transport\TransportParameters;
  */
 final class ConnectionStreamState
 {
-    /** @var array<int, array{data: string, pending: array<int, string>, fin: bool}> */
+    private const int ERROR_FLOW_CONTROL = 0x03;
+    private const int ERROR_STREAM_STATE = 0x05;
+    private const int ERROR_FINAL_SIZE = 0x06;
+    private const int DEFAULT_MAX_BUFFERED_STREAM_BYTES = 1_048_576;
+    private const int DEFAULT_MAX_RECEIVE_STREAMS = 512;
+    private const int DEFAULT_MAX_PENDING_CHUNKS = 1024;
+
+    /** @var array<int, array{buffer: ReassemblyBufferState, fin: bool, finReceived: bool, finalSize: ?int}> */
     private array $receiveStreams = [];
+
+    /** @var array<int, true> */
+    private array $closedReceiveStreams = [];
+
+    private int $bufferedStreamBytes = 0;
 
     /** @var array<int, int> */
     private array $sendStreamOffsets = [];
@@ -81,8 +93,11 @@ final class ConnectionStreamState
 
     private int $nextUnidirectionalStreamIndex = 0;
 
-    public function __construct(private readonly bool $isClient)
-    {
+    public function __construct(
+        private readonly bool $isClient,
+        private readonly int $maxBufferedStreamBytes = self::DEFAULT_MAX_BUFFERED_STREAM_BYTES,
+        private readonly int $maxReceiveStreams = self::DEFAULT_MAX_RECEIVE_STREAMS,
+    ) {
     }
 
     /**
@@ -187,12 +202,65 @@ final class ConnectionStreamState
 
     public function receivedStreamData(int $streamId): string
     {
-        return $this->receiveStreams[$streamId]['data'] ?? '';
+        $state = $this->receiveStreams[$streamId] ?? null;
+
+        return $state === null ? '' : $state['buffer']->buffer();
+    }
+
+    public function consumeStreamData(int $streamId): string
+    {
+        $state = $this->receiveStreams[$streamId] ?? null;
+
+        if ($state === null) {
+            return '';
+        }
+
+        $data = $state['buffer']->take($state['buffer']->bufferLength());
+
+        if ($data === '') {
+            return '';
+        }
+
+        $released = \strlen($data);
+        $this->bufferedStreamBytes = \max(0, $this->bufferedStreamBytes - $released);
+        $this->releaseReceiveCredit($streamId, $released);
+
+        return $data;
+    }
+
+    public function closeReceiveStream(int $streamId): void
+    {
+        if (isset($this->closedReceiveStreams[$streamId])) {
+            return;
+        }
+
+        $this->closedReceiveStreams[$streamId] = true;
+        $state = $this->receiveStreams[$streamId] ?? null;
+
+        if ($state === null) {
+            return;
+        }
+
+        $freed = $state['buffer']->size();
+
+        if ($freed > 0) {
+            $state['buffer']->clear();
+            $this->bufferedStreamBytes = \max(0, $this->bufferedStreamBytes - $freed);
+            $this->releaseReceiveCredit($streamId, $freed);
+        }
+
+        $state['fin'] = true;
+        $this->receiveStreams[$streamId] = $state;
+    }
+
+    public function bufferedStreamBytes(): int
+    {
+        return $this->bufferedStreamBytes;
     }
 
     public function isStreamFinished(int $streamId): bool
     {
-        return $this->receiveStreams[$streamId]['fin'] ?? false;
+        return ($this->receiveStreams[$streamId]['fin'] ?? false) || isset($this->closedReceiveStreams[$streamId]);
     }
 
     public function isStreamReset(int $streamId): bool
@@ -244,6 +312,7 @@ final class ConnectionStreamState
 
     public function handleMaxStreamData(int $streamId, int $maxStreamData): void
     {
+        $this->assertPeerReceiverRole($streamId);
         $current = $this->peerStreamMaxData[$streamId] ?? 0;
         $this->peerStreamMaxData[$streamId] = \max($current, $maxStreamData);
     }
@@ -257,24 +326,49 @@ final class ConnectionStreamState
         }
     }
 
-    public function handleResetStream(int $streamId, int $errorCode): void
+    public function handleResetStream(int $streamId, int $errorCode, ?int $finalSize = null): void
     {
         $this->assertPeerStreamWithinLimit($streamId);
+        $this->assertPeerSenderRole($streamId);
+        $state = $this->receiveStreams[$streamId] ?? [
+            'buffer' => new ReassemblyBufferState(self::DEFAULT_MAX_PENDING_CHUNKS, $this->maxBufferedStreamBytes),
+            'fin' => false,
+            'finReceived' => false,
+            'finalSize' => null,
+        ];
+        $this->applyFinalSize($streamId, $state, $finalSize);
         $this->resetStreams[$streamId] = $errorCode;
         $this->resetReliableSizes[$streamId] = null;
-        $this->receiveStreams[$streamId]['fin'] = true;
+        $state['fin'] = true;
+        $state['finReceived'] = true;
+        $this->receiveStreams[$streamId] = $state;
 
         foreach ($this->streamResetCallbacks as $callback) {
             $callback($streamId, $errorCode, null);
         }
     }
 
-    public function handleResetStreamAt(int $streamId, int $errorCode, int $reliableSize): void
+    public function handleResetStreamAt(int $streamId, int $errorCode, int $reliableSize, ?int $finalSize = null): void
     {
         $this->assertPeerStreamWithinLimit($streamId);
+
+        if ($finalSize !== null && ($reliableSize < 0 || $reliableSize > $finalSize)) {
+            throw new QuicException('RESET_STREAM_AT reliable size exceeds final size', self::ERROR_FINAL_SIZE);
+        }
+
+        $this->assertPeerSenderRole($streamId);
+        $state = $this->receiveStreams[$streamId] ?? [
+            'buffer' => new ReassemblyBufferState(self::DEFAULT_MAX_PENDING_CHUNKS, $this->maxBufferedStreamBytes),
+            'fin' => false,
+            'finReceived' => false,
+            'finalSize' => null,
+        ];
+        $this->applyFinalSize($streamId, $state, $finalSize);
         $this->resetStreams[$streamId] = $errorCode;
         $this->resetReliableSizes[$streamId] = $reliableSize;
-        $this->receiveStreams[$streamId]['fin'] = true;
+        $state['fin'] = true;
+        $state['finReceived'] = true;
+        $this->receiveStreams[$streamId] = $state;
 
         foreach ($this->streamResetCallbacks as $callback) {
             $callback($streamId, $errorCode, $reliableSize);
@@ -283,6 +377,7 @@ final class ConnectionStreamState
 
     public function handleStopSending(int $streamId, int $errorCode): void
     {
+        $this->assertPeerReceiverRole($streamId);
         $this->sendStoppedStreams[$streamId] = $errorCode;
 
         foreach ($this->stopSendingCallbacks as $callback) {
@@ -311,7 +406,7 @@ final class ConnectionStreamState
         }
 
         if ($frame instanceof ResetStreamFrame) {
-            $this->handleResetStream($frame->streamId, $frame->errorCode);
+            $this->handleResetStream($frame->streamId, $frame->errorCode, $frame->finalSize);
 
             return true;
         }
@@ -321,6 +416,7 @@ final class ConnectionStreamState
                 $frame->streamId,
                 $frame->errorCode,
                 $frame->reliableSize,
+                $frame->finalSize,
             );
 
             return true;
@@ -338,58 +434,144 @@ final class ConnectionStreamState
     public function handleStreamFrame(StreamFrame $frame): void
     {
         $this->assertPeerStreamWithinLimit($frame->streamId);
+        $this->assertPeerSenderRole($frame->streamId);
 
-        if (isset($this->resetStreams[$frame->streamId])) {
+        if (isset($this->resetStreams[$frame->streamId]) || isset($this->closedReceiveStreams[$frame->streamId])) {
             return;
         }
 
         $streamMax = $this->localStreamReceiveMax[$frame->streamId]
             ??= $this->initialReceiveStreamLimit($frame->streamId);
-        $frameEnd = $frame->offset + \strlen($frame->data);
+        $dataLength = \strlen($frame->data);
 
-        if ($frameEnd > $streamMax) {
-            throw new QuicException('Stream receive flow control limit exceeded');
+        if ($frame->offset < 0 || $frame->offset > \PHP_INT_MAX - $dataLength) {
+            throw new QuicException('Stream receive flow control limit exceeded', self::ERROR_FLOW_CONTROL);
         }
 
-        if (!isset($this->receiveStreams[$frame->streamId])) {
-            $this->receiveStreams[$frame->streamId] = ['data' => '', 'pending' => [], 'fin' => false];
+        $frameEnd = $frame->offset + $dataLength;
+
+        if ($frameEnd > $streamMax) {
+            throw new QuicException('Stream receive flow control limit exceeded', self::ERROR_FLOW_CONTROL);
+        }
+
+        $existing = $this->receiveStreams[$frame->streamId] ?? null;
+
+        if ($existing !== null) {
+            if ($existing['finalSize'] !== null) {
+                if ($frameEnd > $existing['finalSize'] || ($frame->fin && $frameEnd !== $existing['finalSize'])) {
+                    throw new QuicException('STREAM data conflicts with final size', self::ERROR_FINAL_SIZE);
+                }
+            }
+
+            if ($frame->fin) {
+                if ($existing['finalSize'] !== null && $existing['finalSize'] !== $frameEnd) {
+                    throw new QuicException('STREAM final size changed', self::ERROR_FINAL_SIZE);
+                }
+
+                if ($existing['buffer']->highestEnd() > $frameEnd) {
+                    throw new QuicException('STREAM final size is smaller than received data', self::ERROR_FINAL_SIZE);
+                }
+            }
+        }
+
+        if ($existing === null) {
+            if (\count($this->receiveStreams) >= $this->maxReceiveStreams) {
+                throw new QuicException('Too many receive streams', self::ERROR_FLOW_CONTROL);
+            }
+
+            $this->receiveStreams[$frame->streamId] = [
+                'buffer' => new ReassemblyBufferState(self::DEFAULT_MAX_PENDING_CHUNKS, $this->maxBufferedStreamBytes),
+                'fin' => false,
+                'finReceived' => false,
+                'finalSize' => null,
+            ];
         }
 
         $state = &$this->receiveStreams[$frame->streamId];
-        $newData = ReassemblyBuffer::append($state['data'], $state['pending'], $frame->offset, $frame->data);
-        $newLength = \strlen($newData);
+        $result = $state['buffer']->append(
+            $frame->offset,
+            $frame->data,
+            $streamMax,
+            $this->localMaxData,
+            $this->localTotalReceived,
+            self::ERROR_FLOW_CONTROL,
+            $this->maxBufferedStreamBytes,
+            $this->bufferedStreamBytes,
+        );
+        $newData = $result['appended'];
+        $accepted = $result['accepted'];
 
-        if ($newLength > 0) {
-            if ($this->localTotalReceived + $newLength > $this->localMaxData) {
-                throw new QuicException('Connection receive flow control limit exceeded');
-            }
-
-            $this->localTotalReceived += $newLength;
-
-            if ($this->localMaxData - $this->localTotalReceived <= 0) {
-                $this->localMaxData += $newLength;
-                $this->pendingMaxData = $this->localMaxData;
-            }
-
-            if ($this->localStreamReceiveMax[$frame->streamId] - \strlen($state['data']) <= 0) {
-                $this->localStreamReceiveMax[$frame->streamId] += $newLength;
-                $this->pendingMaxStreamData[$frame->streamId] = $this->localStreamReceiveMax[$frame->streamId];
-            }
+        if ($accepted > 0) {
+            $this->localTotalReceived += $accepted;
+            $this->bufferedStreamBytes += $accepted;
         }
 
-        $alreadyFinished = $state['fin'];
+        $alreadyDelivered = $state['fin'];
 
         if ($frame->fin) {
+            $state['finReceived'] = true;
+            $state['finalSize'] = $frameEnd;
+        }
+
+        $finNow = !$alreadyDelivered
+            && $state['finReceived']
+            && $state['finalSize'] !== null
+            && $state['buffer']->contiguousEnd() >= $state['finalSize'];
+
+        if ($finNow) {
             $state['fin'] = true;
         }
 
-        if ($newData === '' && (!$frame->fin || $alreadyFinished)) {
+        $finToDeliver = $finNow;
+
+        if ($newData === '' && !$finToDeliver) {
             return;
         }
 
         foreach ($this->streamCallbacks as $callback) {
-            $callback($frame->streamId, $newData, $frame->fin);
+            $callback($frame->streamId, $newData, $finToDeliver);
         }
+    }
+
+    /**
+     * @param array{buffer: ReassemblyBufferState, fin: bool, finReceived: bool, finalSize: ?int} $state
+     */
+    private function applyFinalSize(int $streamId, array &$state, ?int $finalSize): void
+    {
+        if ($finalSize === null) {
+            return;
+        }
+
+        $streamMax = $this->localStreamReceiveMax[$streamId]
+            ??= $this->initialReceiveStreamLimit($streamId);
+
+        if ($finalSize < 0 || $finalSize > $streamMax) {
+            throw new QuicException('RESET_STREAM final size exceeds flow control limit', self::ERROR_FLOW_CONTROL);
+        }
+
+        if ($state['finalSize'] !== null && $state['finalSize'] !== $finalSize) {
+            throw new QuicException('Stream final size changed', self::ERROR_FINAL_SIZE);
+        }
+
+        if ($state['buffer']->highestEnd() > $finalSize) {
+            throw new QuicException('Stream final size is smaller than received data', self::ERROR_FINAL_SIZE);
+        }
+
+        $state['finalSize'] = $finalSize;
+    }
+
+    private function releaseReceiveCredit(int $streamId, int $released): void
+    {
+        if ($released <= 0) {
+            return;
+        }
+
+        $this->localMaxData += $released;
+        $this->pendingMaxData = $this->localMaxData;
+        $streamMax = $this->localStreamReceiveMax[$streamId]
+            ?? $this->initialReceiveStreamLimit($streamId);
+        $this->localStreamReceiveMax[$streamId] = $streamMax + $released;
+        $this->pendingMaxStreamData[$streamId] = $this->localStreamReceiveMax[$streamId];
     }
 
     public function initializeSendLimits(TransportParameters $parameters): void
@@ -489,6 +671,26 @@ final class ConnectionStreamState
 
         if ($streamIndex >= $parameters->initialMaxStreamsBidi) {
             throw new QuicException('Peer bidirectional stream limit exceeded');
+        }
+    }
+
+    private function assertPeerSenderRole(int $streamId): void
+    {
+        $isUnidirectional = ($streamId & 0x02) !== 0;
+        $localInitiated = ($streamId & 0x01) === ($this->isClient ? 0 : 1);
+
+        if ($isUnidirectional && $localInitiated) {
+            throw new QuicException('Peer must not send stream data on a locally initiated unidirectional stream', self::ERROR_STREAM_STATE);
+        }
+    }
+
+    private function assertPeerReceiverRole(int $streamId): void
+    {
+        $isUnidirectional = ($streamId & 0x02) !== 0;
+        $localInitiated = ($streamId & 0x01) === ($this->isClient ? 0 : 1);
+
+        if ($isUnidirectional && !$localInitiated) {
+            throw new QuicException('Peer must not send receiver control frames on its own unidirectional stream', self::ERROR_STREAM_STATE);
         }
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Http2;
 
 use InvalidArgumentException;
+use Renesans\Http2\Exception\FrameSizeException;
 use Renesans\Http2\Exception\ProtocolException;
 
 final class Settings
@@ -15,6 +16,7 @@ final class Settings
     public const int INITIAL_WINDOW_SIZE = 4;
     public const int MAX_FRAME_SIZE = 5;
     public const int MAX_HEADER_LIST_SIZE = 6;
+    public const int UNLIMITED = 0xFFFFFFFF;
 
     private const int MIN_MAX_FRAME_SIZE = 16384;
     private const int MAX_UINT32 = 0xFFFFFFFF;
@@ -23,7 +25,7 @@ final class Settings
     public function __construct(
         public readonly int $headerTableSize = 4096,
         public readonly bool $enablePush = true,
-        public readonly int $maxConcurrentStreams = 0,
+        public readonly int $maxConcurrentStreams = self::UNLIMITED,
         public readonly int $initialWindowSize = 65535,
         public readonly int $maxFrameSize = self::MIN_MAX_FRAME_SIZE,
         public readonly int $maxHeaderListSize = 0,
@@ -64,19 +66,19 @@ final class Settings
         }
         if ($frame->hasFlag(Flags::ACK)) {
             if ($frame->payload !== '') {
-                throw new ProtocolException('SETTINGS ACK frame must have empty payload');
+                throw new FrameSizeException('SETTINGS ACK frame must have empty payload');
             }
 
-            return new self();
+            throw new ProtocolException('SETTINGS ACK frame does not contain settings');
         }
         $length = strlen($frame->payload);
         if ($length % 6 !== 0) {
-            throw new ProtocolException('SETTINGS payload length must be a multiple of 6');
+            throw new FrameSizeException('SETTINGS payload length must be a multiple of 6');
         }
 
         $headerTableSize = 4096;
         $enablePush = true;
-        $maxConcurrentStreams = 0;
+        $maxConcurrentStreams = self::UNLIMITED;
         $initialWindowSize = 65535;
         $maxFrameSize = self::MIN_MAX_FRAME_SIZE;
         $maxHeaderListSize = 0;

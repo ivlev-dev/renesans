@@ -44,6 +44,7 @@ Namespace: `Renesans\Dns`, `Renesans\Dns\Exception`. Публичных типо
 
 - `public readonly bool $cacheEnabled`
 - `public readonly bool $coalesceInFlight`
+- `public readonly bool $randomizeCase`
 - `public readonly bool $tcpFallbackOnTruncated`
 - `public readonly bool $useEdns`
 - `public readonly float $cacheMaxTtl`
@@ -56,7 +57,7 @@ Namespace: `Renesans\Dns`, `Renesans\Dns\Exception`. Публичных типо
 
 **Methods**
 
-- `public function __construct(float $timeout = 2.0, int $retries = 1, int $udpPayloadSize = 1232, bool $useEdns = true, bool $tcpFallbackOnTruncated = true, int $port = 53, bool $cacheEnabled = true, int $cacheMaxEntries = 256, float $cacheMaxTtl = 3600.0, float $negativeCacheTtl = 30.0, bool $coalesceInFlight = true)`
+- `public function __construct(float $timeout = 2.0, int $retries = 1, int $udpPayloadSize = 1232, bool $useEdns = true, bool $tcpFallbackOnTruncated = true, int $port = 53, bool $cacheEnabled = true, int $cacheMaxEntries = 256, float $cacheMaxTtl = 3600.0, float $negativeCacheTtl = 30.0, bool $coalesceInFlight = true, bool $randomizeCase = false)`
 
 ## `Renesans\Dns\DnsCodec`
 

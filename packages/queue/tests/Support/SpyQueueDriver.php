@@ -31,6 +31,8 @@ final class SpyQueueDriver implements QueueDriverInterface, QueueLeaseRenewalInt
 
     public ?\Throwable $renewError = null;
 
+    public int $reserveFailures = 0;
+
     public function __construct(
         private readonly QueueDriverInterface $inner,
     ) {
@@ -44,6 +46,12 @@ final class SpyQueueDriver implements QueueDriverInterface, QueueLeaseRenewalInt
     public function reserve(string $queue, int $now, int $visibilityTimeout): ?ReservedJob
     {
         $this->reserveCalls++;
+
+        if ($this->reserveFailures > 0) {
+            $this->reserveFailures--;
+
+            throw new QueueDriverException('reserve failed');
+        }
 
         return $this->inner->reserve($queue, $now, $visibilityTimeout);
     }

@@ -88,6 +88,33 @@ final class PostgresDriverTest extends TestCase
         }
     }
 
+    #[Test]
+    public function resolvesHostFromOptionsWhenTopLevelHostIsDefault(): void
+    {
+        $error = $this->insideCoroutine(
+            fn () => (new PostgresDriver())->connect(new ConnectionOptions(
+                'pgsql',
+                database: 'app',
+                username: 'renesans',
+                options: [
+                    'host' => 'nonexistent.invalid',
+                    'connect_timeout' => 0.2,
+                ],
+            )),
+        );
+        self::assertInstanceOf(ConnectionException::class, $error);
+        self::assertStringContainsString('nonexistent.invalid', $error->getMessage());
+        self::assertStringNotContainsString('127.0.0.1', $error->getMessage());
+    }
+
+    #[Test]
+    public function doesNotRequireOpensslButSuggestsIt(): void
+    {
+        $composer = json_decode((string) file_get_contents(dirname(__DIR__) . '/composer.json'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertArrayNotHasKey('ext-openssl', $composer['require'] ?? []);
+        self::assertArrayHasKey('ext-openssl', $composer['suggest'] ?? []);
+    }
+
     private function insideCoroutine(callable $callback): \Throwable
     {
         $loop = new EventLoop();

@@ -6,13 +6,18 @@ namespace Renesans\Session;
 
 use InvalidArgumentException;
 
-final class FileSessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface
+final class FileSessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface, SessionStoreLockInterface, SessionStoreUserInterface
 {
     private const string ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
 
     private const string FILE_SUFFIX = '.session';
 
     private readonly string $directory;
+
+    /**
+     * @var array<string, array{token: string, handle: resource}>
+     */
+    private array $locks = [];
 
     /**
      * @var \Closure(): int
@@ -30,6 +35,61 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
         $this->directory = $normalized;
         $this->clock = $clock ?? static fn (): int => time();
         $this->ensureDirectory();
+    }
+
+    public function acquireLock(string $id, string $token, int $ttlSeconds): bool
+    {
+        self::assertValidId($id);
+
+        if ($token === '') {
+            throw new InvalidArgumentException('Session lock token must not be empty');
+        }
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session lock TTL must be positive');
+        }
+
+        $this->ensureDirectory();
+        $path = $this->lockPathForId($id);
+        $key = $id . "\0" . $token;
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
+        $handle = @fopen($path, 'c');
+
+        if ($handle === false) {
+            throw new SessionStoreException(sprintf('Unable to open session lock file: %s', $path));
+        }
+
+        if (!self::quietBool(fn (): bool => flock($handle, \LOCK_EX | \LOCK_NB))) {
+            fclose($handle);
+
+            return false;
+        }
+
+        $this->locks[$key] = ['token' => $token, 'handle' => $handle];
+
+        return true;
+    }
+
+    public function releaseLock(string $id, string $token): void
+    {
+        if (!self::isValidId($id)) {
+            return;
+        }
+
+        $key = $id . "\0" . $token;
+        $lock = $this->locks[$key] ?? null;
+
+        if ($lock === null) {
+            return;
+        }
+
+        unset($this->locks[$key]);
+        $handle = $lock['handle'];
+
+        if (is_resource($handle)) {
+            self::quietBool(fn (): bool => flock($handle, \LOCK_UN));
+            self::quietBool(fn (): bool => fclose($handle));
+        }
     }
 
     public function read(string $id): ?array
@@ -274,6 +334,52 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
         }
     }
 
+    public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int
+    {
+        if ($userId === '' || $sessionKey === '') {
+            return 0;
+        }
+
+        $entries = self::quietValue(fn (): array|false => scandir($this->directory));
+
+        if ($entries === false) {
+            return 0;
+        }
+
+        $removed = 0;
+
+        foreach ($entries as $entry) {
+            if (!str_ends_with($entry, self::FILE_SUFFIX)) {
+                continue;
+            }
+
+            $id = substr($entry, 0, -strlen(self::FILE_SUFFIX));
+
+            if (!self::isValidId($id)) {
+                continue;
+            }
+
+            $payload = $this->read($id);
+
+            if ($payload === null) {
+                continue;
+            }
+
+            $value = $payload[$sessionKey] ?? null;
+
+            if (is_array($payload['data'] ?? null)) {
+                $value = $payload['data'][$sessionKey] ?? $value;
+            }
+
+            if ((is_string($value) || is_int($value)) && (string) $value === $userId) {
+                $this->destroy($id);
+                $removed++;
+            }
+        }
+
+        return $removed;
+    }
+
     public function gc(int $maxLifetimeSeconds): int
     {
         if ($maxLifetimeSeconds < 0) {
@@ -359,6 +465,11 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
         return $this->directory . \DIRECTORY_SEPARATOR . $id . self::FILE_SUFFIX;
     }
 
+    private function lockPathForId(string $id): string
+    {
+        return $this->directory . \DIRECTORY_SEPARATOR . '.lock-' . $id;
+    }
+
     private function now(): int
     {
         return ($this->clock)();
@@ -375,6 +486,24 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
     {
         if (!self::isValidId($id)) {
             throw new InvalidSessionException('Invalid session ID');
+        }
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        return (bool) self::quietValue($operation);
+    }
+
+    private static function quietValue(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
         }
     }
 }

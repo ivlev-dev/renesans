@@ -38,6 +38,13 @@ final class WebSocketSecurityTest extends WebSocketTestCase
             $this->assertSame(101, $raw->readHttpResponse(false)['status']);
             $raw->close();
 
+            foreach (['https://' . $address, 'wss://' . $address, 'ws://' . $address] as $origin) {
+                $raw = $this->connectRaw($http);
+                $raw->sendHandshake($address, '/ws', null, ['Origin' => $origin]);
+                $this->assertSame(403, $raw->readHttpResponse(true)['status'], 'Origin: ' . $origin);
+                $raw->close();
+            }
+
             $raw = $this->connectRaw($http);
             $raw->sendHandshake($address);
             $this->assertSame(101, $raw->readHttpResponse(false)['status']);

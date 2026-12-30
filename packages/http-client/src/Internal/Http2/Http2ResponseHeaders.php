@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Client\Internal\Http2;
 
+use Renesans\Http\Client\Internal\HeaderValidator;
 use Renesans\Http\Client\Internal\ProtocolException;
 
 final class Http2ResponseHeaders
@@ -82,7 +83,7 @@ final class Http2ResponseHeaders
                 throw new ProtocolException('Connection-specific HTTP/2 header is not allowed: ' . $name);
             }
 
-            if (strcspn($value, "\r\n\0") !== strlen($value)) {
+            if (!HeaderValidator::isValidValue($value)) {
                 throw new ProtocolException('Invalid HTTP/2 header value for: ' . $name);
             }
 
@@ -154,7 +155,7 @@ final class Http2ResponseHeaders
             throw new ProtocolException('Connection-specific HTTP/2 header is not allowed: ' . $name);
         }
 
-        if (strcspn($value, "\r\n\0") !== strlen($value)) {
+        if (!HeaderValidator::isValidValue($value)) {
             throw new ProtocolException('Invalid HTTP/2 header value for: ' . $name);
         }
     }

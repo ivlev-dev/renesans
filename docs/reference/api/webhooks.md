@@ -4,7 +4,17 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Webhooks`, `Renesans\Webhooks\Exception`. Публичных типов: 35.
+Namespace: `Renesans\Webhooks`, `Renesans\Webhooks\Exception`. Публичных типов: 38.
+
+## `Renesans\Webhooks\ClaimableWebhookDeliveryStoreInterface`
+
+**interface** · namespace `Renesans\Webhooks`
+
+- Расширяет интерфейсы: `Renesans\Webhooks\WebhookDeliveryStoreInterface`
+
+**Methods**
+
+- `public function claim(string $deliveryId, ?Renesans\Webhooks\WebhookDeliveryRecord $candidate, int $now, int $leaseUntil): ?Renesans\Webhooks\WebhookDeliveryRecord`
 
 ## `Renesans\Webhooks\DeliveryResult`
 
@@ -109,10 +119,11 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Webhooks`
 
-- Реализует: `Renesans\Webhooks\WebhookDeliveryStoreInterface`
+- Реализует: `Renesans\Webhooks\ClaimableWebhookDeliveryStoreInterface`, `Renesans\Webhooks\WebhookDeliveryStoreInterface`
 
 **Methods**
 
+- `public function claim(string $deliveryId, ?Renesans\Webhooks\WebhookDeliveryRecord $candidate, int $now, int $leaseUntil): ?Renesans\Webhooks\WebhookDeliveryRecord`
 - `public function clear(): void`
 - `public function count(): int`
 - `public function deleteFailed(string $deliveryId): bool`
@@ -165,11 +176,19 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Webhooks`
 
-- Реализует: `Renesans\Webhooks\WebhookDeliveryStoreInterface`
+- Реализует: `Renesans\Webhooks\ClaimableWebhookDeliveryStoreInterface`, `Renesans\Webhooks\WebhookDeliveryStoreInterface`
+
+**Cases / Constants**
+
+- `public const int DEFAULT_COMPACT_AFTER_OPS = 1000`
+- `public const int DEFAULT_MAX_RECORDS = 10000`
+- `public const int DEFAULT_TERMINAL_RETENTION_SECONDS = 604800`
 
 **Methods**
 
-- `public function __construct(string $path)`
+- `public function __construct(string $path, ?int $maxRecords = self::DEFAULT_MAX_RECORDS, ?int $terminalRetentionSeconds = self::DEFAULT_TERMINAL_RETENTION_SECONDS, int $compactAfterOps = self::DEFAULT_COMPACT_AFTER_OPS)`
+- `public function claim(string $deliveryId, ?Renesans\Webhooks\WebhookDeliveryRecord $candidate, int $now, int $leaseUntil): ?Renesans\Webhooks\WebhookDeliveryRecord`
+- `public function compact(): void`
 - `public function count(): int`
 - `public function deleteFailed(string $deliveryId): bool`
 - `public function find(string $deliveryId): ?Renesans\Webhooks\WebhookDeliveryRecord`
@@ -178,15 +197,39 @@ _Публичных членов, объявленных в этом типе, �
 - `public function path(): string`
 - `public function save(Renesans\Webhooks\WebhookDeliveryRecord $record): void`
 
+## `Renesans\Webhooks\JsonFileWebhookReplayStore`
+
+**final class** · namespace `Renesans\Webhooks`
+
+- Реализует: `Renesans\Webhooks\WebhookReplayStoreInterface`
+
+**Cases / Constants**
+
+- `public const int DEFAULT_COMPACT_AFTER_OPS = 1000`
+- `public const int DEFAULT_MAX_ENTRIES = 100000`
+
+**Methods**
+
+- `public function __construct(string $path, int $maxEntries = self::DEFAULT_MAX_ENTRIES, int $compactAfterOps = self::DEFAULT_COMPACT_AFTER_OPS)`
+- `public function compact(): void`
+- `public function path(): string`
+- `public function remember(string $webhookId, int $now, int $ttlSeconds): bool`
+
 ## `Renesans\Webhooks\JsonFileWebhookStore`
 
 **final class** · namespace `Renesans\Webhooks`
 
 - Реализует: `Renesans\Webhooks\WebhookStoreInterface`
 
+**Cases / Constants**
+
+- `public const int DEFAULT_COMPACT_AFTER_OPS = 1000`
+- `public const int DEFAULT_MAX_ENDPOINTS = 10000`
+
 **Methods**
 
-- `public function __construct(string $path)`
+- `public function __construct(string $path, ?int $maxEndpoints = self::DEFAULT_MAX_ENDPOINTS, int $compactAfterOps = self::DEFAULT_COMPACT_AFTER_OPS)`
+- `public function compact(): void`
 - `public function delete(string $id): bool`
 - `public function find(string $id): ?Renesans\Webhooks\WebhookEndpoint`
 - `public function list(): array`
@@ -212,10 +255,22 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(bool $allowPrivate = false, array $allowedHosts = [], bool $resolveDns = true, ?callable $dnsResolver = null)`
+- `public function __construct(bool $allowPrivate = false, array $allowedHosts = [], bool $resolveDns = true, ?callable $dnsResolver = null, ?string $dnsNameserver = null)`
+- `public function allowsPrivate(): bool`
 - `public function assertAllowed(string $url): void`
 - `public function isAddressAllowed(string $ip): bool`
 - `public function isAllowed(string $url): bool`
+- `public function resolvesDns(): bool`
+
+## `Renesans\Webhooks\WebhookAddressFilteringHttpClientInterface`
+
+**interface** · namespace `Renesans\Webhooks`
+
+- Расширяет интерфейсы: `Psr\Http\Client\ClientInterface`, `Renesans\Webhooks\SafeWebhookHttpClientInterface`
+
+**Methods**
+
+- `public function withAddressFilter(callable $filter): Psr\Http\Client\ClientInterface`
 
 ## `Renesans\Webhooks\WebhookAddressPolicyInterface`
 
@@ -233,7 +288,7 @@ Optional extension of WebhookUrlPolicyInterface for connection-time IP validatio
 
 **Methods**
 
-- `public function __construct(Renesans\Webhooks\WebhookSecret|array $secrets, Renesans\Webhooks\WebhookSigner $signer = new \Renesans\Webhooks\WebhookSigner(...), int $tolerance = Renesans\Webhooks\WebhookSigner::DEFAULT_TOLERANCE, ?callable $clock = null, ?Renesans\Webhooks\WebhookReplayStoreInterface $replayStore = null)`
+- `public function __construct(Renesans\Webhooks\WebhookSecret|array $secrets, Renesans\Webhooks\WebhookSigner $signer = new \Renesans\Webhooks\WebhookSigner(...), int $tolerance = Renesans\Webhooks\WebhookSigner::DEFAULT_TOLERANCE, ?callable $clock = null, ?Renesans\Webhooks\WebhookReplayStoreInterface $replayStore = null, bool $allowInMemoryReplayStore = false)`
 - `public function verify(string $rawBody, array $headers, ?int $now = null): bool`
 - `public function verifyOrFail(string $rawBody, array $headers, ?int $now = null): void`
 

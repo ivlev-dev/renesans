@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Http3;
 
+use Renesans\Quic\QuicException;
 use Renesans\Quic\VarInt;
 
 final class Http3Settings
@@ -33,16 +34,32 @@ final class Http3Settings
         $length = \strlen($payload);
 
         while ($offset < $length) {
-            $id = VarInt::decode($payload, $offset);
-            $value = VarInt::decode($payload, $offset);
-
-            if (isset($settings[$id])) {
-                throw new Http3Exception('Duplicate HTTP/3 setting: ' . $id);
+            try {
+                $id = VarInt::decode($payload, $offset);
+                $value = VarInt::decode($payload, $offset);
+            } catch (QuicException $exception) {
+                throw new Http3Exception('Malformed HTTP/3 SETTINGS frame', 0, $exception, Http3ErrorCode::H3_FRAME_ERROR, null);
             }
 
+            if (isset($settings[$id])) {
+                throw new Http3Exception('Duplicate HTTP/3 setting: ' . $id, 0, null, Http3ErrorCode::H3_SETTINGS_ERROR);
+            }
+
+            self::validate($id, $value);
             $settings[$id] = $value;
         }
 
         return $settings;
+    }
+
+    private static function validate(int $id, int $value): void
+    {
+        if (\in_array($id, [
+            Http3Setting::ENABLE_CONNECT_PROTOCOL,
+            Http3Setting::H3_DATAGRAM,
+            Http3Setting::WT_ENABLED,
+        ], true) && $value > 1) {
+            throw new Http3Exception('Invalid HTTP/3 boolean setting: ' . $id, 0, null, Http3ErrorCode::H3_SETTINGS_ERROR);
+        }
     }
 }

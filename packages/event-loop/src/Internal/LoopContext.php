@@ -26,6 +26,11 @@ final class LoopContext
 
     private static int $activeFiberScopes = 0;
 
+    public static function hasMainContext(): bool
+    {
+        return self::$mainStack !== [];
+    }
+
     public static function current(): ?EventLoop
     {
         if (self::$mainStack === [] && self::$activeFiberScopes === 0) {
@@ -62,11 +67,58 @@ final class LoopContext
      */
     public static function run(EventLoop $loop, callable $callback, mixed ...$args): mixed
     {
-        self::push($loop);
+        $entered = self::enter($loop);
 
         try {
             return $callback(...$args);
         } finally {
+            self::leave($entered);
+        }
+    }
+
+    /**
+     * @internal
+     */
+    public static function enter(EventLoop $loop, bool $isDefaultLoop = false): bool
+    {
+        $fiber = \Fiber::getCurrent();
+
+        if ($fiber === null) {
+            if (self::$mainStack !== []) {
+                if (self::$mainStack[\array_key_last(self::$mainStack)] === $loop) {
+                    return false;
+                }
+            } elseif ($isDefaultLoop) {
+                return false;
+            }
+
+            self::$mainStack[] = $loop;
+
+            return true;
+        }
+
+        $stacks = self::$fiberStacks;
+        $stack = $stacks !== null ? ($stacks[$fiber] ?? []) : [];
+
+        if ($stack !== [] && $stack[\array_key_last($stack)] === $loop) {
+            return false;
+        }
+
+        if ($stack === [] && self::$mainStack === [] && $isDefaultLoop) {
+            return false;
+        }
+
+        self::push($loop);
+
+        return true;
+    }
+
+    /**
+     * @internal
+     */
+    public static function leave(bool $entered): void
+    {
+        if ($entered) {
             self::pop();
         }
     }

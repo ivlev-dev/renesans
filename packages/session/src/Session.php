@@ -39,6 +39,8 @@ final class Session
 
     private bool $destroyed = false;
 
+    private bool $persistedDestroyed = false;
+
     private bool $cookieRequired;
 
     private bool $regenerated = false;
@@ -54,6 +56,11 @@ final class Session
     private readonly \Closure $clock;
 
     private readonly int $idBytes;
+
+    /**
+     * @var (\Closure(): void)|null
+     */
+    private ?\Closure $lockReleaser = null;
 
     /**
      * @param array<string, mixed> $data
@@ -95,6 +102,48 @@ final class Session
         $this->lastActivityAt = $lastActivityAt;
         $this->isNew = $isNew;
         $this->cookieRequired = $isNew;
+    }
+
+    public function __destruct()
+    {
+        $this->releaseAttachedLock();
+    }
+
+    /**
+     * @internal
+     */
+    public function attachLockReleaser(\Closure $releaser): void
+    {
+        $this->releaseAttachedLock();
+        $this->lockReleaser = $releaser;
+    }
+
+    /**
+     * @internal
+     */
+    public function releaseAttachedLock(): void
+    {
+        $releaser = $this->lockReleaser;
+        $this->lockReleaser = null;
+
+        if ($releaser === null) {
+            return;
+        }
+
+        try {
+            $releaser();
+        } catch (\Throwable $error) {
+            \error_log(sprintf(
+                'Session lock release failed: %s: %s',
+                $error::class,
+                $error->getMessage(),
+            ));
+        }
+    }
+
+    public function isPersistedDestroyed(): bool
+    {
+        return $this->persistedDestroyed;
     }
 
     /**
@@ -362,6 +411,7 @@ final class Session
 
     public function regenerate(bool $destroyOld = true): void
     {
+        $this->persistedDestroyed = false;
         $oldId = $this->id;
         $this->id = self::generateId($this->idBytes);
 
@@ -376,6 +426,7 @@ final class Session
 
     public function invalidate(): void
     {
+        $this->persistedDestroyed = false;
         $this->oldIds[] = $this->id;
         $this->id = self::generateId($this->idBytes);
         $this->data = [];
@@ -392,6 +443,7 @@ final class Session
     public function destroy(): void
     {
         $this->destroyed = true;
+        $this->persistedDestroyed = false;
         $this->data = [];
         $this->flashCurrent = [];
         $this->flashNext = [];
@@ -483,12 +535,16 @@ final class Session
 
     public function markPersisted(int $now): void
     {
+        $wasDestroyed = $this->destroyed;
         $this->lastActivityAt = $now;
         $this->isNew = false;
         $this->dirty = false;
         $this->cookieRequired = false;
         $this->regenerated = false;
         $this->oldIds = [];
+        $this->destroyed = false;
+        $this->persistedDestroyed = $wasDestroyed;
+        $this->lockReleaser = null;
     }
 
     /**

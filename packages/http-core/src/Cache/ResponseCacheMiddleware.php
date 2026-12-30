@@ -262,14 +262,15 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
     {
         $uri = $request->getUri();
         $scheme = \strtolower($uri->getScheme());
-        $authority = \strtolower($uri->getAuthority());
+        $hostAuthority = \strtolower(\trim($request->getHeaderLine('Host')));
+        $authority = $hostAuthority !== '' ? $hostAuthority : \strtolower($uri->getAuthority());
 
         if ($scheme === '') {
             $scheme = 'http';
         }
 
         if ($authority === '') {
-            $authority = \strtolower(\trim($request->getHeaderLine('Host')));
+            $authority = \strtolower($uri->getAuthority());
         }
 
         $path = $uri->getPath();
@@ -310,6 +311,10 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
             return $response;
         }
 
+        if ($this->hasUnsafeResponseHeaders($response)) {
+            return $response;
+        }
+
         $ttl = $this->resolveTtl($response);
 
         if ($ttl === null || $ttl <= 0.0) {
@@ -323,7 +328,9 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
             return $response;
         }
 
-        if ($body->isSeekable()) {
+        $seekable = $body->isSeekable();
+
+        if ($seekable) {
             try {
                 $body->rewind();
             } catch (Throwable) {
@@ -331,33 +338,41 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
             }
         }
 
-        $contents = $body->getContents();
+        $contents = self::readLimited($body, $this->options->maxBodyBytes + 1);
 
-        if (\strlen($contents) > $this->options->maxBodyBytes) {
-            return $response;
+        if (\strlen($contents) > $this->options->maxBodyBytes || \strlen($contents) !== $size) {
+            if ($seekable) {
+                try {
+                    $body->rewind();
+                } catch (Throwable $error) {
+                    \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+                }
+
+                return $response;
+            }
+
+            $remaining = '';
+
+            try {
+                $remaining = $body->getContents();
+            } catch (Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+            }
+
+            return $response->withBody(new Stream($contents . $remaining));
         }
 
         $headers = [];
 
         if ($response instanceof Response) {
             foreach ($response->getHeaderMap() as $header) {
-                $values = [];
-
-                foreach ($header['values'] as $value) {
-                    $values[] = (string) $value;
-                }
-
-                $headers[$header['name']] = $values;
+                $headers[$header['name']] = $header['values'];
             }
         } else {
-            foreach ($response->getHeaders() as $name => $values) {
-                $stringValues = [];
+            $normalized = new Response(200, $response->getHeaders());
 
-                foreach ($values as $value) {
-                    $stringValues[] = (string) $value;
-                }
-
-                $headers[$name] = $stringValues;
+            foreach ($normalized->getHeaderMap() as $header) {
+                $headers[$header['name']] = $header['values'];
             }
         }
 
@@ -397,14 +412,24 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
         return $response->withBody(new Stream($contents));
     }
 
+    private function hasUnsafeResponseHeaders(ResponseInterface $response): bool
+    {
+        if ($response instanceof Response) {
+            $headerMap = $response->getHeaderMap();
+
+            return isset($headerMap['set-cookie'])
+                || isset($headerMap['www-authenticate'])
+                || isset($headerMap['authorization']);
+        }
+
+        return $response->hasHeader('Set-Cookie')
+            || $response->hasHeader('WWW-Authenticate')
+            || $response->hasHeader('Authorization');
+    }
+
     private function resolveTtl(ResponseInterface $response): ?float
     {
         $ttl = (float) $this->options->ttl;
-
-        if (!$this->options->respectCacheControl) {
-            return $ttl;
-        }
-
         $directives = [];
 
         foreach ($response->getHeader('Cache-Control') as $line) {
@@ -422,8 +447,24 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
             }
         }
 
-        if (\array_key_exists('no-store', $directives) || \array_key_exists('private', $directives) || \array_key_exists('no-cache', $directives)) {
+        if ($this->options->respectCacheControl && (
+            \array_key_exists('no-store', $directives)
+            || \array_key_exists('private', $directives)
+            || \array_key_exists('no-cache', $directives)
+        )) {
             return null;
+        }
+
+        $explicit = \array_key_exists('public', $directives)
+            || \array_key_exists('s-maxage', $directives)
+            || \array_key_exists('max-age', $directives);
+
+        if ($this->options->requireExplicitCacheability && !$explicit) {
+            return null;
+        }
+
+        if (!$this->options->respectCacheControl) {
+            return $ttl;
         }
 
         $maxAge = $directives['s-maxage'] ?? $directives['max-age'] ?? null;
@@ -437,6 +478,23 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
         }
 
         return $ttl;
+    }
+
+    private static function readLimited(\Psr\Http\Message\StreamInterface $body, int $limit): string
+    {
+        $contents = '';
+
+        while (\strlen($contents) < $limit) {
+            $chunk = $body->read(\min(65536, $limit - \strlen($contents)));
+
+            if ($chunk === '') {
+                break;
+            }
+
+            $contents .= $chunk;
+        }
+
+        return $contents;
     }
 
     /**
@@ -485,13 +543,18 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
 
     private function buildResponse(CacheEntry $entry, ?string $cacheValue = null): ResponseInterface
     {
-        $headers = $entry->headers;
+        $headers = [];
 
-        if ($cacheValue !== null && $this->options->addXCacheHeader) {
-            $headers[$this->options->xCacheHeaderName] = [$cacheValue];
+        foreach ($entry->headers as $name => $values) {
+            $headers[\strtolower($name)] = ['name' => $name, 'values' => $values];
         }
 
-        return new Response(
+        if ($cacheValue !== null && $this->options->addXCacheHeader) {
+            $name = $this->options->xCacheHeaderName;
+            $headers[\strtolower($name)] = ['name' => $name, 'values' => [$cacheValue]];
+        }
+
+        return Response::fromTrustedParts(
             $entry->status,
             $headers,
             new Stream($entry->body),

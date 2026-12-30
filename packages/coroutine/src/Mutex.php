@@ -4,16 +4,23 @@ declare(strict_types=1);
 
 namespace Renesans\Coroutine;
 
+use Renesans\Coroutine\Internal\WaiterQueue;
+
 final class Mutex
 {
     private bool $locked = false;
 
     private ?Coroutine $owner = null;
 
-    /** @var array<int, array{0: Coroutine, 1: ?CancellationToken, 2: ?int}> */
-    private array $waiters = [];
+    /** @var WaiterQueue */
+    private readonly WaiterQueue $waiters;
 
     private int $nextWaiterId = 0;
+
+    public function __construct()
+    {
+        $this->waiters = new WaiterQueue();
+    }
 
     public function isLocked(): bool
     {
@@ -26,8 +33,7 @@ final class Mutex
             return false;
         }
 
-        $this->locked = true;
-        $this->owner = Coroutine::getCurrent();
+        $this->acquireOwnership(Coroutine::getCurrent());
 
         return true;
     }
@@ -49,8 +55,7 @@ final class Mutex
                 throw new \LogicException('Mutex is not reentrant');
             }
         } else {
-            $this->locked = true;
-            $this->owner = $current;
+            $this->acquireOwnership($current);
 
             return;
         }
@@ -61,26 +66,24 @@ final class Mutex
 
         if ($token !== null) {
             $tokenId = $token->addListener(function () use ($id, $token): void {
-                $waiter = $this->waiters[$id] ?? null;
+                $waiter = $this->waiters->get($id);
 
                 if ($waiter === null) {
                     return;
                 }
 
-                unset($this->waiters[$id]);
+                $this->waiters->remove($id);
                 $token->removeListener($waiter[2]);
                 $waiter[0]->resumeWithError($token->getCancellationError());
             });
         }
 
-        $this->waiters[$id] = [$coroutine, $token, $tokenId];
+        $this->waiters->push($id, [$coroutine, $token, $tokenId]);
 
-        $onCancel = function () use ($id, $coroutine): void {
-            $waiter = $this->waiters[$id] ?? null;
+        $onCancel = function (?\Throwable $reason = null) use ($id, $coroutine): void {
+            $waiter = $this->waiters->remove($id);
 
             if ($waiter !== null) {
-                unset($this->waiters[$id]);
-
                 if ($waiter[1] !== null) {
                     $waiter[1]->removeListener($waiter[2]);
                 }
@@ -96,14 +99,10 @@ final class Mutex
         try {
             Coroutine::suspend($onCancel);
         } finally {
-            $waiter = $this->waiters[$id] ?? null;
+            $waiter = $this->waiters->remove($id);
 
-            if ($waiter !== null) {
-                unset($this->waiters[$id]);
-
-                if ($waiter[1] !== null) {
-                    $waiter[1]->removeListener($waiter[2]);
-                }
+            if ($waiter !== null && $waiter[1] !== null) {
+                $waiter[1]->removeListener($waiter[2]);
             }
         }
     }
@@ -134,25 +133,42 @@ final class Mutex
         }
     }
 
+    private function acquireOwnership(?Coroutine $owner): void
+    {
+        $this->locked = true;
+        $this->owner = $owner;
+
+        if ($owner !== null) {
+            $ownerId = \spl_object_id($owner);
+            $weak = \WeakReference::create($this);
+            $owner->onComplete(static function () use ($weak, $ownerId): void {
+                $mutex = $weak->get();
+
+                if ($mutex instanceof self && $mutex->owner !== null && \spl_object_id($mutex->owner) === $ownerId) {
+                    $mutex->releaseOwnership();
+                }
+            });
+        }
+    }
+
     private function releaseOwnership(): void
     {
         $this->locked = false;
         $this->owner = null;
 
-        if ($this->waiters === []) {
+        $entry = $this->waiters->pop();
+
+        if ($entry === null) {
             return;
         }
 
-        $key = \array_key_first($this->waiters);
-        $waiter = $this->waiters[$key];
-        unset($this->waiters[$key]);
+        $waiter = $entry[1];
 
         if ($waiter[1] !== null) {
             $waiter[1]->removeListener($waiter[2]);
         }
 
-        $this->locked = true;
-        $this->owner = $waiter[0];
+        $this->acquireOwnership($waiter[0]);
         $waiter[0]->resume(null);
     }
 }

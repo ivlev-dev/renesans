@@ -122,6 +122,29 @@ final class InMemorySessionStoreTest extends TestCase
     }
 
     #[Test]
+    public function itDestroysAllSessionsForUser(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $store->write('s1', ['data' => ['auth.user_id' => 'u-1']], 60);
+        $store->write('s2', ['data' => ['auth.user_id' => 'u-1']], 60);
+        $store->write('s3', ['data' => ['auth.user_id' => 'u-2']], 60);
+        $store->write('s4', ['data' => ['user' => 'u-1']], 60);
+        $store->write('expired', ['data' => ['auth.user_id' => 'u-1']], 10);
+
+        $now = 1010;
+        self::assertSame(2, $store->destroyForUser('u-1'));
+        self::assertNull($store->read('s1'));
+        self::assertNull($store->read('s2'));
+        self::assertSame(['data' => ['auth.user_id' => 'u-2']], $store->read('s3'));
+        self::assertSame(['data' => ['user' => 'u-1']], $store->read('s4'));
+        self::assertSame(1, $store->destroyForUser('u-1', 'user'));
+        self::assertNull($store->read('s4'));
+        self::assertSame(0, $store->destroyForUser('u-1'));
+        self::assertSame(0, $store->destroyForUser(''));
+    }
+
+    #[Test]
     public function itClearsAllSessions(): void
     {
         $store = new InMemorySessionStore($this->clock($now));

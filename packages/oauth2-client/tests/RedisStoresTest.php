@@ -36,7 +36,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'state:';
-        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
         $state = new AuthorizationState(
             'state-1',
             'verifier-1',
@@ -77,8 +77,8 @@ final class RedisStoresTest extends RedisTestCase
     public function stateStoreExpiresByStateExpiryAndConfiguredTtl(): void
     {
         $client = $this->createClient();
-        $store = new RedisAuthorizationStateStore($client, $this->testPrefix . 'state:', $this->clock());
-        $ttlStore = new RedisAuthorizationStateStore($client, $this->testPrefix . 'ttl:', $this->clock(), 50);
+        $store = new RedisAuthorizationStateStore($client, $this->testPrefix . 'state:', $this->clock(), allowPlaintext: true);
+        $ttlStore = new RedisAuthorizationStateStore($client, $this->testPrefix . 'ttl:', $this->clock(), 50, allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $ttlStore): array {
             $store->save(new AuthorizationState('by-expiry', createdAt: 1000, expiresAt: 1060));
@@ -99,7 +99,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'state:';
-        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $client, $prefix): array {
             $store->save(new AuthorizationState('old', createdAt: 1000, expiresAt: 1100));
@@ -125,7 +125,7 @@ final class RedisStoresTest extends RedisTestCase
     public function stateStoreConcurrentConsumersAllowOnlyOneWinner(): void
     {
         $client = $this->createClient(null, new RedisPoolOptions(maxConnections: 16));
-        $store = new RedisAuthorizationStateStore($client, $this->testPrefix . 'state:', $this->clock());
+        $store = new RedisAuthorizationStateStore($client, $this->testPrefix . 'state:', $this->clock(), allowPlaintext: true);
         $state = new AuthorizationState('concurrent', createdAt: 1000, expiresAt: 1600);
 
         $result = $this->runInCoroutine(function () use ($store, $state): array {
@@ -161,7 +161,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'state:';
-        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $client, $prefix): array {
             $client->set($prefix . 'bad', 'not-json');
@@ -192,7 +192,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'token:';
-        $store = new RedisTokenStore($client, $prefix, $this->clock());
+        $store = new RedisTokenStore($client, $prefix, $this->clock(), allowPlaintext: true);
         $token = new OAuth2Token(
             'access-1',
             'Bearer',
@@ -237,7 +237,9 @@ final class RedisStoresTest extends RedisTestCase
         self::assertEquals($token, $result['saved']);
         self::assertSame(['access_token' => 'access-1', 'expires_in' => 3600, 'nested' => ['a' => 1]], $result['saved']?->rawResponse);
         self::assertTrue($result['hasDefault']);
-        self::assertSame(-1, $result['ttlDefault']);
+        self::assertIsInt($result['ttlDefault']);
+        self::assertGreaterThan(0, $result['ttlDefault']);
+        self::assertLessThanOrEqual(2592000, $result['ttlDefault']);
         self::assertEquals($custom, $result['customStored']);
         self::assertEquals($token, $result['defaultStill']);
         self::assertIsInt($result['ttlCustom']);
@@ -252,7 +254,7 @@ final class RedisStoresTest extends RedisTestCase
     public function tokenStoreExpiresAccessOnlyTokenButKeepsRefreshToken(): void
     {
         $client = $this->createClient();
-        $store = new RedisTokenStore($client, $this->testPrefix . 'token:', $this->clock());
+        $store = new RedisTokenStore($client, $this->testPrefix . 'token:', $this->clock(), allowPlaintext: true);
         $accessOnly = new OAuth2Token('access-only', expiresAt: 1001);
         $refreshable = new OAuth2Token('access-refresh', refreshToken: 'refresh-1', expiresAt: 1001);
 
@@ -272,7 +274,9 @@ final class RedisStoresTest extends RedisTestCase
         self::assertIsInt($result[0]);
         self::assertGreaterThan(0, $result[0]);
         self::assertLessThanOrEqual(1, $result[0]);
-        self::assertSame(-1, $result[1]);
+        self::assertIsInt($result[1]);
+        self::assertGreaterThan(0, $result[1]);
+        self::assertLessThanOrEqual(2592000, $result[1]);
         self::assertNull($result[2]);
         self::assertEquals($refreshable, $result[3]);
         self::assertInstanceOf(OAuth2Token::class, $result[3]);
@@ -286,7 +290,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'token:';
-        $store = new RedisTokenStore($client, $prefix, $this->clock());
+        $store = new RedisTokenStore($client, $prefix, $this->clock(), allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $client, $prefix): array {
             $store->save(new OAuth2Token('expired', expiresAt: 1000));
@@ -304,10 +308,92 @@ final class RedisStoresTest extends RedisTestCase
     }
 
     #[Test]
+    public function redisStoresFailClosedWithoutEncryptionKeyOrExplicitOptIn(): void
+    {
+        $client = $this->createClient();
+        $clock = $this->clock();
+        $prefix = $this->testPrefix . 'failclosed:';
+
+        foreach ([
+            static fn (): object => new RedisTokenStore($client, $prefix, $clock),
+            static fn (): object => new RedisAuthorizationStateStore($client, $prefix, $clock),
+        ] as $factory) {
+            try {
+                $factory();
+                self::fail('Expected fail-closed configuration error');
+            } catch (InvalidArgumentException $exception) {
+                self::assertStringContainsString('allowPlaintext', $exception->getMessage());
+            }
+        }
+
+        try {
+            new RedisTokenStore($client, $prefix, $clock, encryptionKey: '');
+            self::fail('Expected empty encryption key rejection');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('must not be empty', $exception->getMessage());
+        }
+    }
+
+    #[Test]
+    public function encryptedStoresProtectTokensAndStateAndRefreshTokensHaveTtl(): void
+    {
+        $client = $this->createClient();
+        $tokenPrefix = $this->testPrefix . 'enc-token:';
+        $statePrefix = $this->testPrefix . 'enc-state:';
+        $tokenStore = new RedisTokenStore($client, $tokenPrefix, $this->clock(), 600, 'secret-encryption-key');
+        $stateStore = new RedisAuthorizationStateStore($client, $statePrefix, $this->clock(), 600, 'secret-encryption-key');
+        $token = new OAuth2Token('secret-access', 'Bearer', 'secret-refresh', 5000, ['openid']);
+        $state = new AuthorizationState('state-enc', 'secret-verifier', 'https://app.example.com/cb', ['openid'], 'secret-nonce', 1000, 1600);
+
+        $result = $this->runInCoroutine(function () use ($tokenStore, $stateStore, $client, $tokenPrefix, $statePrefix, $token, $state): array {
+            $tokenStore->save($token);
+            $stateStore->save($state);
+            $rawToken = $client->get($tokenPrefix . 'default');
+            $rawState = $client->get($statePrefix . 'state-enc');
+            $ttl = $client->ttl($tokenPrefix . 'default');
+            $loadedToken = $tokenStore->get();
+            $loadedState = $stateStore->consume('state-enc', 1050);
+
+            return [$rawToken, $rawState, $ttl, $loadedToken, $loadedState];
+        });
+
+        self::assertIsString($result[0]);
+        self::assertStringNotContainsString('secret-access', $result[0]);
+        self::assertStringNotContainsString('secret-refresh', $result[0]);
+        self::assertIsString($result[1]);
+        self::assertStringNotContainsString('secret-verifier', $result[1]);
+        self::assertIsInt($result[2]);
+        self::assertGreaterThan(0, $result[2]);
+        self::assertLessThanOrEqual(2592000, $result[2]);
+        self::assertEquals($token, $result[3]);
+        self::assertEquals($state, $result[4]);
+
+        $wrongKeyTokenStore = new RedisTokenStore($client, $tokenPrefix, $this->clock(), 600, 'wrong-key');
+        $corruptToken = $this->runInCoroutine(function () use ($wrongKeyTokenStore): ?OAuth2Token {
+            return $wrongKeyTokenStore->get();
+        });
+        self::assertNull($corruptToken);
+
+        $injected = $this->runInCoroutine(function () use ($client, $tokenPrefix, $tokenStore): ?OAuth2Token {
+            $client->set($tokenPrefix . 'injected', json_encode([
+                'access_token' => 'injected-access',
+                'token_type' => 'Bearer',
+                'refresh_token' => null,
+                'expires_at' => null,
+                'scopes' => [],
+                'raw_response' => null,
+            ], JSON_THROW_ON_ERROR));
+
+            return $tokenStore->get('injected');
+        });
+        self::assertNull($injected);
+    }
+
+    #[Test]
     public function tokenStoreRejectsEmptyKeyAndInvalidPrefix(): void
     {
         $client = $this->createClient();
-        $store = new RedisTokenStore($client, $this->testPrefix . 'token:');
+        $store = new RedisTokenStore($client, $this->testPrefix . 'token:', allowPlaintext: true);
 
         try {
             $this->runInCoroutine(function () use ($store): void {
@@ -338,7 +424,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'token:';
-        $store = new RedisTokenStore($client, $prefix, $this->clock());
+        $store = new RedisTokenStore($client, $prefix, $this->clock(), allowPlaintext: true);
         $first = new OAuth2Token('access-1', 'Bearer', null, 5000, ['openid']);
         $second = new OAuth2Token('access-2', 'Bearer', null, 5000, ['profile']);
 
@@ -381,7 +467,7 @@ final class RedisStoresTest extends RedisTestCase
     {
         $client = $this->createClient();
         $prefix = $this->testPrefix . 'state:';
-        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock());
+        $store = new RedisAuthorizationStateStore($client, $prefix, $this->clock(), allowPlaintext: true);
 
         $result = $this->runInCoroutine(function () use ($store, $client, $prefix): array {
             $store->save(new AuthorizationState('expired-a', createdAt: 1000, expiresAt: 1050));

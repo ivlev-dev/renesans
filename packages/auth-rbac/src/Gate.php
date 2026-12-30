@@ -95,10 +95,6 @@ final class Gate
             return false;
         }
 
-        if ($this->allowsPermission($user, $ability)) {
-            return true;
-        }
-
         $abilityCallback = $this->abilities[$ability] ?? null;
 
         if ($abilityCallback !== null) {
@@ -107,31 +103,29 @@ final class Gate
 
         $model = $arguments[0] ?? null;
 
-        if (!is_object($model)) {
-            return false;
+        if (is_object($model)) {
+            $policy = $this->findPolicy($model);
+
+            if ($policy !== null) {
+                if ($policy instanceof Closure) {
+                    return (bool) $policy($user, $ability, ...$arguments);
+                }
+
+                $method = [$policy, $ability];
+
+                if (is_callable($method)) {
+                    return (bool) $policy->{$ability}($user, ...$arguments);
+                }
+
+                if (is_callable($policy)) {
+                    return (bool) Closure::fromCallable($policy)($user, $ability, ...$arguments);
+                }
+
+                return false;
+            }
         }
 
-        $policy = $this->findPolicy($model);
-
-        if ($policy === null) {
-            return false;
-        }
-
-        if ($policy instanceof Closure) {
-            return (bool) $policy($user, $ability, ...$arguments);
-        }
-
-        $method = [$policy, $ability];
-
-        if (is_callable($method)) {
-            return (bool) $policy->{$ability}($user, ...$arguments);
-        }
-
-        if (is_callable($policy)) {
-            return (bool) Closure::fromCallable($policy)($user, $ability, ...$arguments);
-        }
-
-        return false;
+        return $this->allowsPermission($user, $ability);
     }
 
     public function allowsRole(?UserInterface $user, string $role): bool

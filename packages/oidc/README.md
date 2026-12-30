@@ -1,5 +1,7 @@
 # Renesans OIDC
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Пакет `renesans/oidc` реализует OpenID Connect поверх `renesans/oauth2-server`, `renesans/oauth2-client` и `renesans/jwt`:
 
 - Relying Party (клиент OIDC): discovery, authorization code flow с PKCE/state/nonce, проверка ID Token по JWKS, UserInfo, refresh token, end session.
@@ -108,7 +110,7 @@ $logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state
 ```
 
 - `exchangeAuthorizationCode()` проверяет state, обменивает code на token endpoint (client auth `client_secret_basic`, `client_secret_post` или `none` + `code_verifier`), требует `id_token`, валидирует его и возвращает `OidcAuthenticationResult` (`token`, `claims`, `userinfo`). `OidcToken` содержит `accessToken`, `refreshToken`, `idToken`, `claims`/`idTokenClaims`, `tokenType`, `expiresAt`, `scopes`, `userinfo`, `rawResponse`.
-- `fetchUserInfo(OidcToken|string $accessToken, ?string $expectedSubject = null)` отправляет Bearer-запрос на `userinfo_endpoint`, проверяет HTTP/JSON-ошибки и при наличии `sub` сверяет его с ожидаемым subject.
+- `fetchUserInfo(OidcToken|string $accessToken, ?string $expectedSubject = null)` отправляет Bearer-запрос на `userinfo_endpoint`, проверяет HTTP/JSON-ошибки; если ожидаемый subject известен, `sub` обязателен и сверяется constant-time, при отсутствии/несовпадении бросается `UserInfoException`.
 - `refreshToken(OidcToken $token)` использует refresh grant. Если вернулся новый `id_token`, он валидируется без требования `nonce` (nonce не ожидается при refresh), с проверкой `iss`/`aud`/`exp`/`sub` и `at_hash`; при отсутствии нового `id_token` сохраняются прежние ID Token и claims.
 - `buildEndSessionUrl()` строит URL из `end_session_endpoint` с `id_token_hint`, `post_logout_redirect_uri`, `state`; возвращает `null`, если endpoint не объявлен.
 
@@ -134,7 +136,12 @@ use Renesans\Redis\RedisOptions;
 $redis = new RedisClient(new RedisOptions(host: 'redis', port: 6379, database: 15));
 $clock = static fn (): int => time();
 
-$stateStore = new RedisOidcAuthorizationStateStore($redis, 'app:oidc:state:', $clock);
+$stateStore = new RedisOidcAuthorizationStateStore(
+    $redis,
+    'app:oidc:state:',
+    encryptionKey: 'replace-with-secret-from-secrets-manager',
+    clock: $clock,
+);
 $discovery = new DiscoveryClient(
     $httpClient,
     new RedisDiscoveryCache($redis, 'app:oidc:discovery:', $clock, ttlSeconds: 3600),
@@ -158,12 +165,13 @@ $client = new OidcClient(
 ```
 
 * `RedisOidcAuthorizationStateStore implements OidcAuthorizationStateStoreInterface`: JSON-сериализация
-  `OidcAuthorizationState` (включая `maxAge`), TTL до `expiresAt`, атомарный одноразовый `consume()` через Lua
+  `OidcAuthorizationState` (включая `maxAge`) с AEAD-шифрованием через `encryptionKey` (`renesans/encryption`,
+  fail-closed по умолчанию; `allowPlaintext: true` — явный небезопасный opt-in), TTL до `expiresAt`, атомарный одноразовый `consume()` через Lua
   `GET`+`DEL` (повторный/истёкший/повреждённый state возвращает `null`), `cleanup()` удаляет истёкшие и
   повреждённые ключи префикса (по умолчанию `renesans:oidc:state:`).
 * `RedisDiscoveryCache implements DiscoveryCacheInterface, PolicyAwareDiscoveryCacheInterface`: хранит `ProviderMetadata` в JSON с `expiresAt` и отклоняет запись, если её `issuer` не совпадает с запрошенным ключом,
   `get()`/`set()`/`delete()` и дополнительный `clear()` (удаляет ключи только своего префикса, по умолчанию
-  `renesans:oidc:discovery:`). TTL берётся из `expiresAt` либо из `ttlSeconds` (по умолчанию 3600).
+  `renesans:oidc:discovery:`). Валидированный `ProviderMetadata` кешируется по политике и возвращается без повторного парсинга на каждый `get()`. TTL берётся из `expiresAt` либо из `ttlSeconds` (по умолчанию 3600).
   Поля политики, сохранённые в записи (`allowed_endpoint_hosts`/`allow_insecure_http`), не считаются доверенными:
   `get()` по умолчанию валидирует запись под безопасную политику (endpoint-ы только на хосте issuer, без
   `http://`), а `getForPolicy($issuer, $allowedEndpointHosts, $allowInsecureHttp, ?$now)` — под текущие опции
@@ -174,8 +182,7 @@ $client = new OidcClient(
   `allowedEndpointHosts`/`allowInsecureHttp`.
 * `JwksCacheInterface` + `InMemoryJwksCache`/`RedisJwksCache`: заменяемый кеш JWKS; `JwksFetcher` принимает его
   четвёртым аргументом конструктора (`?JwksCacheInterface $cache = null`), сохраняя обратную совместимость.
-  `RedisJwksCache` (префикс `renesans:oidc:jwks:`) сериализует публичные ключи с `kid`/`alg` в JSON, хранит TTL
-  и разделяет записи по `jwks_uri` (то есть по issuer), поддерживает `delete()`/`clear()`. При неизвестном `kid`
+  `RedisJwksCache` (префикс `renesans:oidc:jwks:`) сериализует публичные ключи с `kid` и (если он задан в ключе/исходном JWKS) `alg`, не добавляя дефолтный `alg`, хранит TTL, проверяет `jwks_uri` записи и разделяет записи по `jwks_uri` (то есть по issuer), возвращает кешированный `KeySet` без пересоздания на каждый `get()`, поддерживает `delete()`/`clear()`. При неизвестном `kid`
   `IdTokenValidator` вызывает `getKeys($jwksUri, true)`, что выполняет force-refresh и перезаписывает Redis-кеш,
   но не чаще чем раз в `refreshCooldownSeconds` (по умолчанию 30 секунд): cooldown-ключ хранится в Redis и
   резервируется атомарно, поэтому несколько процессов не устраивают параллельный storm; `delete()`/`clear()`
@@ -304,7 +311,7 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - `device_authorization_endpoint` (`/device`), `device_verification_endpoint` (`/device/verify`);
 - `grant_types_supported` включает `urn:ietf:params:oauth:grant-type:device_code`;
 - `response_modes_supported`: `query`, `fragment`, `form_post`, `query.jwt`, `fragment.jwt`, `form_post.jwt`, `jwt`;
-- `request_parameter_supported`, `request_uri_parameter_supported`, `require_pushed_authorization_requests` (опция `OidcProviderOptions::$requirePushedAuthorizationRequests`);
+- `request_parameter_supported`, `request_uri_parameter_supported` (явные опции `OidcProviderOptions`, по умолчанию false), `require_pushed_authorization_requests` (опция `requirePushedAuthorizationRequests` / `ServerOptions`), `code_challenge_methods_supported` (`plain` только при `allowPlainPkce: true`), `response_modes_supported` и `authorization_signing_alg_values_supported` (JWT modes только при настроенном JARM-менеджере);
 - `authorization_signing_alg_values_supported`, `dpop_signing_alg_values_supported` (`ES256/384/512`, `RS256/384/512`, `EdDSA`).
 
 `ProviderMetadata` предоставляет свойства `pushedAuthorizationEndpoint`, `deviceAuthorizationEndpoint`, `grantTypesSupported`, `responseModesSupported`, `requestParameterSupported`, `requestUriParameterSupported`, `requirePushedAuthorizationRequests`, `authorizationSigningAlgValuesSupported`, `dpopSigningAlgValuesSupported`, а также `supportsResponseMode()` / `supportsGrantType()`. Discovery-поля сохраняются в `toArray()`.
@@ -312,8 +319,8 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 ### Клиент OIDC (`OidcClient`)
 
 - `OidcOptions::$dpopKey` (`Renesans\Jwt\Key\KeyInterface`) включает DPoP: `createAuthorizationUrl()` добавляет `dpop_jkt`, `TokenClient` прикрепляет `DPoP` proof к token/PAR-запросам, `fetchUserInfo()` для `token_type=DPoP` отправляет `Authorization: DPoP <token>` и proof с `ath`. `OidcToken::$tokenType` сохраняет `DPoP`.
-- PAR helpers: `pushAuthorizationRequest(array $authorizationParams): PushedAuthorizationRequest` (использует `pushed_authorization_request_endpoint` из discovery) и `createPushedAuthorizationRequest(?array $scopes = null, ?string $state = null, ?bool $usePkce = null, ?string $nonce = null, ?array $extraParams = []): PushedAuthorizationRequest` (сохраняет state и возвращает `authorizationUrl` с `client_id`/`request_uri`).
-- JARM: `verifyJarmResponse(string $jwt): \Renesans\OAuth2\Client\JarmResponse` проверяет подпись по JWKS из discovery (`jwks_uri`), `iss`, `aud`, `exp`/`iat`/`nbf` с `leewaySeconds`, возвращает claims/code/state/error.
+- PAR helpers: `pushAuthorizationRequest(array $authorizationParams): PushedAuthorizationRequest` (использует `pushed_authorization_request_endpoint` из discovery) и `createPushedAuthorizationRequest(?array $scopes = null, ?string $state = null, ?bool $usePkce = null, ?string $nonce = null, ?array $extraParams = []): PushedAuthorizationRequest` (сохраняет state и возвращает `authorizationUrl` с `client_id`/`request_uri`). Если провайдер рекламирует `require_pushed_authorization_requests`, `createAuthorizationUrl()` автоматически отправляет PAR и возвращает URL с `request_uri`.
+- JARM: `verifyJarmResponse(string $jwt): \Renesans\OAuth2\Client\JarmResponse` проверяет подпись по JWKS из discovery (`jwks_uri`), `typ=oauth-authz-resp+jwt`, `iss`, `aud`, `exp`/`iat`/`nbf` с `leewaySeconds`, запрет одновременных `code` и `error`; при неизвестном `kid` выполняет однократный force-refresh JWKS с cooldown, сбрасывает state только после успешного обмена.
 - `createAuthorizationUrl(..., extraParams: ['response_mode' => 'query.jwt'])` позволяет запросить подписанный JARM-ответ; обработка `query.jwt`/`fragment.jwt`/`form_post.jwt`/`jwt` обеспечивается `oauth2-server`.
 
 ```php
@@ -339,6 +346,6 @@ $userinfo = $client->fetchUserInfo($result->token);
 - `DiscoveryHandler` возвращает новые поля metadata, совместимые с `ProviderMetadata`.
 - `OidcIdTokenProvider`/`IdTokenIssuer`: если token endpoint передал контекст `dpopJkt`, ID Token дополнительно содержит claim `cnf: {"jkt": "..."}` (при наличии `openid` scope).
 - `UserInfoHandler` поддерживает DPoP-bound access-токены: принимает `Authorization: DPoP <token>` вместе с `DPoP` proof (проверка `htu`/`htm`/`ath`/`jkt`/`jti` replay), отклоняет `Bearer` для DPoP-bound токена (`401 invalid_token`), отсутствующий/неверный proof — `401 invalid_dpop_proof` с `WWW-Authenticate: DPoP ...`. Для обычных Bearer-токенов поведение прежнее.
-- Провайдер использует `OAuth2Server` с PAR/device/DPoP/JARM endpoint-ами, описанными в README `renesans/oauth2-server`; `OidcProviderOptions` хранит `pushedAuthorizationEndpoint`, `deviceAuthorizationEndpoint`, `deviceVerificationEndpoint`, `requirePushedAuthorizationRequests`.
+- Провайдер использует `OAuth2Server` с PAR/device/DPoP/JARM endpoint-ами, описанными в README `renesans/oauth2-server`; `OidcProviderOptions` хранит `pushedAuthorizationEndpoint`, `deviceAuthorizationEndpoint`, `deviceVerificationEndpoint`, `requirePushedAuthorizationRequests`, `allowPlainPkce`, `authorizationResponseJwtManager`, `requestParameterSupported`, `requestUriParameterSupported`; `deviceVerificationEndpoint` синхронизируется с `ServerOptions::$deviceVerificationUri`, ID Token получает `c_hash` и сохраняет исходный `auth_time` при refresh.
 
 Тесты advanced-сценариев: `tests/Provider/AdvancedFlowsTest.php` (discovery metadata, end-to-end PKCE + PAR + DPoP + JARM + refresh + UserInfo, отклонение Bearer/неверного proof) и `tests/FuzzOidcTest.php` (детерминированный fuzz `ProviderMetadata`, `OidcOptions`, `JwksFetcher` и `IdTokenValidator`).

@@ -18,6 +18,7 @@ final readonly class DnsClientOptions
         public float $cacheMaxTtl = 3600.0,
         public float $negativeCacheTtl = 30.0,
         public bool $coalesceInFlight = true,
+        public bool $randomizeCase = false,
     ) {
         if (!\is_finite($timeout) || $timeout <= 0.0) {
             throw new \InvalidArgumentException('Timeout must be a positive finite number');

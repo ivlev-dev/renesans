@@ -8,6 +8,8 @@ final class Protocol
 {
     public const CLIENT_LONG_PASSWORD = 0x00000001;
 
+    public const CLIENT_FOUND_ROWS = 0x00000002;
+
     public const CLIENT_LONG_FLAG = 0x00000004;
 
     public const CLIENT_CONNECT_WITH_DB = 0x00000008;

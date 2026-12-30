@@ -55,7 +55,7 @@ final class FileCacheTest extends TestCase
 
         $payload = unserialize($content, ['allowed_classes' => false]);
         self::assertIsArray($payload);
-        self::assertSame(2, $payload['version']);
+        self::assertSame(3, $payload['version']);
         self::assertSame(ChildFixture::class, $payload['metadata']['name']);
         self::assertSame(realpath(__DIR__ . '/Fixtures/Classes.php'), $payload['fileName']);
         self::assertIsInt($payload['fileMtime']);
@@ -180,7 +180,7 @@ final class FileCacheTest extends TestCase
         self::assertIsString($content);
         $payload = unserialize($content, ['allowed_classes' => false]);
         self::assertIsArray($payload);
-        self::assertSame(2, $payload['version']);
+        self::assertSame(3, $payload['version']);
     }
 
     #[Test]

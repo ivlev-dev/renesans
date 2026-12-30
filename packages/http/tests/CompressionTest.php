@@ -224,8 +224,8 @@ final class CompressionTest extends HttpTestCase
             $this->assertSame($this->text, self::decode('zstd', $response->body));
 
             $small = $this->httpRequest($server, 'GET', '/stream-small', ['Accept-Encoding' => 'gzip']);
-            $this->assertFalse($small->hasHeader('Content-Encoding'));
-            $this->assertSame('small-body', $small->body);
+            $this->assertSame('gzip', $small->getHeader('Content-Encoding'));
+            $this->assertSame('small-body', self::decode('gzip', $small->body));
         });
     }
 
@@ -260,6 +260,96 @@ final class CompressionTest extends HttpTestCase
             $this->assertNotSame($first, $other, $algorithm->value);
             $this->assertSame($otherData, self::decode($algorithm->value, $other), $algorithm->value);
         }
+    }
+
+    #[Test]
+    public function identityQualityZeroProducesNotAcceptable(): void
+    {
+        $options = new CompressionOptions();
+
+        $this->assertTrue(AcceptEncoding::isIdentityAcceptable(['gzip;q=0']));
+        $this->assertFalse(AcceptEncoding::isIdentityAcceptable(['identity;q=0']));
+        $this->assertFalse(AcceptEncoding::isIdentityAcceptable(['*;q=0']));
+        $this->assertFalse(AcceptEncoding::isIdentityAcceptable(['gzip;q=0, identity;q=0']));
+        $this->assertFalse(AcceptEncoding::isIdentityAcceptable(['identity;q=0, *;q=0.5']));
+
+        $server = $this->createServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            foreach (['*;q=0', 'identity;q=0', 'gzip;q=0, identity;q=0'] as $header) {
+                $response = $this->httpRequest($server, 'GET', '/text', ['Accept-Encoding' => $header]);
+                $this->assertSame(406, $response->status, $header);
+                $this->assertFalse($response->hasHeader('Content-Encoding'));
+            }
+
+            $identityAllowed = $this->httpRequest($server, 'GET', '/text', ['Accept-Encoding' => 'gzip;q=0']);
+            $this->assertSame(200, $identityAllowed->status);
+            $this->assertFalse($identityAllowed->hasHeader('Content-Encoding'));
+            $this->assertSame($this->text, $identityAllowed->body);
+
+            $http2 = $this->connect($server->getAddress());
+            $client = new Http2TestClient($http2, $server->getHost() . ':' . $server->getPort());
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendRequest($streamId, 'GET', '/text', ['accept-encoding' => '*;q=0']);
+            $response = $client->readResponse($streamId);
+            $this->assertSame(406, $response->status);
+        });
+    }
+
+    #[Test]
+    public function unavailableAlgorithmsAreFilteredFromOptionsAndNegotiation(): void
+    {
+        $available = [];
+
+        foreach (CompressionOptions::DEFAULT_ALGORITHMS as $token) {
+            $algorithm = CompressionAlgorithm::fromToken($token);
+
+            if ($algorithm !== null && CompressionEncoder::isAvailable($algorithm)) {
+                $available[] = $token;
+            }
+        }
+
+        $this->assertNotEmpty($available);
+        $this->assertSame($available, (new CompressionOptions())->algorithms);
+
+        $gzipOnly = new CompressionOptions(algorithms: ['gzip']);
+        $this->assertSame(['gzip'], $gzipOnly->algorithms);
+        $this->assertSame(
+            'gzip',
+            AcceptEncoding::negotiate(['br, zstd, gzip'], $gzipOnly)?->token(),
+        );
+        $this->assertNull(AcceptEncoding::negotiate(['br, zstd'], $gzipOnly));
+    }
+
+    #[Test]
+    public function slowStreamingResponseSendsHeadersBeforeFirstChunk(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static fn (): ResponseInterface => new Response(
+            200,
+            ['Content-Type' => 'text/plain'],
+            new StreamingBody(static function (): \Generator {
+                delay(0.15);
+
+                yield \str_repeat('slow-', 600);
+            }),
+        ));
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connect($server->getAddress());
+            $host = $server->getHost() . ':' . $server->getPort();
+            $client->write("GET /slow HTTP/1.1\r\nHost: $host\r\nConnection: close\r\nAccept-Encoding: gzip\r\n\r\n");
+            $start = \hrtime(true);
+            $head = $client->readUntil("\r\n\r\n");
+            $elapsed = (\hrtime(true) - $start) / 1_000_000_000.0;
+
+            $this->assertLessThan(0.1, $elapsed);
+            $this->assertStringContainsString('Content-Encoding: gzip', $head);
+            $this->assertStringContainsString('Transfer-Encoding: chunked', $head);
+            $body = $client->readUntilEof();
+            $this->assertNotSame('', $body);
+        });
     }
 
     #[Test]

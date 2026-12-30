@@ -700,24 +700,141 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
         });
 
         $calls = 0;
-        $client = $this->createClient(new HttpClientOptions(h2c: true, http2Push: true));
-        $client->setPushHandler(static function () use (&$calls): void {
-            $calls++;
-
-            throw new \RuntimeException('handler failure');
-        });
         $base = 'http://127.0.0.1:' . $server->getPort();
+        $log = $this->captureErrorLog(function () use ($base, &$calls, &$connections): void {
+            $client = $this->createClient(new HttpClientOptions(h2c: true, http2Push: true));
+            $client->setPushHandler(static function () use (&$calls): void {
+                $calls++;
 
-        $first = $client->sendRequest(new Request('GET', $base . '/one'));
-        self::assertSame('one', (string) $first->getBody());
-        $this->waitUntil(static function () use (&$calls): bool {
-            return $calls === 1;
+                throw new \RuntimeException('handler failure');
+            });
+
+            $first = $client->sendRequest(new Request('GET', $base . '/one'));
+            self::assertSame('one', (string) $first->getBody());
+            $this->waitUntil(static function () use (&$calls): bool {
+                return $calls === 1;
+            });
+
+            $second = $client->sendRequest(new Request('GET', $base . '/two'));
+            self::assertSame('two', (string) $second->getBody());
+            self::assertSame(1, $connections);
+            self::assertSame(1, $calls);
         });
 
-        $second = $client->sendRequest(new Request('GET', $base . '/two'));
-        self::assertSame('two', (string) $second->getBody());
-        self::assertSame(1, $connections);
-        self::assertSame(1, $calls);
+        self::assertStringContainsString('HTTP/2 push handler failed', $log);
+        self::assertStringContainsString('handler failure', $log);
+    }
+
+    #[Test]
+    public function brokenPushedCompressedResponseIsLoggedAndSkippedWithoutBreakingConnection(): void
+    {
+        $connections = 0;
+        $server = $this->startHttp2Server(function (Http2TestConnection $h2) use (&$connections): void {
+            $connections++;
+
+            while (($request = $h2->readRequest(2.0)) !== null) {
+                if ($request['path'] === '/one') {
+                    $h2->sendPushPromise(
+                        $request['streamId'],
+                        2,
+                        $this->promiseHeaders($request['authority'], '/broken'),
+                    );
+                    $h2->sendHeaders(2, [
+                        [':status', '200'],
+                        ['content-encoding', 'gzip'],
+                        ['content-length', '4'],
+                    ]);
+                    $h2->sendData(2, 'nope', true);
+                    $h2->sendResponse($request['streamId'], 200, [], 'one');
+
+                    continue;
+                }
+
+                $h2->sendResponse($request['streamId'], 200, [], 'two');
+            }
+        });
+        $calls = 0;
+        $base = 'http://127.0.0.1:' . $server->getPort();
+        $log = $this->captureErrorLog(function (string $logFile) use ($base, &$calls, &$connections): void {
+            $client = $this->createClient(new HttpClientOptions(h2c: true, http2Push: true));
+            $client->setPushHandler(static function () use (&$calls): void {
+                $calls++;
+            });
+
+            $first = $client->sendRequest(new Request('GET', $base . '/one'));
+            self::assertSame('one', (string) $first->getBody());
+            $this->waitUntil(static function () use ($logFile): bool {
+                return is_file($logFile)
+                    && str_contains((string) file_get_contents($logFile), 'pushed response decompression failed');
+            });
+
+            $second = $client->sendRequest(new Request('GET', $base . '/two'));
+            self::assertSame('two', (string) $second->getBody());
+            self::assertSame(1, $connections);
+            self::assertSame(0, $calls);
+        });
+
+        self::assertStringContainsString('HTTP/2 pushed response decompression failed', $log);
+        self::assertStringContainsString('Failed to decompress response body', $log);
+    }
+
+    #[Test]
+    public function pushedNoBodyAndEmptyEncodedResponsesPreserveHeaders(): void
+    {
+        $server = $this->startHttp2Server(function (Http2TestConnection $h2): void {
+            $request = $h2->readRequest(2.0);
+
+            if ($request === null) {
+                return;
+            }
+
+            $h2->sendPushPromise(
+                $request['streamId'],
+                2,
+                $this->promiseHeaders($request['authority'], '/empty-head', 'HEAD'),
+            );
+            $h2->sendPushPromise(
+                $request['streamId'],
+                4,
+                $this->promiseHeaders($request['authority'], '/empty-get'),
+            );
+            $h2->sendHeaders(2, [
+                [':status', '200'],
+                ['content-encoding', 'gzip'],
+                ['content-length', '555'],
+            ], true);
+            $h2->sendHeaders(4, [
+                [':status', '200'],
+                ['content-encoding', 'br'],
+                ['content-length', '0'],
+            ], true);
+            $h2->sendResponse($request['streamId'], 200, [], 'main-body');
+            $h2->readFrame(0.2);
+        });
+
+        $pushed = [];
+        $client = $this->createClient(new HttpClientOptions(
+            h2c: true,
+            http2Push: true,
+            responseBufferThreshold: 0,
+        ));
+        $client->onPush(static function (RequestInterface $request, ResponseInterface $response) use (&$pushed): void {
+            $pushed[$request->getUri()->getPath()] = $response;
+        });
+        $response = $client->sendRequest(new Request('GET', 'http://127.0.0.1:' . $server->getPort() . '/index'));
+
+        self::assertSame('main-body', (string) $response->getBody());
+        $this->waitUntil(static function () use (&$pushed): bool {
+            return count($pushed) === 2;
+        });
+        self::assertSame(200, $pushed['/empty-head']->getStatusCode());
+        self::assertSame('gzip', $pushed['/empty-head']->getHeaderLine('Content-Encoding'));
+        self::assertSame('555', $pushed['/empty-head']->getHeaderLine('Content-Length'));
+        self::assertSame('', (string) $pushed['/empty-head']->getBody());
+        self::assertSame(200, $pushed['/empty-get']->getStatusCode());
+        self::assertSame('br', $pushed['/empty-get']->getHeaderLine('Content-Encoding'));
+        self::assertSame('0', $pushed['/empty-get']->getHeaderLine('Content-Length'));
+        self::assertSame('', (string) $pushed['/empty-get']->getBody());
     }
 
     #[Test]
@@ -759,6 +876,9 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
 
         $second = $client->sendRequest(new Request('GET', $base . '/index'));
         self::assertSame('body:/index', (string) $second->getBody());
+        $this->waitUntil(static function () use (&$calls): bool {
+            return $calls === 2;
+        });
         self::assertSame(2, $calls);
     }
 
@@ -908,6 +1028,34 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
         });
         self::assertSame('main:/asset-one', $pushed['/asset-one'] ?? null);
         self::assertSame('main:/asset-two', $pushed['/asset-two'] ?? null);
+    }
+
+    private function captureErrorLog(callable $callback): string
+    {
+        $logFile = tempnam(sys_get_temp_dir(), 'http2-push-log-');
+
+        if ($logFile === false) {
+            self::fail('Unable to create temporary error log file');
+        }
+
+        $previous = ini_get('error_log');
+        ini_set('error_log', $logFile);
+
+        try {
+            $callback($logFile);
+
+            return is_file($logFile) ? (string) file_get_contents($logFile) : '';
+        } finally {
+            if ($previous === false || $previous === '') {
+                ini_set('error_log', '');
+            } else {
+                ini_set('error_log', $previous);
+            }
+
+            if (is_file($logFile)) {
+                unlink($logFile);
+            }
+        }
     }
 
     private function waitUntil(callable $condition, float $timeout = 3.0): void

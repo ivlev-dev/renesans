@@ -122,7 +122,11 @@ $redisCache = new SimpleCache($redisStore);
   `BatchStoreInterface` adds `getMany/setMany/deleteMany` and `LockingStoreInterface` adds
   `withLock($key, $callback)`. `MemoryStore` is per process;
   `FileStore` writes atomically (temp file + `rename`, files `0600`, new dirs `0700`); `RedisStore`
-  stores `serialize()` values under prefixed SHA-256 keys and sets TTL via `SET ... PX`.
+  stores `serialize()` values under `prefix . 'store:' . substr(sha256(prefix), 0, 16) . ':' . sha256(key)`
+  and sets TTL via `SET ... PX`; empty `prefix` is rejected (`RedisStoreException`). **BC/migration:**
+  old `prefix . sha256(key)` keys are no longer read and are not removed by `clear()` (run a one-time
+  `SCAN MATCH` + `DEL` or keep the old prefix); the provider default `cache.prefix` changed from
+  `renesans:` to `renesans:cache:` (old file/Redis entries become misses/orphans).
 - **Serialization safety:** values are serialized with PHP `serialize()`, but `unserialize()` is
   given an explicit `allowedClasses` list (default `[]`: only scalars/arrays). Classes/enums must be
   listed in `allowedClasses`; invalid objects are rejected on save or treated as a miss (and removed)
@@ -159,7 +163,8 @@ $cache = $app->get(SimpleCache::class);
 
 `Renesans\Bindings\Cache\CacheServiceProvider` registers `StoreInterface`,
 `CacheItemPoolInterface`, `CacheInterface`, `CacheItemPool`, `SimpleCache` and
-`cache.store.<name>`. `cache.default` must be a key in `cache.stores`; `cache.prefix` is the
+`cache.store.<name>`. `cache.default` must be a key in `cache.stores`; `cache.prefix` is a non-empty
+prefix (default `renesans:cache:`; empty/whitespace throws `CacheException`) and is the
 default prefix (`namespace` for file, `prefix` for Redis). Redis connection can be a config array,
 a `redis.connections.<name>` entry, a registered `RedisClient`, or the root `redis` section;
 clients created by the provider are closed on `Application::shutdown()`. Redis is optional

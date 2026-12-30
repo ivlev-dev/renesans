@@ -93,16 +93,29 @@ final class PropertyMetadata
         return new self(
             $name,
             $declaringClass,
-            (bool) ($data['isPublic'] ?? false),
-            (bool) ($data['isProtected'] ?? false),
-            (bool) ($data['isPrivate'] ?? false),
-            (bool) ($data['isStatic'] ?? false),
-            (bool) ($data['isReadonly'] ?? false),
-            (bool) ($data['isPromoted'] ?? false),
+            self::requireBool($data, 'isPublic'),
+            self::requireBool($data, 'isProtected'),
+            self::requireBool($data, 'isPrivate'),
+            self::requireBool($data, 'isStatic'),
+            self::requireBool($data, 'isReadonly'),
+            self::requireBool($data, 'isPromoted'),
             $type,
-            (bool) ($data['hasDefaultValue'] ?? false),
+            self::requireBool($data, 'hasDefaultValue'),
             ValueCodec::decode($data['defaultValue'] ?? null, $allowedClasses),
             $attributes,
         );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function requireBool(array $data, string $field): bool
+    {
+        $value = $data[$field] ?? false;
+        if (!is_bool($value)) {
+            throw new MetadataException('Invalid PropertyMetadata ' . $field);
+        }
+
+        return $value;
     }
 }

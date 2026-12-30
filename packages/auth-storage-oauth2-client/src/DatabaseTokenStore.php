@@ -118,36 +118,7 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
 
     public function has(string $key = 'default'): bool
     {
-        $table = $this->table(TableNames::OAUTH2_CLIENT_TOKENS);
-        $keyColumn = $this->column('token_key');
-
-        return $this->run(function () use ($table, $keyColumn, $key): bool {
-            $row = $this->connection->query(
-                'SELECT ' . $this->column('expires_at') . ' FROM ' . $table
-                . ' WHERE ' . $keyColumn . ' = ?',
-                [$key],
-            )->first();
-
-            if ($row === null) {
-                return false;
-            }
-
-            try {
-                $expiresAt = self::decodeNullableInt($row['expires_at'] ?? null, 'expires_at');
-            } catch (InvalidArgumentException) {
-                $this->deleteRow(TableNames::OAUTH2_CLIENT_TOKENS, 'token_key', $key);
-
-                return false;
-            }
-
-            if ($expiresAt !== null && $expiresAt <= $this->now()) {
-                $this->deleteRow(TableNames::OAUTH2_CLIENT_TOKENS, 'token_key', $key);
-
-                return false;
-            }
-
-            return true;
-        }, 'Failed to check OAuth2 token', OAuth2ClientException::class);
+        return $this->get($key) !== null;
     }
 
     public function cleanup(?int $now = null): int

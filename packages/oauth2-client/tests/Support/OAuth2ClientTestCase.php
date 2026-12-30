@@ -32,6 +32,8 @@ abstract class OAuth2ClientTestCase extends TestCase
             defaultHeaders: $this->stringMapValue($value('defaultHeaders', [])),
             leeway: $this->intValue($value('leeway', 30)),
             clock: $value('clock', null) instanceof \Closure ? $value('clock', null) : null,
+            allowInsecureHttp: $value('allowInsecureHttp', false) === true,
+            allowUnsafeRedirectingClient: $value('allowUnsafeRedirectingClient', false) === true,
         );
     }
 

@@ -31,6 +31,10 @@ $result = $policy->validate('Str0ng!Passw0rd');
 
 `PasswordHasher` supports Argon2id and legacy Argon2i/bcrypt (`PasswordHasherOptions`), `verifyDummy()`
 against timing attacks, and `PasswordPolicy::bcryptCompatible()` limits to 72 bytes.
+For bcrypt `PasswordHasher::hash()` throws `PasswordException` for passwords longer than 72 bytes
+(PHP 8.6 no longer truncates silently); use `PasswordPolicy::forHasher($hasher)` /
+`fromHasherOptions($options)` (bcrypt → `maxBytes: 72`), while `PasswordPolicy::defaults()` has no
+byte limit for Argon2id. `PasswordResetManager` defaults to `PasswordPolicy::forHasher($hasher)`.
 `PasswordAlgorithm::isAvailable()` probes the PHP build (Argon2i tests are skipped when unavailable;
 Argon2id remains the default).
 
@@ -95,18 +99,29 @@ throw `AuthenticationException`.
 
 `SessionMiddleware` + `SessionManager` (`InMemorySessionStore`, `FileSessionStore`,
 `RedisSessionStore`) maintain sessions with TTL/idle/absolute timeouts, flash data and CSRF token.
-`CookieJar`/`CookieMiddleware`/`CookieSigner` manage signed cookies; defaults are `HttpOnly`,
-`SameSite=Lax`, `Secure` in production. `CsrfMiddleware` requires `X-CSRF-Token` or form `_token`
-for unsafe methods (`POST`/`PUT`/`PATCH`/`DELETE`) and returns JSON `403` on failure. Rotate the
-session/CSRF token after login/2FA/passkey authentication.
+`CookieJar`/`CookieMiddleware`/`CookieSigner` manage signed cookies; `Cookie` defaults are now
+`HttpOnly`, `SameSite=Lax` and **`Secure: true`** (pass `secure: false` explicitly for HTTP dev;
+`partitioned: true` requires `secure: true`). `CookieSigner::signCookie()` always emits v2 tokens
+bound to cookie name/path/domain/purpose; `verifyCookie()` accepts only v2 by default, with explicit
+opt-in `allowLegacyV1: true` (and optional `legacyV1Until`) for migration (disabled for non-empty
+`purpose`); raw `sign()`/`verify()`
+without context remain v1. During rolling deploys old nodes cannot verify v2 cookies.
+`CsrfMiddleware` requires `X-CSRF-Token` or form `_token` for unsafe methods
+(`POST`/`PUT`/`PATCH`/`DELETE`) and returns JSON `403` on failure. `SessionGuard::login()`/`logout()`
+now call `regenerateCsrfToken()` automatically; clients must fetch/apply the new token (or use
+`CsrfMiddleware::rotate()` in custom 2FA/passkey flows).
 
 ### API tokens
 
 `ApiTokenManager` issues `<prefix><selector>.<secret>` tokens (default prefix `rnsp_`), stores only
-selector and `sha256(plain)`. `ApiTokenGuard` accepts `Authorization: Bearer rnsp_...` or
-`X-API-Key: rnsp_...`; `AuthContext` guard is `api`. Token permissions intersect with user
-permissions in `Gate` (`Renesans\Auth\Rbac\Gate`; BC alias `Renesans\Auth\Gate`) /
-`RequireAbilityMiddleware`. An empty permission list means no abilities (not wildcard). Stores: `InMemoryApiTokenStore`, `RedisApiTokenStore`, `DatabaseApiTokenStore`; tokens
+selector and `sha256(plain)`. `ApiTokenOptions::$defaultTtl` defaults to 30 days (`2592000`; explicit
+`null` disables expiry; previously the default was `null`). `ApiTokenGuard` accepts
+`Authorization: Bearer rnsp_...` or `X-API-Key: rnsp_...`; `AuthContext` guard is `api`. Token
+permissions intersect with ability callbacks/policies and user/RBAC permissions in `Gate`
+(`Renesans\Auth\Rbac\Gate`; BC alias `Renesans\Auth\Gate`) / `RequireAbilityMiddleware`; ability
+callbacks and policies are authoritative and `allowsPermission()` is only a fallback. `hasRole()`
+for an API token requires `role:<role>` or `*`. An empty permission list means no abilities (not
+wildcard). Stores: `InMemoryApiTokenStore`, `RedisApiTokenStore`, `DatabaseApiTokenStore`; tokens
 are revoked, not physically deleted.
 
 ### 2FA, passkeys, OAuth2/OIDC
@@ -123,20 +138,37 @@ are revoked, not physically deleted.
   `encrypt`/`decrypt` callbacks with AAD = `userId` + field; without callbacks secret operations
   fail closed (`TwoFactorException`) and legacy base64/plaintext secrets are not read (re-enroll).
   The skeleton wires callbacks to `Encrypter` from `APP_KEY` (>=32 chars; 2FA fails closed without
-  the key).
+  the key). Legacy base64/plaintext TOTP secrets are not readable — users need re-enrollment (or a
+  manual migration decrypting old secrets with the old key and saving them through callbacks).
+  Recovery codes are stored as HMAC-SHA256 `r1$<salt>$<hmac>` with a pepper
+  (`TwoFactorOptions::$recoveryPepper` / `RecoveryCodeOptions::$pepper`), while legacy Argon2
+  hashes remain verifiable; new `r1$` hashes are not understood by older code. `verify*()`/
+  `confirmEnrollment()` throw `TooManyAttemptsException` after the verification/enrollment throttle
+  limits (`maxVerificationAttempts`/`maxEnrollmentAttempts`, default 10 per 60 s).
 - Remember-me tokens are consumed atomically; consumed selectors are recorded as tombstones
   (`auth_remember_token_consumed` in SQL, consumed key in Redis/in-memory) and replaying one
-  revokes all remember tokens of that user (`deleteForUser`). Existing databases must re-run the
-  `AuthSchema` migration to create the tombstone table.
+  revokes all remember tokens of that user (`deleteForUser`). Existing databases must run
+  `AuthSchema::upgrade($connection)` (idempotent; creates missing `auth_remember_token_consumed`,
+  new columns and unique indexes; duplicate `user_id` rows are preserved with a warning unless
+  `deduplicateUniqueIndexes: true` is passed explicitly).
 - OAuth2 server: `authorization_code` with **mandatory PKCE for public clients**, **`S256` allowed
   by default; `plain` is rejected unless `allowPlainPkce: true`**; atomic refresh token rotation
   via `RefreshTokenStoreInterface::consumeByHash()` with reuse detection (`consumeByHash` must be
   atomic CAS/Lua in custom stores); client credentials; revocation; introspection is deny-by-default
-  (only explicit `introspectionClients` allowlist, otherwise `403 unauthorized_client`); optional
-  JWT access tokens; discovery.
+  (`introspectionAllowCrossClient=false`: only the token's own client or explicit
+  `introspectionClients` allowlist, otherwise `403 unauthorized_client`); `defaultScopes=[]`
+  (least privilege: no implied scope when request omits `scope`); device verification requires CSRF
+  for cookie sessions; PAR and device endpoints are rate-limited (60/60 s default);
+  `requestObjectLeeway` defaults to `0`; JARM responses require `typ`; client secrets use
+  Argon2id (legacy sha256 verifiable); refresh-token family revocation cascades; optional JWT
+  access tokens; discovery.
 - OAuth2 client: authorization code + PKCE (S256 challenge), refresh, client credentials, PAR,
-  device grant, DPoP/JAR/JARM helpers.
-- OIDC: relying party (discovery, code + PKCE/state/nonce, ID token JWKS validation, UserInfo,
+  device grant, DPoP/JAR/JARM helpers. HTTPS-only endpoints (`allowInsecureHttp: true` only for
+  loopback/dev); requires a non-redirecting/address-filtering PSR-18 client (or explicit dev
+  `allowUnsafeRedirectingClient: true`); 3xx responses are rejected. `RedisTokenStore` refresh TTL
+  defaults to 30 days; Redis state/token stores support optional `encryptionKey`.
+- OIDC: relying party (discovery, code + PKCE/state/nonce, ID token JWKS validation, UserInfo
+  requiring `sub` and matching the expected/ID-token subject or throwing `UserInfoException`,
   refresh, end session) and provider (`OidcProvider`, discovery, JWKS, UserInfo, ID token).
   Unknown-`kid` JWKS force-refresh is throttled by `refreshCooldownSeconds` (default 30 seconds,
   atomic Redis Lua cooldown for multi-process) against kid-storms. `DatabaseTokenStore` requires
@@ -273,7 +305,7 @@ email-verification timing alignment. R-01 (re-wrapping the OIDC transport never 
 `allowInsecureHttp` can only become stricter) and N-06 (all test dependencies of `renesans/security`
 are declared in `require-dev`, so its tests resolve standalone) were also closed. This is not a
 guarantee that no other
-vulnerabilities exist; report issues privately via [`SECURITY.md`](../../SECURITY.md).
+vulnerabilities exist; report issues privately via [`SECURITY.md`](https://github.com/ivlev-dev/renesans/blob/main/SECURITY.md).
 
 ## Limitations
 
@@ -286,8 +318,10 @@ vulnerabilities exist; report issues privately via [`SECURITY.md`](../../SECURIT
 - `SecurityHeadersMiddleware` does not terminate TLS, redirect HTTP→HTTPS or sanitize inputs.
 - Fuzz/conformance tests cover parsers (cookie, URI, CBOR/COSE, base64url, Forwarded, CSP,
   Permissions-Policy, OAuth2 forms/PKCE/JWT/JWKS), but they are not a substitute for a security audit.
-- Remember-me reuse detection requires the `auth_remember_token_consumed` table (re-run
-  `AuthSchema`/migrations); TOTP secrets encrypted without callbacks cannot be decrypted — provide
+- Remember-me reuse detection requires the `auth_remember_token_consumed` table; run
+  `AuthSchema::upgrade($connection)`/migrations for existing databases (also adds `dpop_jkt`, `jwks`,
+  `require_pushed_authorization_requests`, `email`, `validator_hash` and unique indexes; before
+  migration affected stores fail closed). TOTP secrets encrypted without callbacks cannot be decrypted — provide
   stable `APP_KEY`-derived callbacks in production.
 - QUIC 0-RTT replay cache defaults to in-memory (single worker); multi-worker deployments must use
   `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` with a shared backend.

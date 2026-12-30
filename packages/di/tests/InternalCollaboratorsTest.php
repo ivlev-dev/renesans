@@ -9,6 +9,7 @@ require_once __DIR__ . '/ContainerTestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\DI\Container;
+use Renesans\DI\Exception\NotFoundException;
 use Renesans\DI\Internal\ReflectionPlanner;
 use Renesans\DI\Tests\Fixtures\Logger;
 use Renesans\DI\Tests\Fixtures\LoggerInterface;
@@ -33,6 +34,31 @@ final class InternalCollaboratorsTest extends ContainerTestCase
         $container->singleton('collaborator.service', ServiceWithDeps::class);
         $service = $container->get('collaborator.service');
         self::assertSame($service, $container->get('collaborator.service'));
+    }
+
+    #[Test]
+    public function itCachesNegativeReflectionResultsForMissingAndNonInstantiableClasses(): void
+    {
+        $planner = new ReflectionPlanner();
+        $missing = 'Renesans\\DI\\Tests\\Fixtures\\DefinitelyMissingClass';
+
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                $planner->lookupMetadata($missing);
+                self::fail('Expected missing class NotFoundException');
+            } catch (NotFoundException $error) {
+                self::assertStringContainsString($missing, $error->getMessage());
+            }
+        }
+
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                $planner->metadataFor(LoggerInterface::class);
+                self::fail('Expected non-instantiable NotFoundException');
+            } catch (NotFoundException $error) {
+                self::assertStringContainsString('not instantiable', $error->getMessage());
+            }
+        }
     }
 
     #[Test]

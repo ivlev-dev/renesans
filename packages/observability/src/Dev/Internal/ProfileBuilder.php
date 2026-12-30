@@ -169,7 +169,7 @@ final class ProfileBuilder
 
         $this->logs[] = [
             'level' => strtolower($level),
-            'message' => ProfileRedactor::truncate($message),
+            'message' => ProfileRedactor::truncate(ProfileRedactor::redactString($message)),
             'context' => ProfileRedactor::maskContext($context),
         ];
         $this->addTimeline('log', null, ['level' => strtolower($level)]);

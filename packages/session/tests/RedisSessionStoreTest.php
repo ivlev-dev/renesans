@@ -61,6 +61,44 @@ final class RedisSessionStoreTest extends RedisTestCase
     }
 
     #[Test]
+    public function itDestroysAllSessionsForUser(): void
+    {
+        $client = $this->createClient();
+        $store = new RedisSessionStore($client, $this->sessionPrefix, $this->clock($now));
+        $otherStore = new RedisSessionStore($client, $this->sessionPrefix . 'other:', $this->clock($now));
+        $now = 1000;
+        $ids = [
+            bin2hex(random_bytes(16)),
+            bin2hex(random_bytes(16)),
+            bin2hex(random_bytes(16)),
+            bin2hex(random_bytes(16)),
+        ];
+
+        $result = $this->runInCoroutine(function () use ($store, $otherStore, $ids): array {
+            $store->write($ids[0], ['data' => ['auth.user_id' => 'u-1']], 60);
+            $store->write($ids[1], ['data' => ['auth.user_id' => 'u-1']], 60);
+            $store->write($ids[2], ['data' => ['auth.user_id' => 'u-2']], 60);
+            $store->write($ids[3], ['data' => ['user' => 'u-1']], 60);
+            $otherStore->write($ids[0], ['data' => ['auth.user_id' => 'u-1']], 60);
+
+            $removed = $store->destroyForUser('u-1', 'auth.user_id');
+            $remaining = $store->read($ids[2]);
+            $custom = $store->read($ids[3]);
+            $customRemoved = $store->destroyForUser('u-1', 'user');
+            $other = $otherStore->read($ids[0]);
+
+            return [$removed, $remaining, $custom, $customRemoved, $other, $store->destroyForUser('')];
+        });
+
+        self::assertSame(2, $result[0]);
+        self::assertSame(['data' => ['auth.user_id' => 'u-2']], $result[1]);
+        self::assertSame(['data' => ['user' => 'u-1']], $result[2]);
+        self::assertSame(1, $result[3]);
+        self::assertSame(['data' => ['auth.user_id' => 'u-1']], $result[4]);
+        self::assertSame(0, $result[5]);
+    }
+
+    #[Test]
     public function itRejectsInvalidInputs(): void
     {
         $client = $this->createClient();

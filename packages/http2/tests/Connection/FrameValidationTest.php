@@ -93,6 +93,8 @@ final class FrameValidationTest extends TestCase
         } catch (ConnectionError $error) {
             self::assertSame(3, $error->streamId);
             self::assertSame(ErrorCode::PROTOCOL_ERROR, $error->errorCode);
+            self::assertTrue($error->streamError);
+            self::assertFalse($error->isConnectionError());
         }
 
         self::assertSame(
@@ -143,6 +145,15 @@ final class FrameValidationTest extends TestCase
         self::assertNotNull($headersPriority);
         self::assertSame(7, $headersPriority['dependency']);
         self::assertSame(16, $headersPriority['weight']);
+
+        try {
+            FrameValidator::decodeHeadersPriority(Flags::PRIORITY, \pack('NC', 1, 0) . 'block', 1);
+            self::fail('Expected headers priority self dependency error');
+        } catch (ConnectionError $error) {
+            self::assertSame(ErrorCode::PROTOCOL_ERROR, $error->errorCode);
+            self::assertSame(1, $error->streamId);
+            self::assertTrue($error->streamError);
+        }
 
         foreach ([[1, -1, 16], [1, 2, 0], [1, 2, 257], [0, 2, 16], [1, 1, 16]] as [$streamId, $dependency, $weight]) {
             try {
@@ -261,6 +272,50 @@ final class FrameValidationTest extends TestCase
             [':path', '/'],
         ], true, false, false));
 
+        self::assertNotNull(HeaderValidator::validateHeaderList([
+            [':method', 'GET'],
+            [':scheme', 'https'],
+            [':authority', 'bad host'],
+            [':path', '/'],
+        ], true, false, false));
+
+        self::assertSame('Invalid :path pseudo-header', HeaderValidator::validateHeaderList([
+            [':method', 'GET'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', 'relative'],
+        ], true, false, false));
+        self::assertSame('Invalid :path pseudo-header', HeaderValidator::validateHeaderList([
+            [':method', 'GET'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/bad path'],
+        ], true, false, false));
+        self::assertSame('Invalid :method pseudo-header', HeaderValidator::validateHeaderList([
+            [':method', 'GET POST'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/'],
+        ], true, false, false));
+        self::assertSame('Invalid :protocol pseudo-header', HeaderValidator::validateHeaderList([
+            [':method', 'CONNECT'],
+            [':protocol', 'bad protocol'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/wt'],
+        ], true, false, false, true));
+        self::assertSame('Duplicate host header', HeaderValidator::validateHeaderList([
+            [':method', 'GET'],
+            [':scheme', 'https'],
+            [':path', '/'],
+            ['host', 'a.test'],
+            ['host', 'b.test'],
+        ], true, false, false));
+        self::assertNull(HeaderValidator::validateHeaderList([
+            [':method', 'CONNECT'],
+            [':authority', 'example.test:443'],
+        ], true, false, false, false));
+
         $size = HeaderValidator::headerListSize([[':method', 'GET'], ['x-test', 'value']]);
         self::assertSame(85, $size);
         self::assertTrue(HeaderValidator::fitsHeaderListLimits($request, 5, 1024));
@@ -283,6 +338,22 @@ final class FrameValidationTest extends TestCase
         try {
             HpackBlockScanner::validate(\str_repeat("\x82", 5), 4);
             self::fail('Expected header count limit error');
+        } catch (ConnectionError $error) {
+            self::assertSame(ErrorCode::ENHANCE_YOUR_CALM, $error->errorCode);
+        }
+
+        try {
+            HpackBlockScanner::validate(\str_repeat("\x82", 3), 10, 100);
+            self::fail('Expected header list size limit error');
+        } catch (ConnectionError $error) {
+            self::assertSame(ErrorCode::ENHANCE_YOUR_CALM, $error->errorCode);
+        }
+
+        $decoder = new \Renesans\Http2\Hpack\HpackDecoder();
+        $decoder->decode((new HpackEncoder())->encode([['x-large', \str_repeat('v', 120)]]));
+        try {
+            HpackBlockScanner::validate("\xbe\xbe", 10, 300, $decoder);
+            self::fail('Expected dynamic indexed size limit error');
         } catch (ConnectionError $error) {
             self::assertSame(ErrorCode::ENHANCE_YOUR_CALM, $error->errorCode);
         }

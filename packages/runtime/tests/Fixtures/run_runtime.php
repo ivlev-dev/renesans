@@ -30,6 +30,11 @@ $envFloat = static function (string $name, ?float $default = null): ?float {
 
     return is_string($value) && $value !== '' ? (float) $value : $default;
 };
+$envNullableFloat = static function (string $name): ?float {
+    $value = getenv($name);
+
+    return is_string($value) && $value !== '' ? (float) $value : null;
+};
 
 $options = new RuntimeOptions(
     workers: $envInt('RUNTIME_WORKERS', 1) ?? 1,
@@ -43,6 +48,7 @@ $options = new RuntimeOptions(
     startupTimeout: $envFloat('RUNTIME_STARTUP_TIMEOUT', 5.0) ?? 5.0,
     reloadTimeout: $envFloat('RUNTIME_RELOAD_TIMEOUT', 30.0) ?? 30.0,
     maxReloadAttempts: $envInt('RUNTIME_MAX_RELOAD_ATTEMPTS', 3) ?? 3,
+    commandReadyFallback: $envNullableFloat('RUNTIME_COMMAND_READY_FALLBACK'),
 );
 
 $logger = static function (string $level, string $message, array $context) use ($logFile): void {
@@ -150,6 +156,27 @@ if ($mode === 'http-command') {
 } elseif ($mode === 'command') {
     $command = json_decode($target, true);
     $runtime = new Runtime(is_array($command) ? array_values(array_map('strval', $command)) : $target, $options, $logger);
+} elseif ($mode === 'http-factory-slot-reload-crash') {
+    $address = $target;
+    $runtime = new Runtime(
+        static function (int $workerId) use ($address): HttpServerWorker {
+            if ((int) getenv('RENESANS_WORKER_GENERATION') > 1 && $workerId === 0) {
+                throw new RuntimeException('slot 0 failed to start');
+            }
+
+            $loop = new EventLoop();
+            $server = new HttpServer($address, new ServerOptions(reusePort: true), $loop);
+            $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
+                200,
+                ['Content-Type' => 'text/plain'],
+                (string) json_encode(['pid' => getmypid(), 'path' => $request->getUri()->getPath()]),
+            ));
+
+            return new HttpServerWorker($server, $loop, 5.0);
+        },
+        $options,
+        $logger,
+    );
 } elseif ($mode === 'factory-http-auto') {
     $address = $target;
     $runtime = new Runtime(

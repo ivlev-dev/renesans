@@ -135,6 +135,27 @@ final class EntityManager
         $existing = $this->unitOfWork->findByIdentityKey($identityKey);
 
         if ($existing !== null) {
+            if (ProxyHelper::isProxy($existing) && !ProxyHelper::isInitialized($existing)) {
+                $row = $this->fetchRowByIdentifier($metadata, $values, 'include');
+
+                if ($row === null) {
+                    $this->unitOfWork->forgetProxy($existing, $identityKey);
+
+                    return null;
+                }
+
+                if ($metadata->softDeleteProperty === null || $softMode === 'include') {
+                    return $existing;
+                }
+
+                $softColumn = $metadata->getSoftDeleteColumnName();
+                $deleted = $softColumn !== null && $row[$softColumn] !== null;
+
+                return (($softMode === 'exclude' && !$deleted) || ($softMode === 'only' && $deleted))
+                    ? $existing
+                    : null;
+            }
+
             if ($metadata->softDeleteProperty === null || $softMode === 'include') {
                 return $existing;
             }

@@ -23,6 +23,8 @@ final class ServiceAvailability
 {
     private const float DEFAULT_TIMEOUT = 0.5;
 
+    private const int PROBE_CACHE_LIMIT = 64;
+
     /** @var array<string, bool> */
     private static array $probeCache = [];
 
@@ -137,10 +139,18 @@ final class ServiceAvailability
         );
 
         if (!is_resource($stream)) {
+            if (count(self::$probeCache) >= self::PROBE_CACHE_LIMIT) {
+                unset(self::$probeCache[array_key_first(self::$probeCache)]);
+            }
+
             return self::$probeCache[$key] = false;
         }
 
         fclose($stream);
+
+        if (count(self::$probeCache) >= self::PROBE_CACHE_LIMIT) {
+            unset(self::$probeCache[array_key_first(self::$probeCache)]);
+        }
 
         return self::$probeCache[$key] = true;
     }

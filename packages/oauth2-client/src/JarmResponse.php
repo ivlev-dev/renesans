@@ -75,6 +75,12 @@ final readonly class JarmResponse
             throw new OAuth2ClientException('JARM response validation failed: ' . $exception->getMessage(), 0, $exception);
         }
 
+        $typ = $header['typ'] ?? null;
+
+        if (!is_string($typ) || strcasecmp($typ, 'oauth-authz-resp+jwt') !== 0) {
+            throw new OAuth2ClientException('JARM response validation failed: Token header "typ" must be "oauth-authz-resp+jwt"');
+        }
+
         $algorithm = self::resolveAlgorithm($header);
         $key = self::resolveKey($header, $algorithm, $keys);
 
@@ -274,6 +280,10 @@ final readonly class JarmResponse
 
         if ($code !== null && (!is_string($code) || $code === '')) {
             throw new OAuth2ClientException('JARM response code must be a non-empty string');
+        }
+
+        if ($error !== null && $code !== null) {
+            throw new OAuth2ClientException('JARM response must not contain both code and error');
         }
 
         if ($error === null && $code === null) {

@@ -1,9 +1,9 @@
 # Dev- и production-рантайм
 
-Пакеты: [`renesans/dev-server`](../../packages/dev-server/README.md),
-[`renesans/runtime`](../../packages/runtime/README.md),
-[`renesans/application`](../../packages/application/README.md),
-[`renesans/server`](../../packages/server/README.md).
+Пакеты: [`renesans/dev-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/dev-server/README.md),
+[`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md),
+[`renesans/application`](https://github.com/ivlev-dev/renesans/blob/main/packages/application/README.md),
+[`renesans/server`](https://github.com/ivlev-dev/renesans/blob/main/packages/server/README.md).
 
 ## Dev-режим: супервизор и inotify
 
@@ -97,9 +97,9 @@ flowchart TD
   rolling reload, контроль памяти и TLS reload.
 - `Application::shutdown()` освобождает ресурсы DI-контейнера: пулы БД/Redis, логгеры, кэш-клиенты.
 
-В [`skeleton`](../../skeleton/README.md) команда `serve` оборачивает эту схему: запускает
+В [`skeleton`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) команда `serve` оборачивает эту схему: запускает
 `public/index.php` с `InotifyWatcher`/`DevServer` по умолчанию и поддерживает `--no-watch`/`--prod`,
 `--watch=DIR`, `--address=HOST:PORT`. Для production `renesans/runtime` содержит примеры unit
-systemd и Dockerfile/docker-compose в [`packages/runtime/examples/`](../../packages/runtime/examples/README.md).
+systemd и Dockerfile/docker-compose в [`packages/runtime/examples/`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/examples/README.md).
 
 См. также [гайд Dev-режим](../guides/dev-mode.md) и [Production deployment](../guides/production.md).

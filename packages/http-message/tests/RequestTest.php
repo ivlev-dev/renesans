@@ -119,6 +119,38 @@ final class RequestTest extends TestCase
     }
 
     #[Test]
+    public function withUriWithoutHostPreservesExistingHost(): void
+    {
+        $explicit = new Request('GET', 'http://origin.example/', ['Host' => 'orig.example']);
+        $relative = $explicit->withUri(new Uri('/relative'));
+
+        self::assertSame('orig.example', $relative->getHeaderLine('Host'));
+        self::assertSame('/relative', $relative->getUri()->getPath());
+
+        $derived = new Request('GET', 'http://origin.example/old');
+        $derivedRelative = $derived->withUri(new Uri('/relative'));
+
+        self::assertSame('origin.example', $derivedRelative->getHeaderLine('Host'));
+        self::assertSame('origin.example', $derived->getHeaderLine('Host'));
+    }
+
+    #[Test]
+    public function headerValuesRejectControlCharactersExceptTab(): void
+    {
+        foreach (["bad\0value", "bad\x01value", "bad\x1Fvalue", "bad\x7Fvalue", "bad\r\nvalue"] as $value) {
+            try {
+                new Request('GET', '/', ['X-Bad' => $value]);
+                self::fail('Expected InvalidArgumentException');
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $request = new Request('GET', '/', ['X-Tab' => "a\tb"]);
+        self::assertSame(["a\tb"], $request->getHeader('X-Tab'));
+    }
+
+    #[Test]
     public function relativeUriHasNoHost(): void
     {
         $request = new Request('GET', '/relative/path?x=1');

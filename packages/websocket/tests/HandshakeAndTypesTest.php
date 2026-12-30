@@ -90,6 +90,26 @@ final class HandshakeAndTypesTest extends TestCase
         $this->assertThrows(\InvalidArgumentException::class, static fn () => new WebSocketOptions(10, 10, ['']));
         $this->assertThrows(\InvalidArgumentException::class, static fn () => new WebSocketOptions(10, 10, ['bad protocol']));
         $this->assertThrows(\InvalidArgumentException::class, static fn () => new WebSocketOptions(10, 10, ['chat', 'chat']));
+        $this->assertThrows(\InvalidArgumentException::class, static fn () => self::createOptions([1_048_576, 16_777_216, [123]]));
+        $this->assertThrows(\InvalidArgumentException::class, static fn () => self::createOptions([1_048_576, 16_777_216, [], true, [123]]));
+        $this->assertThrows(\InvalidArgumentException::class, static fn () => new WebSocketOptions(tlsPeerName: "bad\0name"));
+        $this->assertThrows(\InvalidArgumentException::class, static fn () => new WebSocketOptions(writeTimeout: -1.0));
+        $this->assertThrows(\InvalidArgumentException::class, static fn () => new WebSocketOptions(writeTimeout: \INF));
+        $this->assertSame(1.0, $options->writeTimeout);
+        $this->assertNull((new WebSocketOptions(writeTimeout: null))->writeTimeout);
+    }
+
+    #[Test]
+    public function originNormalizationAndMatchingEnforceScheme(): void
+    {
+        $this->assertSame('https://example.com', Handshake::normalizeOrigin('HTTPS://Example.com:443'));
+        $this->assertNull(Handshake::normalizeOrigin('ws://example.com'));
+        $this->assertNull(Handshake::normalizeOrigin('wss://example.com'));
+        $this->assertTrue(Handshake::originMatchesHost('http://example.com', 'example.com:80', 'http'));
+        $this->assertTrue(Handshake::originMatchesHost('https://example.com', 'example.com:443', 'https'));
+        $this->assertFalse(Handshake::originMatchesHost('https://example.com', 'example.com', 'http'));
+        $this->assertFalse(Handshake::originMatchesHost('http://example.com', 'example.com', 'https'));
+        $this->assertFalse(Handshake::originMatchesHost('http://example.com:8080', 'example.com', 'http'));
     }
 
     #[Test]
@@ -128,6 +148,16 @@ final class HandshakeAndTypesTest extends TestCase
         $this->assertFalse($binary->isText());
 
         $this->assertThrows(\InvalidArgumentException::class, static fn () => new Message(Opcode::Ping, 'x'));
+    }
+
+    /**
+     * @param list<mixed> $arguments
+     */
+    private static function createOptions(array $arguments): WebSocketOptions
+    {
+        $options = (new \ReflectionClass(WebSocketOptions::class))->newInstanceArgs($arguments);
+
+        return $options;
     }
 
     /**

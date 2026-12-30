@@ -18,7 +18,8 @@ final class InotifyWatcher implements FileWatcherInterface
         | IN_DELETE
         | IN_ATTRIB
         | IN_DELETE_SELF
-        | IN_MOVE_SELF;
+        | IN_MOVE_SELF
+        | IN_Q_OVERFLOW;
 
     /**
      * @var resource|null
@@ -31,7 +32,17 @@ final class InotifyWatcher implements FileWatcherInterface
     private array $roots = [];
 
     /**
-     * @var array<int, array{path: string, prefix: string, isDir: bool}>
+     * @var array<string, true>
+     */
+    private array $fileRoots = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $directoryRoots = [];
+
+    /**
+     * @var array<int, array{path: string, prefix: string, isDir: bool, aux: bool}>
      */
     private array $watches = [];
 
@@ -64,7 +75,7 @@ final class InotifyWatcher implements FileWatcherInterface
         }
 
         foreach ($ignorePatterns as $pattern) {
-            if (trim($pattern) === '') {
+            if (!self::isString($pattern) || trim($pattern) === '') {
                 throw new InvalidArgumentException('Ignore patterns must be non-empty strings');
             }
 
@@ -77,7 +88,7 @@ final class InotifyWatcher implements FileWatcherInterface
         }
 
         foreach ($extensions as $extension) {
-            if (trim(ltrim($extension, '.')) === '') {
+            if (!self::isString($extension) || trim(ltrim($extension, '.')) === '') {
                 throw new InvalidArgumentException('Extensions must be non-empty strings');
             }
         }
@@ -85,7 +96,7 @@ final class InotifyWatcher implements FileWatcherInterface
         $resolvedRoots = [];
 
         foreach ($paths as $path) {
-            if (trim($path) === '') {
+            if (!self::isString($path) || trim($path) === '') {
                 throw new InvalidArgumentException('Watch paths must be non-empty strings');
             }
 
@@ -123,11 +134,15 @@ final class InotifyWatcher implements FileWatcherInterface
 
             foreach ($this->roots as $root) {
                 if (is_file($root)) {
+                    $this->fileRoots[$root] = true;
                     $this->addFileWatch($root, true);
+                    $this->ensureParentWatch($root);
                     continue;
                 }
 
+                $this->directoryRoots[$root] = true;
                 $this->addDirectoryTree($root, true, $visited);
+                $this->ensureParentWatch($root);
             }
         } catch (\Throwable $error) {
             $this->close();
@@ -179,11 +194,11 @@ final class InotifyWatcher implements FileWatcherInterface
                 continue;
             }
 
-            if ($collector !== null && !$collector->isEmpty()) {
-                return $collector->toBatch();
+            if ($ready < 0) {
+                continue;
             }
 
-            if ($this->now() >= $deadline) {
+            if ($this->now() >= $deadline && ($collector === null || $collector->isEmpty())) {
                 return null;
             }
         }
@@ -232,11 +247,47 @@ final class InotifyWatcher implements FileWatcherInterface
         return $this->fd;
     }
 
+    private function watchFlags(): int
+    {
+        $flags = self::WATCH_MASK;
+
+        if (defined('IN_DONT_FOLLOW')) {
+            $flags |= IN_DONT_FOLLOW;
+        }
+
+        return $flags;
+    }
+
+    private function ensureParentWatch(string $path): void
+    {
+        $parent = dirname($path);
+
+        if ($parent === $path || $parent === dirname($parent) || isset($this->watchIds[$parent])) {
+            return;
+        }
+
+        $fd = $this->requireFd();
+        // inotify watch may race with file removal; failure is handled by caller.
+        $wd = @inotify_add_watch($fd, $parent, $this->watchFlags());
+
+        if ($wd === false) {
+            return;
+        }
+
+        $prefix = str_ends_with($parent, '/') ? $parent : $parent . '/';
+        $this->watches[$wd] = ['path' => $parent, 'prefix' => $prefix, 'isDir' => true, 'aux' => true];
+        $this->watchIds[$parent] = $wd;
+    }
+
     /**
      * @param array<string, true> $visited
      */
     private function addDirectoryTree(string $dir, bool $root, array &$visited): void
     {
+        if (!$root && is_link($dir)) {
+            return;
+        }
+
         if ($root) {
             $real = $dir;
         } else {
@@ -259,10 +310,16 @@ final class InotifyWatcher implements FileWatcherInterface
 
         $prefix = str_ends_with($dir, '/') ? $dir : $dir . '/';
 
-        if (!isset($this->watchIds[$dir])) {
+        if (isset($this->watchIds[$dir])) {
+            $existingWd = $this->watchIds[$dir];
+
+            if (isset($this->watches[$existingWd])) {
+                $this->watches[$existingWd]['aux'] = false;
+            }
+        } else {
             $fd = $this->requireFd();
             // inotify watch may race with file removal; failure is handled by caller.
-            $wd = @inotify_add_watch($fd, $dir, self::WATCH_MASK);
+            $wd = @inotify_add_watch($fd, $dir, $this->watchFlags());
 
             if ($wd === false) {
                 if ($root) {
@@ -272,7 +329,7 @@ final class InotifyWatcher implements FileWatcherInterface
                 return;
             }
 
-            $this->watches[$wd] = ['path' => $dir, 'prefix' => $prefix, 'isDir' => true];
+            $this->watches[$wd] = ['path' => $dir, 'prefix' => $prefix, 'isDir' => true, 'aux' => false];
             $this->watchIds[$dir] = $wd;
         }
 
@@ -292,36 +349,73 @@ final class InotifyWatcher implements FileWatcherInterface
 
             $child = $prefix . $entry;
 
+            if (is_link($child)) {
+                continue;
+            }
+
             if (is_dir($child)) {
                 $this->addDirectoryTree($child, false, $visited);
             }
         }
     }
 
-    private function addFileWatch(string $path, bool $root): void
+    private function addFileWatch(string $path, bool $root, bool $bestEffort = false): bool
     {
         if (isset($this->watchIds[$path])) {
-            return;
+            return true;
         }
 
         if (!$root && $this->filter->isIgnored($path)) {
-            return;
+            return false;
+        }
+
+        if (!is_file($path)) {
+            if ($root && !$bestEffort) {
+                throw new RuntimeException(sprintf('Failed to add inotify watch for: %s', $path));
+            }
+
+            return false;
         }
 
         $fd = $this->requireFd();
         // inotify watch may race with file removal; failure is handled by caller.
-        $wd = @inotify_add_watch($fd, $path, self::WATCH_MASK);
+        $wd = @inotify_add_watch($fd, $path, $this->watchFlags());
 
         if ($wd === false) {
-            if ($root) {
+            if ($root && !$bestEffort) {
                 throw new RuntimeException(sprintf('Failed to add inotify watch for: %s', $path));
             }
 
+            return false;
+        }
+
+        $this->watches[$wd] = ['path' => $path, 'prefix' => '', 'isDir' => false, 'aux' => false];
+        $this->watchIds[$path] = $wd;
+
+        return true;
+    }
+
+    private function removeWatchForPath(string $path): void
+    {
+        $wd = $this->watchIds[$path] ?? null;
+
+        if ($wd === null) {
             return;
         }
 
-        $this->watches[$wd] = ['path' => $path, 'prefix' => '', 'isDir' => false];
-        $this->watchIds[$path] = $wd;
+        $fd = $this->fd;
+
+        if (is_resource($fd)) {
+            self::quietBool(fn (): bool => inotify_rm_watch($fd, $wd));
+        }
+
+        unset($this->watches[$wd], $this->watchIds[$path]);
+    }
+
+    private function refreshFileWatch(string $path): void
+    {
+        $this->removeWatchForPath($path);
+        $this->addFileWatch($path, true, true);
     }
 
     private function removeWatchesUnder(string $path): void
@@ -330,9 +424,10 @@ final class InotifyWatcher implements FileWatcherInterface
 
         foreach ($this->watches as $wd => $entry) {
             if ($entry['path'] === $path || str_starts_with($entry['path'], $prefix)) {
-                // inotify watch may race with file removal; failure is handled by caller.
-                if (is_resource($this->fd)) {
-                    @inotify_rm_watch($this->fd, $wd);
+                $fd = $this->fd;
+
+                if (is_resource($fd)) {
+                    self::quietBool(fn (): bool => inotify_rm_watch($fd, $wd));
                 }
 
                 unset($this->watches[$wd]);
@@ -340,6 +435,30 @@ final class InotifyWatcher implements FileWatcherInterface
                 if (($this->watchIds[$entry['path']] ?? null) === $wd) {
                     unset($this->watchIds[$entry['path']]);
                 }
+            }
+        }
+    }
+
+    private function rescanRoots(): void
+    {
+        $visited = [];
+
+        foreach ($this->roots as $root) {
+            if (isset($this->fileRoots[$root])) {
+                if (is_file($root) && !isset($this->watchIds[$root])) {
+                    $this->addFileWatch($root, true, true);
+                }
+
+                if (is_file($root)) {
+                    $this->ensureParentWatch($root);
+                }
+
+                continue;
+            }
+
+            if (isset($this->directoryRoots[$root]) && is_dir($root)) {
+                $this->addDirectoryTree($root, true, $visited);
+                $this->ensureParentWatch($root);
             }
         }
     }
@@ -353,6 +472,7 @@ final class InotifyWatcher implements FileWatcherInterface
         }
 
         $emitted = false;
+        $overflow = false;
 
         while (true) {
             // inotify watch may race with file removal; failure is handled by caller.
@@ -363,6 +483,10 @@ final class InotifyWatcher implements FileWatcherInterface
             }
 
             foreach ($rawEvents as $rawEvent) {
+                if (($rawEvent['mask'] & IN_Q_OVERFLOW) !== 0) {
+                    $overflow = true;
+                }
+
                 $change = $this->processEvent($rawEvent['wd'], $rawEvent['mask'], $rawEvent['name']);
 
                 if ($change === null) {
@@ -374,11 +498,25 @@ final class InotifyWatcher implements FileWatcherInterface
             }
         }
 
+        if ($overflow) {
+            $this->rescanRoots();
+        }
+
         return $emitted;
     }
 
     private function processEvent(int $wd, int $mask, string $name): ?FileChange
     {
+        if (($mask & IN_Q_OVERFLOW) !== 0) {
+            $root = $this->roots[0] ?? null;
+
+            if ($root === null) {
+                return null;
+            }
+
+            return new FileChange($root, FileChangeType::Modified, is_dir($root));
+        }
+
         if (($mask & IN_IGNORED) !== 0) {
             if (isset($this->watches[$wd])) {
                 $entry = $this->watches[$wd];
@@ -388,6 +526,10 @@ final class InotifyWatcher implements FileWatcherInterface
                 }
 
                 unset($this->watches[$wd]);
+
+                if (!$entry['isDir'] && isset($this->fileRoots[$entry['path']]) && is_file($entry['path'])) {
+                    $this->addFileWatch($entry['path'], true, true);
+                }
             }
 
             return null;
@@ -404,6 +546,53 @@ final class InotifyWatcher implements FileWatcherInterface
         }
 
         $dir = $entry['path'];
+
+        if ($entry['aux']) {
+            if ($name === '') {
+                if (($mask & (IN_DELETE_SELF | IN_MOVE_SELF)) !== 0) {
+                    if (($this->watchIds[$dir] ?? null) === $wd) {
+                        unset($this->watchIds[$dir]);
+                    }
+
+                    unset($this->watches[$wd]);
+                }
+
+                return null;
+            }
+
+            $childPath = $entry['prefix'] . $name;
+
+            if (isset($this->directoryRoots[$childPath])) {
+                if (($mask & IN_ISDIR) !== 0 && ($mask & (IN_CREATE | IN_MOVED_TO)) !== 0) {
+                    $visited = [];
+                    $this->addDirectoryTree($childPath, true, $visited);
+
+                    return new FileChange($childPath, FileChangeType::Added, true);
+                }
+
+                if (($mask & IN_ISDIR) !== 0 && ($mask & (IN_DELETE | IN_MOVED_FROM)) !== 0) {
+                    $this->removeWatchesUnder($childPath);
+
+                    return new FileChange($childPath, FileChangeType::Deleted, true);
+                }
+            }
+
+            if (isset($this->fileRoots[$childPath])) {
+                if (($mask & (IN_CREATE | IN_MOVED_TO)) !== 0) {
+                    $this->refreshFileWatch($childPath);
+
+                    return new FileChange($childPath, FileChangeType::Added, false);
+                }
+
+                if (($mask & (IN_DELETE | IN_MOVED_FROM)) !== 0) {
+                    $this->removeWatchForPath($childPath);
+
+                    return new FileChange($childPath, FileChangeType::Deleted, false);
+                }
+            }
+
+            return null;
+        }
 
         if ($name === '') {
             if (($mask & (IN_DELETE_SELF | IN_MOVE_SELF)) === 0) {
@@ -424,6 +613,29 @@ final class InotifyWatcher implements FileWatcherInterface
         }
 
         $childPath = $entry['prefix'] . $name;
+
+        if (isset($this->directoryRoots[$childPath]) && ($mask & IN_ISDIR) !== 0) {
+            if (($mask & (IN_CREATE | IN_MOVED_TO)) !== 0) {
+                $visited = [];
+                $this->addDirectoryTree($childPath, true, $visited);
+
+                return new FileChange($childPath, FileChangeType::Added, true);
+            }
+
+            if (($mask & (IN_DELETE | IN_MOVED_FROM)) !== 0) {
+                $this->removeWatchesUnder($childPath);
+
+                return new FileChange($childPath, FileChangeType::Deleted, true);
+            }
+        }
+
+        if (isset($this->fileRoots[$childPath])) {
+            if (($mask & (IN_CREATE | IN_MOVED_TO)) !== 0) {
+                $this->refreshFileWatch($childPath);
+            } elseif (($mask & (IN_DELETE | IN_MOVED_FROM)) !== 0) {
+                $this->removeWatchForPath($childPath);
+            }
+        }
 
         if (($mask & IN_ISDIR) !== 0) {
             if (($mask & (IN_CREATE | IN_MOVED_TO)) !== 0) {
@@ -471,16 +683,21 @@ final class InotifyWatcher implements FileWatcherInterface
 
     private function processFileEvent(string $path, int $mask): ?FileChange
     {
-        if (($mask & IN_MOVE_SELF) !== 0) {
+        if (($mask & (IN_MOVE_SELF | IN_DELETE_SELF)) !== 0) {
             $wd = $this->watchIds[$path] ?? null;
 
             if ($wd !== null) {
-                // inotify watch may race with file removal; failure is handled by caller.
-                if (is_resource($this->fd)) {
-                    @inotify_rm_watch($this->fd, $wd);
+                $fd = $this->fd;
+
+                if (is_resource($fd)) {
+                    self::quietBool(fn (): bool => inotify_rm_watch($fd, $wd));
                 }
 
                 unset($this->watches[$wd], $this->watchIds[$path]);
+            }
+
+            if (isset($this->fileRoots[$path]) && is_file($path)) {
+                $this->addFileWatch($path, true, true);
             }
         }
 
@@ -517,14 +734,19 @@ final class InotifyWatcher implements FileWatcherInterface
         $read = [$this->fd];
         $write = null;
         $except = null;
-
+        error_clear_last();
         // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $result = @stream_select($read, $write, $except, $seconds, $microseconds);
 
         if ($result === false) {
-            usleep(1000);
+            $error = error_get_last();
+            $message = is_array($error) ? $error['message'] : '';
 
-            return 0;
+            if (stripos($message, 'interrupted system call') !== false) {
+                return -1;
+            }
+
+            throw new RuntimeException('Failed to poll inotify descriptor: ' . $message);
         }
 
         return $result;
@@ -533,5 +755,23 @@ final class InotifyWatcher implements FileWatcherInterface
     private function now(): float
     {
         return hrtime(true) / 1_000_000_000;
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            restore_error_handler();
+        }
     }
 }

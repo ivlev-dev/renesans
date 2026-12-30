@@ -75,6 +75,14 @@ readonly class OidcProviderOptions
 
     public bool $requirePushedAuthorizationRequests;
 
+    public bool $allowPlainPkce;
+
+    public ?JwtManager $authorizationResponseJwtManager;
+
+    public bool $requestParameterSupported;
+
+    public bool $requestUriParameterSupported;
+
     public string $discoveryCacheControl;
 
     /**
@@ -111,6 +119,10 @@ readonly class OidcProviderOptions
         ?string $deviceVerificationEndpoint = null,
         bool $requirePushedAuthorizationRequests = false,
         bool $allowInsecureHttp = false,
+        bool $allowPlainPkce = false,
+        ?JwtManager $authorizationResponseJwtManager = null,
+        bool $requestParameterSupported = false,
+        bool $requestUriParameterSupported = false,
     ) {
         try {
             $normalizedIssuer = Url::normalizeIssuer($issuer, $allowInsecureHttp);
@@ -176,6 +188,10 @@ readonly class OidcProviderOptions
         $this->deviceAuthorizationEndpoint = self::resolveEndpoint($deviceAuthorizationEndpoint, $normalizedIssuer . '/device', 'deviceAuthorizationEndpoint', $allowInsecureHttp);
         $this->deviceVerificationEndpoint = self::resolveEndpoint($deviceVerificationEndpoint, $normalizedIssuer . '/device/verify', 'deviceVerificationEndpoint', $allowInsecureHttp);
         $this->requirePushedAuthorizationRequests = $requirePushedAuthorizationRequests;
+        $this->allowPlainPkce = $allowPlainPkce;
+        $this->authorizationResponseJwtManager = $authorizationResponseJwtManager;
+        $this->requestParameterSupported = $requestParameterSupported;
+        $this->requestUriParameterSupported = $requestUriParameterSupported;
         $this->discoveryCacheControl = $discoveryCacheControl;
         $this->clock = $clock;
     }

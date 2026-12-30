@@ -1,5 +1,7 @@
 # renesans/redis
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Корутиновый Redis-клиент с RESP3-кодеком, пулом соединений, pipeline, транзакциями `MULTI/EXEC` и pub/sub.
 
 Пространство имён: `Renesans\Redis`.
@@ -68,7 +70,7 @@ Loop::run();
   - хэши: `hget`, `hset(string $key, array $fields)`, `hmget`, `hgetall`, `hdel`;
   - списки: `lpush`, `rpush`, `lpop($key, ?int $count = null)`, `rpop`, `lrange`;
   - множества: `sadd`, `srem`, `smembers`;
-  - sorted set: `zadd(string $key, array $membersScores)` (массив `score => member`), `zrange(string $key, int $start, int $stop, bool $withScores = false)`;
+  - sorted set: `zadd(string $key, array $membersScores)` (устаревший массив `score => member` с целочисленными score или список пар `[score, member]`), `zaddPairs(string $key, list<array{0: int|float, 1: string}>)`, `zaddMembers(string $key, array<string, int|float> $memberScores)` (member => score, безопасно для дробных score), `zrange(string $key, int $start, int $stop, bool $withScores = false)`;
   - прочее: `publish()`, `eval(string $script, array $keys = [], array $args = [])`, `pipeline(array $commands)`, `multi(callable $callback)`, `subscribe(array $channels, callable $callback, array $patterns = [])`, `close()`, `getPool()`;
   - `command(string $name, mixed ...$args): mixed` — произвольная команда (результат в виде PHP-значений RESP: string, int, ?string, array и т.д.).
 - [`RedisConnection`](src/RedisConnection.php) — соединение: `RedisConnection::connect(RedisOptions $options, ?EventLoop $loop = null)`, `command()`, `pipeline()`, `multi()`, `subscribe(array $channels, callable $callback, array $patterns = [])`, `close()`, `isClosed()`, `isSubscribed()`, `getProtocolVersion()`, `getHandshakeWarnings()`. При handshake отправляет `AUTH` (если заданы креды), `HELLO 3` (при ошибке — fallback на RESP2 с записью предупреждения в `handshakeWarnings`), `SELECT` для ненулевой БД, `CLIENT SETNAME` (ошибка не рвёт подключение, но попадает в `handshakeWarnings`). Ответы читаются инкрементальным `RespDecoder` по мере поступления TCP-чанков; размер одного ответа ограничен `maxResponseBytes`, при превышении соединение закрывается с `ConnectionException`.

@@ -211,7 +211,7 @@ final class AuthorizationEndpoint implements RequestHandlerInterface
 
             return $this->toResponse($response);
         } catch (OAuth2Exception $exception) {
-            return $this->errorResponse($redirectUri, $client, $responseMode, $exception, $state);
+            return $this->errorResponse($redirectUri, $client, $responseMode, $exception, $state, $params['response_type'] ?? null);
         }
     }
 
@@ -302,8 +302,9 @@ final class AuthorizationEndpoint implements RequestHandlerInterface
             issuer: $this->options->issuer,
             authorizationEndpoint: $authorizationEndpoint,
             now: $this->options->now(),
-            leeway: $this->options->dpopProofLifetime,
+            leeway: $this->options->requestObjectLeeway,
             replayStore: $this->replayStore,
+            lifetime: $this->options->requestObjectLifetime,
         );
 
         $params['client_id'] = $client->clientId;
@@ -355,6 +356,7 @@ final class AuthorizationEndpoint implements RequestHandlerInterface
         ?string $responseMode,
         OAuth2Exception $exception,
         ?string $state,
+        ?string $responseType = null,
     ): ResponseInterface {
         $mode = $responseMode ?? 'query';
 
@@ -385,6 +387,7 @@ final class AuthorizationEndpoint implements RequestHandlerInterface
                 $mode,
                 $params,
                 $client->clientId,
+                $responseType,
             );
 
             return $this->toResponse($response);
@@ -415,7 +418,11 @@ final class AuthorizationEndpoint implements RequestHandlerInterface
         }
 
         if ($rawScope === null) {
-            return $allowed;
+            if ($this->options->defaultScopes === []) {
+                return new ScopeSet();
+            }
+
+            return ScopeSet::fromArray($this->options->defaultScopes)->intersect($allowed);
         }
 
         try {

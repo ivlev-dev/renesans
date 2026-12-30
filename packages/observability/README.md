@@ -1,5 +1,7 @@
 # renesans/observability
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Наблюдаемость HTTP-приложения: health/readiness-эндпоинты, метрики Prometheus, минимальный OpenTelemetry-совместимый трейсинг с W3C-пропагацией и OTLP/HTTP-экспортом, структурированный access log.
 
 Пакет не требует внешних расширений или SDK: трейсинг и OTLP-экспорт реализованы на чистом PHP, для отправки используется PSR-18 (`renesans/http-client` или любой совместимый клиент).
@@ -13,6 +15,36 @@ composer require renesans/observability
 Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `renesans/http-client`, `renesans/http-message`, `renesans/logger`.
 
 Для инструментации БД, очередей и Redis дополнительно нужны `renesans/database`, `renesans/queue` и опциональный `renesans/redis` (`suggest`). Провайдер вынесен в [`renesans/application-bindings`](../application-bindings/README.md).
+
+## Доступ к служебным endpoint'ам (`/metrics`, `/health`, `/health/live`, `/health/ready`)
+
+По умолчанию `ObservabilityServiceProvider` настраивает **fail-closed** доступ: зарегистрированные им `MetricsHandler`/`PrometheusHandler`/`LivenessHandler`/`ReadinessHandler` возвращают `403 {"error":"forbidden"}`, пока не задан явный механизм доступа. Это защищает метрики и health-детали от публичного раскрытия; для публичного доступа нужен явный opt-in.
+
+Механизм реализован в `Renesans\Observability\Security`:
+- `EndpointAccessOptions`, `EndpointAccessPolicy`, `EndpointAccessMiddleware` (PSR-15).
+- Проверка пути (`protectedPaths`, по умолчанию `/metrics`, `/health`, `/health/live`, `/health/ready`, с подпутями), `public` (opt-in для всех), `publicPaths` (например, публичный `/health/live` при защищённом `/health/ready` и `/metrics`).
+- Аутентификация: `bearerToken` (`Authorization: Bearer ...`) и/или `basicUsername`/`basicPassword` (`Authorization: Basic ...`); сравнение токена/логина/пароля constant-time через `hash_equals` от SHA-256, без утечки длины. При настроенной аутентификации отказ — `401` с `WWW-Authenticate`, без учётных данных и без allowlist — fail-closed `403`.
+- Сетевой allowlist: `ipAllowlist` (точные IPv4/IPv6 и CIDR), `trustedProxies`: `X-Forwarded-For` учитывается только если `REMOTE_ADDR` входит в доверенные прокси (берётся правый недоверенный адрес).
+- `EndpointAccessMiddleware` можно повесить глобально; он проверяет только защищённые пути и пропускает остальные. Хендлеры с переданной политикой защищают себя всегда (независимо от маршрута), в том числе при прямом вызове; `LivenessHandler`/`ReadinessHandler`/`MetricsHandler`/`PrometheusHandler` принимают `?EndpointAccessPolicy` последним аргументом.
+
+Конфигурация (секция `observability.endpoints`; алиас `observability.access_control`):
+
+```php
+'observability' => [
+    'endpoints' => [
+        // 'public' => true, // явный opt-in: все служебные endpoint'ы публичны
+        'public_paths' => ['/health/live'], // liveness публичен, readiness/metrics защищены
+        'protected_paths' => ['/metrics', '/health', '/health/live', '/health/ready'],
+        'bearer_token' => getenv('METRICS_TOKEN') ?: null,
+        // 'basic_username' => 'monitor',
+        // 'basic_password' => getenv('METRICS_PASSWORD'),
+        'ip_allowlist' => ['127.0.0.1', '10.0.0.0/8'],
+        // 'trusted_proxies' => ['10.0.0.1'],
+    ],
+],
+```
+
+Допускается алиас `token` вместо `bearer_token`. `EndpointAccessOptions::__debugInfo()` редактирует токен и пароль. Если приложение использует собственные обработчики/маршруты, не зарегистрированные провайдером, оберните их `EndpointAccessMiddleware` или передайте `EndpointAccessPolicy` в конструктор хендлера; также рекомендуется дополнительно закрыть endpoint'ы сетевой политикой/аутентификацией на прокси. Для обратной совместимости прямой `new MetricsHandler($registry)`/`new ReadinessHandler($registry)` без политики остаётся открытым — в новом коде передавайте политику или используйте middleware.
 
 ## Health / Readiness
 
@@ -51,7 +83,7 @@ $readiness = new ReadinessHandler($registry);
 ```
 
 - `HealthCheckResult` — `ok()`, `degraded()`, `fail()`; поля `status` (`HealthStatus::Ok|Degraded|Fail`), `message`, `details`, `duration`; методы `isOk()`, `isDegraded()`, `isFail()`, `toArray($includeMessages, $includeDetails)`.
-- `HealthRegistry` — `register(HealthCheckInterface $check): self`, `checks(): list<HealthCheckInterface>`, `runAll(): HealthReport`. Исключения из проверок перехватываются и превращаются в `fail` с сообщением `Health check failed` (текст исключения не раскрывается). Итоговый статус: `fail`, если есть хотя бы один `fail`; иначе `degraded`, если есть `degraded`; иначе `ok`.
+- `HealthRegistry` — `register(HealthCheckInterface $check): self`, `checks(): list<HealthCheckInterface>`, `runAll(?float $timeoutSeconds = null): HealthReport`. Исключения из проверок перехватываются и превращаются в `fail` с сообщением `Health check failed` (текст исключения не раскрывается). Проверки ограничены реальным таймаутом (конструктор `$defaultTimeoutSeconds`, по умолчанию 5.0 enforced и для дефолта; `null` отключает): при доступном pcntl устанавливается централизованный обработчик `SIGALRM` (с сохранением/восстановлением предыдущего handler'а и async-настройки; несколько/вложенные `runAll` используют refcount), который только прерывает зависшую проверку исключением без I/O; для целых timeout ≥1с используется `pcntl_alarm`, для дробных/субсекундных — изолированный таймерный дочерний процесс с сигналом по сроку и kill/wait cleanup; без pcntl таймаут фиксируется по длительности после возврата. Зависшая проверка даёт `fail` с сообщением `Health check timed out`, не блокируя readiness-запрос дольше таймаута. `LeaseRenewer` в очереди использует отдельный `SIGUSR2` с флагом, поэтому не конфликтует с `SIGALRM` health-проверок. `ReadinessHandler`/`LivenessHandler`/`MetricsHandler` принимают только `GET`/`HEAD` (иначе `405` с `Allow`). Итоговый статус: `fail`, если есть хотя бы один `fail`; иначе `degraded`, если есть `degraded`; иначе `ok`.
 - `LivenessHandler` (PSR-15 handler + `__invoke`) — всегда `200`, `Content-Type: application/json`, тело `{"status":"ok"}`.
 - `ReadinessHandler` (PSR-15 handler + `__invoke`) — `200` для `ok`/`degraded`, `503` для `fail`, `Content-Type: application/json`, тело `{"status":"...","checks":{"name":{"status":"..."}}}`. По умолчанию сообщения и детали проверок скрыты; включить можно конструктором:
 
@@ -114,7 +146,7 @@ $handler = new MetricsHandler($registry);
 - `http_requests_total{method,route,status}` (counter);
 - `http_request_duration_seconds{method,route}` (histogram, секунды).
 
-Ответ и исключения не изменяются: при исключении фиксируется статус `500`, исключение пробрасывается дальше. `route` берётся из атрибута запроса `_route` (шаблон маршрута `Renesans\Http\Router`), иначе из `normalizePath` (если задан), иначе `unmatchedRoute`. `PathNormalizer::normalize()` заменяет числовые сегменты, UUID, hex-строки от 8 символов и длинные токены на `{id}`, чтобы не раздувать кардинальность. Кардинальность дополнительно ограничена: `Counter`/`Gauge`/`Histogram` имеют `maxSeries` (по умолчанию 10 000, серии сверх лимита сводятся к wildcard-меткам `*`), а `MetricsMiddlewareOptions` — `maxRouteCardinality` (512), `maxRouteLength` (256) и `overflowRoute` (`*`), куда попадают неизвестные/слишком длинные route-метки. `excludePaths` по умолчанию исключает `/health`, `/health/live`, `/health/ready`, `/metrics` (сравнение по path и по `_route`). `MetricsHandler`/`PrometheusHandler` возвращают `200`, `Content-Type: text/plain; version=0.0.4; charset=utf-8` и `$registry->render()`.
+Ответ и исключения не изменяются: при исключении фиксируется статус `500`, исключение пробрасывается дальше. `route` берётся из атрибута запроса `_route` (шаблон маршрута `Renesans\Http\Router`), иначе из `normalizePath` (если задан), иначе `unmatchedRoute`. `PathNormalizer::normalize()` заменяет числовые сегменты, UUID, hex-строки от 8 символов и длинные токены на `{id}`, чтобы не раздувать кардинальность. Кардинальность дополнительно ограничена: `Counter`/`Gauge`/`Histogram` имеют `maxSeries` (по умолчанию 10 000, серии сверх лимита сводятся к wildcard-меткам `*`), а `MetricsMiddlewareOptions` — `maxRouteCardinality` (512), `maxRouteLength` (256) и `overflowRoute` (`*`), куда попадают неизвестные/слишком длинные route-метки. `excludePaths` по умолчанию исключает `/health`, `/health/live`, `/health/ready`, `/metrics` (сравнение по path и по `_route`). `MetricsHandler`/`PrometheusHandler` возвращают `200` только для `GET`/`HEAD` (иначе `405`), `Content-Type: text/plain; version=0.0.4; charset=utf-8` и `$registry->render()`. HTTP-метод нормализуется по allowlist стандартных методов, остальные сводятся к `OTHER`; число кешированных handle'ов ограничено; управляющие символы в label/help экранируются/заменяются пробелом.
 
 ### Пример подключения к HttpServer
 
@@ -212,7 +244,7 @@ $tracing = new TracingMiddleware($tracer, new TraceContextPropagator(), injectRe
 $server->use($tracing);
 ```
 
-Middleware извлекает `traceparent`/`tracestate`, создаёт `SERVER`-спан с именем `METHOD route` (атрибут `_route`, иначе path), атрибутами `http.method`, `http.url`, `http.route`, `http.status_code`, прокидывает `Span` и `SpanContext` в атрибуты запроса (`Span::class`, `SpanContext::class`). Для статусов `>= 500` и исключений спан получает статус `error` (`HTTP <status>` / сообщение исключения), исключение пробрасывается. В `finally` спан завершается. Для сэмплированных спанов в ответ добавляется `traceparent` (и `tracestate`, если есть); отключается через `injectResponseHeader: false`.
+Middleware извлекает `traceparent`/`tracestate`, создаёт `SERVER`-спан с именем `METHOD route` (атрибут `_route`, иначе path), атрибутами `http.method`, безопасным `http.url` (схема+host+port+path без query/fragment/userinfo), `http.route`, `http.status_code`, прокидывает `Span` и `SpanContext` в атрибуты запроса (`Span::class`, `SpanContext::class`). Для статусов `>= 500` и исключений спан получает статус `error` (`HTTP <status>` / сообщение исключения), исключение пробрасывается. В `finally` спан завершается. Для сэмплированных спанов в ответ добавляется `traceparent` (и `tracestate`, если есть); отключается через `injectResponseHeader: false`.
 
 ### OTLP/HTTP JSON экспорт
 
@@ -246,7 +278,7 @@ $provider->forceFlush(); // отправить накопленные спаны
 $provider->shutdown();   // forceFlush() на всех процессорах
 ```
 
-- `OtlpExporter` — `export(array $spans): bool`, `buildPayload(array $spans): array`, `toJson(array $spans): string`, `getLastError(): ?string`, `getLastStatusCode(): ?int`, `getOptions()`. Тело запроса — OTLP JSON (`resourceSpans` → `resource`/`scopeSpans` → `scope`/`spans`) с hex `traceId`/`spanId`/`parentSpanId`, `kind` (1..5), `startTimeUnixNano`/`endTimeUnixNano` (строки int64), `attributes` (`stringValue`/`intValue` строкой/`doubleValue`/`boolValue`), `status` (`code`: 0/1/2, `message`), `events` (`timeUnixNano`). Время переводится в наносекунды без потери точности для секунд/дробной части float-секунд. `Content-Type: application/json`, пользовательские заголовки добавляются к запросу. Ошибки сети/HTTP/сериализации не бросаются: `export()` возвращает `false`, причина доступна в `getLastError()`, статус ответа — в `getLastStatusCode()`.
+- `OtlpExporter` — по умолчанию запрещает автоматические редиректы и не пропускает plaintext `http://` на не-loopback хост без явного `OtlpExporterOptions(allowInsecureHttp: true)`; имя заголовка валидируется как HTTP token, значения CR/LF запрещены, `__debugInfo()` редактирует чувствительные заголовки. `export(array $spans): bool`, `buildPayload(array $spans): array`, `toJson(array $spans): string`, `getLastError(): ?string`, `getLastStatusCode(): ?int`, `getOptions()`. Тело запроса — OTLP JSON (`resourceSpans` → `resource`/`scopeSpans` → `scope`/`spans`) с hex `traceId`/`spanId`/`parentSpanId`, `kind` (1..5), `startTimeUnixNano`/`endTimeUnixNano` (строки int64), `attributes` (`stringValue`/`intValue` строкой/`doubleValue`/`boolValue`), `status` (`code`: 0/1/2, `message`), `events` (`timeUnixNano`). Время переводится в наносекунды без потери точности для секунд/дробной части float-секунд. `Content-Type: application/json`, пользовательские заголовки добавляются к запросу. Ошибки сети/HTTP/сериализации не бросаются: `export()` возвращает `false`, причина доступна в `getLastError()`, статус ответа — в `getLastStatusCode()`. `OtlpSpanExporter` в корутине отправляет батчи в фоне, а не в горячем пути `Span::end()`, при ошибке возвращает батч в ограниченный буфер с экспоненциальной задержкой (`maxRetries`), считает переполнение/окончательные потери в `getDroppedCount()`. В `InstrumentedQueueDriver` пробрасываются `QueueLeaseRenewalInterface::renew()`, корректно завершаются pending-спаны при `delete()`/перезаписи reservation, а trace-контекст (`traceparent`/`tracestate`) сохраняется в `QueueMessage::metadata` при `push()` и восстанавливается как parent при `reserve()`. `SqlNormalizer` скрывает PostgreSQL dollar-quoted литералы и ограничивает сканирование длинных SQL; `ProfileRedactor` редактирует секреты в строках/URL/путях.
 - `OtlpSpanExporter` реализует `SpanProcessorInterface`: `onEnd(Span $span)` игнорирует несэмплированные спаны, буферизует завершённые и автоматически вызывает `export()` при достижении `batchSize`; `flush()`/`forceFlush(): bool`, `shutdown(): void`, `getBufferedCount()`, `getDroppedCount()`, `getExporter()`, `getBatchSize()`. `maxQueueSize` ограничивает очередь, `batchSize <= maxQueueSize`.
 - Если клиент не передан в `OtlpExporter`, создаётся `renesans/http-client` с `connectTimeout`/`requestTimeout` из `timeout`.
 
@@ -288,7 +320,7 @@ $server->use(new MetricsMiddleware($metricsRegistry, $metricsOptions));
 $server->setHandler($router);
 ```
 
-В `HttpKernel` middleware задаются списком в `config/http.php` (`http.middleware`), опции сервера — в `http.options`. Создайте сервисы в DI-контейнере (или зарегистрируйте `ServiceProviderInterface`), чтобы контейнер мог разрешить middleware по классу. Health- и metrics-эндпоинты удобно регистрировать обычными маршрутами `Router` (`GET /health/live`, `GET /health/ready`, `GET /metrics`); их пути по умолчанию исключены из метрик и access log.
+В `HttpKernel` middleware задаются списком в `config/http.php` (`http.middleware`), опции сервера — в `http.options`. Создайте сервисы в DI-контейнере (или зарегистрируйте `ServiceProviderInterface`), чтобы контейнер мог разрешить middleware по классу. Health- и metrics-эндпоинты удобно регистрировать обычными маршрутами `Router` (`GET /health/live`, `GET /health/ready`, `GET /metrics`); их пути по умолчанию исключены из метрик и access log. Провайдер по умолчанию применяет fail-closed доступ к этим хендлерам; настройте `observability.endpoints` (токен/basic/IP allowlist или `public_paths`/`public` opt-in) или замените/оберните хендлеры своей авторизацией.
 
 ## Инструментация БД, очередей, HTTP-клиента и Redis
 
@@ -523,6 +555,7 @@ OTLP-процессор не подключается, JSON access log на ур
 - `health.checks` — список `HealthCheckInterface`-инстансов, имён сервисов или классов (резолвятся
   из контейнера); исключения проверок не раскрываются.
 - `metrics.normalize_path` по умолчанию `true` (используется `PathNormalizer::normalize`).
+- `endpoints` (`public`, `public_paths`, `protected_paths`, `bearer_token`/`token`, `basic_username`/`basic_password`, `ip_allowlist`, `trusted_proxies`) — политика доступа к `/metrics` и `/health*` (см. раздел «Доступ к служебным endpoint'ам»).
 - `tracing.sampler` принимает `always_on`, `always_off`, `ratio`, `SamplerInterface` или массив
   `['type' => 'ratio', 'ratio' => ...]`; `tracing.otlp` можно задать булевым (`true`/`false`) или
   массивом опций `OtlpExporterOptions`/`OtlpSpanExporter`. При разрешении `OtlpSpanExporter`

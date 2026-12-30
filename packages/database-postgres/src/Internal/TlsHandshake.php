@@ -23,6 +23,10 @@ final class TlsHandshake
             return;
         }
 
+        if (!\extension_loaded('openssl')) {
+            throw new ConnectionException('PostgreSQL TLS requires the openssl extension');
+        }
+
         self::writeAll($stream, Protocol::sslRequest(), $deadline);
         $response = self::readByte($stream, $deadline);
 
@@ -57,8 +61,10 @@ final class TlsHandshake
             if ($result === false) {
                 $errors = [];
 
-                while (($error = \openssl_error_string()) !== false) {
-                    $errors[] = $error;
+                if (\function_exists('openssl_error_string')) {
+                    while (($error = \openssl_error_string()) !== false) {
+                        $errors[] = $error;
+                    }
                 }
 
                 $message = 'PostgreSQL TLS handshake failed';

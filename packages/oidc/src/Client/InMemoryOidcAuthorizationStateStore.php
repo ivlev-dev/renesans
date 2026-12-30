@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Oidc\Client;
 
-final class InMemoryOidcAuthorizationStateStore implements OidcAuthorizationStateStoreInterface
+final class InMemoryOidcAuthorizationStateStore implements PeekableOidcAuthorizationStateStoreInterface
 {
     /**
      * @var array<string, OidcAuthorizationState>
@@ -14,6 +14,23 @@ final class InMemoryOidcAuthorizationStateStore implements OidcAuthorizationStat
     public function save(OidcAuthorizationState $state): void
     {
         $this->states[$state->state] = $state;
+    }
+
+    public function peek(string $state, ?int $now = null): ?OidcAuthorizationState
+    {
+        $stored = $this->states[$state] ?? null;
+
+        if ($stored === null) {
+            return null;
+        }
+
+        if ($stored->isExpired($now)) {
+            unset($this->states[$state]);
+
+            return null;
+        }
+
+        return $stored;
     }
 
     public function consume(string $state, ?int $now = null): ?OidcAuthorizationState

@@ -18,6 +18,12 @@
         "renesans/password": "^0.1.0",
         "renesans/session": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/redis": "^0.1.0",
+        "renesans/security": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Auth\\": "src/"

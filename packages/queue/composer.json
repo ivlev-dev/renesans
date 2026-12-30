@@ -10,6 +10,18 @@
         "renesans/database": "^0.1.0",
         "renesans/di": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/application": "^0.1.0",
+        "renesans/application-bindings": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/console": "^0.1.0",
+        "renesans/database-mysql": "^0.1.0",
+        "renesans/database-postgres": "^0.1.0",
+        "renesans/database-sqlite": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Queue\\": "src/"
@@ -22,7 +34,7 @@
     },
     "suggest": {
         "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT и изолированное выполнение блокирующих обработчиков (при отсутствии расширения сигналы не перехватываются, а изолированные обработчики выполняются inline с предупреждением)",
-        "ext-posix": "Немедленное завершение дочернего процесса изолированного обработчика без запуска destructors (при отсутствии используется exit)",
+        "ext-posix": "Немедленное завершение дочерних процессов/таймерного процесса продления lease без запуска destructors (при отсутствии используется exit/fallback)",
         "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

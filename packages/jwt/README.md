@@ -1,5 +1,7 @@
 # renesans/jwt
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 JWT/JWS (RFC 7515/7519): выпуск и строгая проверка подписанных токенов, наборы ключей, импорт JWKS, валидация claims и отзыв токенов.
 
 ## Установка
@@ -142,3 +144,9 @@ $revocation->count();
 docker compose exec -T php ./vendor/bin/phpunit packages/jwt/tests
 docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/jwt
 ```
+
+## Security hardening
+
+- `JwtManager` rejects non-empty `crit` header extensions, duplicate JSON member names in header/payload, tokens larger than `JwtOptions::$maxTokenLength` (default 262144) and tokens with unsupported/incompatible critical parameters.
+- `JwkSet` skips non-signature (`use != sig`) and unsupported key types/algorithms when importing external JWKS, validates RSA modulus length (>= 2048 bits) and verifies the Ed25519 OID in EdDSA PEM keys.
+- `InMemoryJwtRevocation` scopes revocation identifiers by issuer/audience and uses an expiry queue for O(log n) lazy cleanup instead of O(n) scans.

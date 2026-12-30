@@ -1,5 +1,7 @@
 # renesans/auth-storage-oauth2-server
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 SQL-хранилища OAuth2 server поверх `renesans/database`, `renesans/auth-storage` и `renesans/oauth2-server`: клиенты, коды авторизации, access и refresh токены (включая семейства для reuse detection).
 
 ## Установка

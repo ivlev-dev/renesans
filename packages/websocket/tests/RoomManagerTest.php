@@ -311,12 +311,12 @@ final class RoomManagerTest extends TestCase
             static fn (array $entry): array => [(string) $entry[0], $entry[1], $entry[2]],
             $errors,
         ));
-        self::assertTrue($manager->isMember($broken->connection, 'chat'));
+        self::assertFalse($manager->isMember($broken->connection, 'chat'));
 
         self::assertSame(2, $manager->broadcastText('chat', 'second'));
-        self::assertCount(2, $errors);
+        self::assertCount(1, $errors);
         self::assertFalse($manager->sendText($broken->connection, 'direct'));
-        self::assertSame(3, \count($errors));
+        self::assertSame(1, \count($errors));
         self::assertTrue($manager->sendText($a->connection, 'direct'));
         self::assertSame(['first', 'second', 'direct'], $a->payloads());
     }
@@ -456,6 +456,93 @@ final class RoomManagerTest extends TestCase
         $other = new HubConnectionFixture();
         self::assertFalse($withAuthorizer->join($other->connection, 'denied'));
         self::assertTrue($withAuthorizer->join($other->connection, 'allowed'));
+    }
+
+    #[Test]
+    public function sharedPresenceStoreRejectsDuplicateParticipantAcrossManagers(): void
+    {
+        $store = new InMemoryPresenceStore();
+        $first = new RoomManager(new HubOptions(allowAnonymous: true), $store);
+        $second = new RoomManager(new HubOptions(allowAnonymous: true), $store);
+        $a = new HubConnectionFixture();
+        $b = new HubConnectionFixture();
+
+        self::assertTrue($first->join($a->connection, 'chat', ['name' => 'Alice'], 'u1'));
+        self::assertFalse($second->join($b->connection, 'chat', ['name' => 'Mallory'], 'u1'));
+        self::assertFalse($second->isMember($b->connection, 'chat'));
+        self::assertSame(['u1' => ['name' => 'Alice']], $store->snapshot('chat'));
+
+        self::assertTrue($first->leave($a->connection, 'chat'));
+        self::assertTrue($second->join($b->connection, 'chat', ['name' => 'Bob'], 'u1'));
+        self::assertSame(['u1' => ['name' => 'Bob']], $store->snapshot('chat'));
+    }
+
+    #[Test]
+    public function presenceStoreFailuresAreIsolatedAndLeaveHookStillRuns(): void
+    {
+        $store = new class () implements \Renesans\WebSocket\Hub\PresenceStoreInterface {
+            public bool $failJoin = true;
+            public bool $failLeave = false;
+            public bool $failUpdate = false;
+            /** @var array<string, array<string, array<string, mixed>>> */
+            private array $rooms = [];
+
+            public function join(string $room, string $participantId, array $metadata = []): void
+            {
+                if ($this->failJoin) {
+                    throw new RuntimeException('store join failed');
+                }
+                $this->rooms[$room][$participantId] = $metadata;
+            }
+
+            public function update(string $room, string $participantId, array $metadata): void
+            {
+                if ($this->failUpdate) {
+                    throw new RuntimeException('store update failed');
+                }
+                $this->rooms[$room][$participantId] = $metadata;
+            }
+
+            public function leave(string $room, string $participantId): void
+            {
+                if ($this->failLeave) {
+                    throw new RuntimeException('store leave failed');
+                }
+                unset($this->rooms[$room][$participantId]);
+            }
+
+            public function snapshot(string $room): array
+            {
+                return $this->rooms[$room] ?? [];
+            }
+        };
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true), $store);
+        $fixture = new HubConnectionFixture();
+        $errors = [];
+        $leftHooks = [];
+        $manager->onDeliveryError(static function ($connection, string $payload, \Throwable $error) use (&$errors): void {
+            $errors[] = $error->getMessage();
+        });
+        $manager->onLeave(static function ($connection, string $room, string $participantId) use (&$leftHooks): void {
+            $leftHooks[] = [$room, $participantId];
+        });
+
+        self::assertFalse($manager->join($fixture->connection, 'chat', [], 'u1'));
+        self::assertFalse($manager->isMember($fixture->connection, 'chat'));
+        self::assertSame(['store join failed'], $errors);
+
+        $store->failJoin = false;
+        self::assertTrue($manager->join($fixture->connection, 'chat', ['name' => 'Alice'], 'u1'));
+        $store->failUpdate = true;
+        self::assertFalse($manager->updatePresence($fixture->connection, 'chat', ['name' => 'Bob']));
+        self::assertSame(['u1' => ['name' => 'Alice']], $manager->presence('chat'));
+        self::assertTrue($manager->isMember($fixture->connection, 'chat'));
+
+        $store->failLeave = true;
+        self::assertTrue($manager->leave($fixture->connection, 'chat'));
+        self::assertFalse($manager->isMember($fixture->connection, 'chat'));
+        self::assertSame([['chat', 'u1']], $leftHooks);
+        self::assertContains('store leave failed', $errors);
     }
 
     #[Test]

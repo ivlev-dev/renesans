@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Renesans\WebSocket\Hub;
 
 use JsonException;
+use Renesans\Coroutine\Coroutine;
 use Renesans\WebSocket\Internal\Utf8Validator;
 use Renesans\WebSocket\WebSocketConnection;
 use Throwable;
+
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\await;
 
 final class RoomManager
 {
@@ -44,6 +48,11 @@ final class RoomManager
      * @var array<string, array<int, array{connection: WebSocketConnection, participantId: string}>>
      */
     private array $rooms = [];
+
+    /**
+     * @var array<string, array<string, int>>
+     */
+    private array $roomParticipants = [];
 
     /**
      * @var array<int, array{connection: WebSocketConnection, participantId: string, rooms: array<string, true>}>
@@ -171,10 +180,23 @@ final class RoomManager
         $existing = $this->rooms[$room][$connectionId] ?? null;
 
         if ($existing !== null) {
-            $current = $this->presence->snapshot($room)[$resolvedParticipantId] ?? null;
+            try {
+                $current = $this->presenceMetadata($room, $resolvedParticipantId);
+            } catch (Throwable $error) {
+                $this->fireDeliveryError($connection, $resolvedParticipantId, $error);
+
+                return false;
+            }
 
             if ($current !== $metadata) {
-                $this->presence->update($room, $resolvedParticipantId, $metadata);
+                try {
+                    $this->presence->update($room, $resolvedParticipantId, $metadata);
+                } catch (Throwable $error) {
+                    $this->fireDeliveryError($connection, $resolvedParticipantId, $error);
+
+                    return false;
+                }
+
                 $this->firePresenceHooks(
                     $this->updateHooks,
                     $connection,
@@ -187,10 +209,10 @@ final class RoomManager
             return true;
         }
 
-        foreach ($this->rooms[$room] ?? [] as $member) {
-            if ($member['participantId'] === $resolvedParticipantId) {
-                return false;
-            }
+        $participantOwner = $this->roomParticipants[$room][$resolvedParticipantId] ?? null;
+
+        if ($participantOwner !== null && $participantOwner !== $connectionId) {
+            return false;
         }
 
         if (\count($this->rooms[$room] ?? []) >= $this->options->maxRoomSize) {
@@ -212,11 +234,23 @@ final class RoomManager
             return false;
         }
 
-        $this->presence->join($room, $resolvedParticipantId, $metadata);
+        try {
+            if ($this->presenceHas($room, $resolvedParticipantId)) {
+                return false;
+            }
+
+            $this->presence->join($room, $resolvedParticipantId, $metadata);
+        } catch (Throwable $error) {
+            $this->fireDeliveryError($connection, $resolvedParticipantId, $error);
+
+            return false;
+        }
+
         $this->rooms[$room][$connectionId] = [
             'connection' => $connection,
             'participantId' => $resolvedParticipantId,
         ];
+        $this->roomParticipants[$room][$resolvedParticipantId] = $connectionId;
 
         if (!isset($this->connections[$connectionId])) {
             $this->connections[$connectionId] = [
@@ -251,12 +285,26 @@ final class RoomManager
         }
 
         $participantId = $member['participantId'];
-        $metadata = $this->presence->snapshot($room)[$participantId] ?? [];
+
+        try {
+            $metadata = $this->presence->snapshot($room)[$participantId] ?? [];
+        } catch (Throwable $error) {
+            $this->fireDeliveryError($connection, $participantId, $error);
+            $metadata = [];
+        }
 
         unset($this->rooms[$room][$connectionId]);
 
         if ($this->rooms[$room] === []) {
             unset($this->rooms[$room]);
+        }
+
+        if (($this->roomParticipants[$room][$participantId] ?? null) === $connectionId) {
+            unset($this->roomParticipants[$room][$participantId]);
+
+            if ($this->roomParticipants[$room] === []) {
+                unset($this->roomParticipants[$room]);
+            }
         }
 
         if (isset($this->connections[$connectionId])) {
@@ -267,7 +315,12 @@ final class RoomManager
             }
         }
 
-        $this->presence->leave($room, $participantId);
+        try {
+            $this->presence->leave($room, $participantId);
+        } catch (Throwable $error) {
+            $this->fireDeliveryError($connection, $participantId, $error);
+        }
+
         $this->firePresenceHooks($this->leaveHooks, $connection, $room, $participantId, $metadata);
 
         return true;
@@ -347,13 +400,27 @@ final class RoomManager
         }
 
         $participantId = $member['participantId'];
-        $current = $this->presence->snapshot($room)[$participantId] ?? null;
+
+        try {
+            $current = $this->presenceMetadata($room, $participantId);
+        } catch (Throwable $error) {
+            $this->fireDeliveryError($connection, $participantId, $error);
+
+            return false;
+        }
 
         if ($current === $metadata) {
             return true;
         }
 
-        $this->presence->update($room, $participantId, $metadata);
+        try {
+            $this->presence->update($room, $participantId, $metadata);
+        } catch (Throwable $error) {
+            $this->fireDeliveryError($connection, $participantId, $error);
+
+            return false;
+        }
+
         $this->firePresenceHooks($this->updateHooks, $connection, $room, $participantId, $metadata);
 
         return true;
@@ -406,7 +473,11 @@ final class RoomManager
         $this->validateRoomName($room);
         $this->pruneClosed();
 
-        return $this->presence->snapshot($room);
+        try {
+            return $this->presence->snapshot($room);
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     public function roomCount(): int
@@ -433,19 +504,7 @@ final class RoomManager
             return false;
         }
 
-        try {
-            $connection->sendText($payload);
-
-            return true;
-        } catch (Throwable $error) {
-            $this->fireDeliveryError($connection, $payload, $error);
-
-            if ($connection->isClosed()) {
-                $this->disconnect($connection);
-            }
-
-            return false;
-        }
+        return $this->deliverOne($connection, $payload);
     }
 
     public function broadcastText(string $room, string $payload, ?WebSocketConnection $except = null): int
@@ -520,12 +579,10 @@ final class RoomManager
     private function deliverTo(array $rooms, string $payload, ?WebSocketConnection $except): int
     {
         $seen = [];
-        $delivered = 0;
+        $connections = [];
 
         foreach ($rooms as $room) {
-            $members = \array_values($this->rooms[$room] ?? []);
-
-            foreach ($members as $member) {
+            foreach ($this->rooms[$room] ?? [] as $member) {
                 $connection = $member['connection'];
                 $connectionId = \spl_object_id($connection);
 
@@ -539,26 +596,89 @@ final class RoomManager
                     continue;
                 }
 
-                if ($connection->isClosed()) {
-                    $this->disconnect($connection);
+                $connections[] = $connection;
+            }
+        }
 
-                    continue;
-                }
+        if ($connections === []) {
+            return 0;
+        }
 
-                try {
-                    $connection->sendText($payload);
+        if (\count($connections) === 1 || Coroutine::getCurrent() === null) {
+            $delivered = 0;
+
+            foreach ($connections as $connection) {
+                if ($this->deliverOne($connection, $payload)) {
                     $delivered++;
-                } catch (Throwable $error) {
-                    $this->fireDeliveryError($connection, $payload, $error);
-
-                    if ($connection->isClosed()) {
-                        $this->disconnect($connection);
-                    }
                 }
+            }
+
+            return $delivered;
+        }
+
+        $futures = [];
+
+        foreach ($connections as $connection) {
+            $futures[] = async(fn (): bool => $this->deliverOne($connection, $payload));
+        }
+
+        $delivered = 0;
+
+        foreach ($futures as $future) {
+            try {
+                if (await($future)) {
+                    $delivered++;
+                }
+            } catch (Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
             }
         }
 
         return $delivered;
+    }
+
+    private function deliverOne(WebSocketConnection $connection, string $payload): bool
+    {
+        if ($connection->isClosed()) {
+            $this->disconnect($connection);
+
+            return false;
+        }
+
+        try {
+            $connection->sendPrevalidatedText($payload);
+
+            return true;
+        } catch (Throwable $error) {
+            $this->fireDeliveryError($connection, $payload, $error);
+
+            if ($connection->isClosed()) {
+                $this->disconnect($connection);
+            }
+
+            return false;
+        }
+    }
+
+    private function presenceHas(string $room, string $participantId): bool
+    {
+        if ($this->presence instanceof PresenceLookupInterface) {
+            return $this->presence->has($room, $participantId);
+        }
+
+        return \array_key_exists($participantId, $this->presence->snapshot($room));
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function presenceMetadata(string $room, string $participantId): ?array
+    {
+        if ($this->presence instanceof PresenceLookupInterface) {
+            return $this->presence->get($room, $participantId);
+        }
+
+        return $this->presence->snapshot($room)[$participantId] ?? null;
     }
 
     private function pruneRoom(string $room): void
@@ -654,6 +774,10 @@ final class RoomManager
      */
     private function validateMetadata(array $metadata): array
     {
+        if ($metadata === []) {
+            return [];
+        }
+
         try {
             $encoded = \json_encode(
                 $metadata,

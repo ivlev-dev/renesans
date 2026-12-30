@@ -1,5 +1,7 @@
 # renesans/two-factor
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Двухфакторная аутентификация для Renesans: TOTP (RFC 6238) и HOTP (RFC 4226), recovery/backup-коды, защита от replay, хранилища секретов и кодов, а также challenge-flow для входа через сессии и `AuthManager`.
 
 Пространство имён: `Renesans\TwoFactor`.
@@ -41,7 +43,7 @@ $hasher = new PasswordHasher();
 $options = new TwoFactorOptions(issuer: 'Renesans');
 
 $twoFactorStore = new InMemoryTwoFactorStore();
-$recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
+$recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions(), $options->recoveryPepper);
 $recoveryStore = new InMemoryRecoveryCodeStore($recoveryCodeManager);
 $timeStepStore = new InMemoryTimeStepStore($options->clock);
 $twoFactor = TwoFactorManager::create($options, $twoFactorStore, $recoveryStore, $hasher, $timeStepStore);
@@ -223,15 +225,18 @@ interface TimeStepStoreInterface
 | `count` | `10` | количество кодов (1..100) |
 | `length` | `10` | длина символов без дефисов (4..128) |
 | `segments` | `2` | число групп, `length` должно делиться на `segments` |
+| `pepper` | `null` | секрет HMAC для `r1$`-хешей (`null` — встроенный дефолт `renesans-recovery-code-v1`; для production задайте стабильный секрет/`TwoFactorOptions::$recoveryPepper`) |
 
 Алфавит `RecoveryCodeOptions::ALPHABET` — 32 символа `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (без `I`, `O`, `0`, `1`). При `length: 10, segments: 2` код имеет формат `ABCDE-FGHJK`.
 
-`RecoveryCodeManager(PasswordHasher $hasher, RecoveryCodeOptions $options = new RecoveryCodeOptions())`:
+`RecoveryCodeManager(PasswordHasher $hasher, RecoveryCodeOptions $options = new RecoveryCodeOptions(), ?string $pepper = null)`:
 
-- `generate(?int $count = null): RecoveryCodesResult` — генерирует коды через `random_int()`, возвращает `plainCodes` (с дефисами для показа один раз) и `hashedCodes`. Хешируются нормализованные символы без дефисов с помощью переданного `PasswordHasher`.
+- `generate(?int $count = null): RecoveryCodesResult` — генерирует коды через `random_int()`, возвращает `plainCodes` (с дефисами для показа один раз) и `hashedCodes`. Новые хеши — `r1$<hex-salt>$<hmac-sha256>`: `hash_hmac('sha256', $salt . ':' . $normalized, $pepper ?? 'renesans-recovery-code-v1')`.
 - `normalize(string $code): string` — удаляет пробелы/дефисы и приводит к верхнему регистру.
-- `verify(string $code, array $hashedCodes): ?int` — нормализует ввод (регистр, пробелы, дефисы), проверяет `password_verify` через hasher для всех хешей, возвращает индекс совпавшего хеша или `null`.
+- `verify(string $code, array $hashedCodes): ?int` — нормализует ввод (регистр, пробелы, дефисы): для `r1$`-хешей проверяет HMAC constant-time, для legacy Argon2/bcrypt-хешей — через `PasswordHasher::verify()` (обратная совместимость old→new); возвращает индекс совпавшего хеша или `null`.
 - `verifyAndConsume(string $code, array $hashedCodes, ?int &$index = null): ?array` — при успехе возвращает оставшиеся хеши (использованный удалён), иначе `null`.
+
+**BC/pepper:** новый код (`r1$`) не понимает старая версия пакета — при rolling-деплое/откате старые recovery-хеши продолжат проверяться, но новые `r1$` нет. Pepper должен быть стабильным между релизами/репликами (смена pepper делает существующие `r1$`-хеши невалидными; пользователям потребуется `regenerateRecoveryCodes()`). Legacy Argon2-хеши читаются через `PasswordHasher`.
 
 ```php
 $result = $recoveryCodeManager->generate();
@@ -252,7 +257,7 @@ $remaining = $recoveryCodeManager->verifyAndConsume($input, $storedHashes, $inde
 
 `InMemoryRecoveryCodeStore(RecoveryCodeManager $manager)` реализует интерфейс в памяти, плюс `has(string $userId): bool`.
 
-**Парольный hasher.** `RecoveryCodeManager` использует переданный `PasswordHasher` без собственных поблажек: в production передавайте hasher с продакшн-опциями (Argon2id по умолчанию). В тестах для скорости создавайте `PasswordHasher` с `PasswordHasherOptions(memoryCost: 1024, timeCost: 1, threads: 1, bcryptCost: 4)`. Не храните открытые коды и не логируйте их.
+**Hasher и pepper.** Новые recovery-коды хешируются HMAC-SHA256 с pepper (не `PasswordHasher`); `PasswordHasher` используется только для проверки legacy Argon2/bcrypt-хешей, поэтому в production передавайте hasher с продакшн-опциями (Argon2id по умолчанию). В тестах для скорости создавайте `PasswordHasher` с `PasswordHasherOptions(memoryCost: 1024, timeCost: 1, threads: 1, bcryptCost: 4)`. Задайте `recoveryPepper`/`pepper` из стабильного секрета (например, `APP_KEY`) и не меняйте его без перегенерации кодов. Не храните открытые коды и не логируйте их.
 
 ## Хранилища секретов TOTP
 
@@ -265,6 +270,15 @@ $remaining = $recoveryCodeManager->verifyAndConsume($input, $storedHashes, $inde
 - `delete(string $userId): void` — удаляет секрет, pending-состояние, recovery-хеши и статус.
 
 `InMemoryTwoFactorStore` — реализация в памяти для тестов/примеров. `enable()` без сохранённого секрета бросает `TwoFactorException`. Секреты хранятся как raw bytes и не должны логироваться. В persistent-хранилищах (`DatabaseTwoFactorStore` из `renesans/auth-storage-two-factor`, `RedisTwoFactorStore`) TOTP-секреты шифруются приложением через `Renesans\Encryption\Encrypter` с ключом вне БД/Redis и AAD, привязанным к `userId` и полю (`secret`/`pending_secret`); plaintext/base64 в хранилище недопустимы. `TwoFactorManager` не смешивает активный и pending-секреты: новый enrollment не меняет активный секрет до `confirmEnrollment()`.
+
+### Миграция старых TOTP-секретов
+
+**BC:** старые base64/plaintext-секреты в `DatabaseTwoFactorStore`/`RedisTwoFactorStore` не читаются (fail-closed `TwoFactorException`), а ключ `APP_KEY`/callbacks должен быть стабильным — смена ключа делает сохранённые AEAD-секреты нечитаемыми. Варианты миграции:
+
+1. **Re-enrollment (рекомендуется):** для затронутых пользователей сбросить 2FA-состояние (`TwoFactorStoreInterface::delete`/административный сброс), затем они проходят `beginEnrollment()` + `confirmEnrollment()` заново и получают новые TOTP-секрет и recovery-коды.
+2. **Одноразовая миграция с известным старым ключом:** расшифруйте старую base64-строку известным ключом и сохраните raw-секрет через переданный store с новыми callbacks (`storeSecret`/`enable`), не меняя текущий активный секрет пользователя; для recovery-кодов перегенерируйте их (`regenerateRecoveryCodes()`), если старые хеши не подходят. Проведите миграцию в maintenance-окне или для каждого пользователя отдельно, после чего удалите legacy-пути из кода.
+
+`Encrypter::fromSecret($key, 'default')` (как в `skeleton`) использует пустую соль и совместим по выводу с `0.1.0`; при использовании `KeyRing`/непустой соли см. миграцию HKDF в `packages/encryption/README.md`.
 
 ### Redis-хранилища
 
@@ -295,7 +309,7 @@ $snapshotStore = new RedisTwoFactorStore(
     static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
     static fn (string $ciphertext, string $aad): string => $encrypter->decrypt($ciphertext, $aad),
 );
-$recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
+$recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions(), $options->recoveryPepper);
 $recoveryStore = new RedisRecoveryCodeStore($redis, $recoveryCodeManager, 'app:2fa:recovery:');
 $timeStepStore = new RedisTimeStepStore($redis, 'app:2fa:time_step:', $clock);
 $totpManager = new TotpManager(new Totp(clock: $clock), $timeStepStore, $clock, $options->window);
@@ -474,10 +488,17 @@ CookieMiddleware (при использовании cookies)
 | `secretBytes` | `20` | размер генерируемого секрета (16..1024) |
 | `clock` | `null` | `?\Closure(): int` для тестируемого времени |
 | `allowInMemoryReplayProtection` | `false` | явно разрешить `TwoFactorManager::create()` создавать `InMemoryTimeStepStore`, если `$timeStepStore` не передан (только тесты/один процесс) |
+| `maxVerificationAttempts` | `10` | лимит попыток `verify()`/`verifyTotp()`/`verifyRecoveryCode()` за окно (`> 0`) |
+| `verificationDecaySeconds` | `60` | окно throttle верификации, секунды (`> 0`) |
+| `maxEnrollmentAttempts` | `10` | лимит попыток `confirmEnrollment()` за окно (`> 0`) |
+| `enrollmentDecaySeconds` | `60` | окно throttle enrollment, секунды (`> 0`) |
+| `recoveryPepper` | `null` | pepper для HMAC `r1$` recovery-хешей (`null` — встроенный дефолт) |
 
 Методы: `now(): int`, `recoveryOptions(): RecoveryCodeOptions`. Неверные значения дают `InvalidArgumentException`. `clock` также можно передать в `Totp`, `TotpManager`, `InMemoryTimeStepStore`, `RedisTimeStepStore`, `RedisTwoFactorStore`, `SessionManager` — используйте один источник времени.
 
-`TwoFactorManager::create(TwoFactorOptions $options, TwoFactorStoreInterface $store, RecoveryCodeStoreInterface $recoveryStore, PasswordHasher $hasher, ?TimeStepStoreInterface $timeStepStore = null, AuditLogInterface|AuditTrail|null $audit = null): self` собирает `Totp`, `TotpManager` и `RecoveryCodeManager`. Без общего `$timeStepStore` фабрика fail-closed и бросает `InsecureTimeStepStoreException`: молчаливое создание per-process `InMemoryTimeStepStore` отключено. Для обратной совместимости в тестах или однопроцессном приложении прежнее поведение включается явно: `new TwoFactorOptions(..., allowInMemoryReplayProtection: true)`. Явно переданный `TimeStepStoreInterface` всегда имеет приоритет и работает при любом значении опции. Полный конструктор: `new TwoFactorManager($options, $twoFactorStore, $recoveryStore, $totpManager, $recoveryCodeManager)`.
+`TwoFactorManager::create(TwoFactorOptions $options, TwoFactorStoreInterface $store, RecoveryCodeStoreInterface $recoveryStore, PasswordHasher $hasher, ?TimeStepStoreInterface $timeStepStore = null, AuditLogInterface|AuditTrail|null $audit = null, ?ThrottleStoreInterface $throttle = null): self` собирает `Totp`, `TotpManager` и `RecoveryCodeManager`. Без общего `$timeStepStore` фабрика fail-closed и бросает `InsecureTimeStepStoreException`: молчаливое создание per-process `InMemoryTimeStepStore` отключено. Для обратной совместимости в тестах или однопроцессном приложении прежнее поведение включается явно: `new TwoFactorOptions(..., allowInMemoryReplayProtection: true)`. Явно переданный `TimeStepStoreInterface` всегда имеет приоритет и работает при любом значении опции. `$throttle` по умолчанию `InMemoryThrottleStore` (только процесс); для нескольких воркеров передайте `RedisThrottleStore` (пакет `renesans/two-factor`) или собственную реализацию `ThrottleStoreInterface`. Полный конструктор: `new TwoFactorManager($options, $twoFactorStore, $recoveryStore, $totpManager, $recoveryCodeManager, $audit, $throttle)`.
+
+**BC-изменение throttle:** `verify()`, `verifyTotp()`, `verifyRecoveryCode()` и `confirmEnrollment()` теперь бросают `TooManyAttemptsException` после превышения лимита (`maxVerificationAttempts`/`maxEnrollmentAttempts`), а не возвращают `false`; успешная проверка сбрасывает счётчик.
 
 ## Исключения
 
@@ -486,7 +507,7 @@ CookieMiddleware (при использовании cookies)
 - `InvalidCodeException` — невалидный код приложения;
 - `TwoFactorNotEnabledException` — попытка начать 2FA-вход/операцию для пользователя без включённой 2FA;
 - `ChallengeExpiredException` — истёк TTL challenge (challenge очищен);
-- `TooManyAttemptsException` — превышен лимит попыток (challenge очищен);
+- `TooManyAttemptsException` — превышен лимит попыток (challenge очищен или сработал throttle `verify*()`/`confirmEnrollment()`);
 - `RecoveryCodeException` — ошибки recovery-кодов и повреждённые данные `RedisRecoveryCodeStore`;
 - `InsecureTimeStepStoreException` — `TwoFactorManager::create()` вызван без общего `TimeStepStoreInterface` и без явного `allowInMemoryReplayProtection: true`.
 

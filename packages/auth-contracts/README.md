@@ -1,5 +1,7 @@
 # renesans/auth-contracts
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Низкоуровневые контракты аутентификации Renesans: `UserInterface`, `AuthException` и `AuthorizationException`. Вынесены из `renesans/auth`, чтобы `renesans/auth` и `renesans/auth-rbac` делили общие типы без циклической зависимости.
 
 ## Установка

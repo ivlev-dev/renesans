@@ -6,6 +6,7 @@ namespace Renesans\WebDav\Internal\Handlers;
 
 use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Message\Response;
+use Renesans\WebDav\AtomicPropertyStoreInterface;
 use Renesans\WebDav\DavProperty;
 use Renesans\WebDav\Exceptions\NotFoundException;
 use Renesans\WebDav\Internal\DavXml;
@@ -47,23 +48,31 @@ final class ProppatchHandler
             );
         } else {
             $path = $context->path;
-            $stored = [];
+            $mutate = static function (array $existing) use ($update): array {
+                $stored = [];
 
-            foreach ($context->properties->get($path) as $property) {
-                $stored[$property->name->key()] = $property;
-            }
-
-            foreach ($update->items as $item) {
-                $key = $item->name->key();
-
-                if ($item->set) {
-                    $stored[$key] = new DavProperty($item->name, $item->xmlValue);
-                } else {
-                    unset($stored[$key]);
+                foreach ($existing as $property) {
+                    $stored[$property->name->key()] = $property;
                 }
-            }
 
-            $context->properties->set($path, \array_values($stored));
+                foreach ($update->items as $item) {
+                    $key = $item->name->key();
+
+                    if ($item->set) {
+                        $stored[$key] = new DavProperty($item->name, $item->xmlValue);
+                    } else {
+                        unset($stored[$key]);
+                    }
+                }
+
+                return \array_values($stored);
+            };
+
+            if ($context->properties instanceof AtomicPropertyStoreInterface) {
+                $context->properties->update($path, $mutate);
+            } else {
+                $context->properties->set($path, $mutate($context->properties->get($path)));
+            }
         }
 
         return new Response(

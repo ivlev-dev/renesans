@@ -17,6 +17,26 @@ $webAuthnOrigin = $env?->get('WEBAUTHN_ORIGIN');
 $allowedOrigins = $webAuthnOrigin !== null && trim($webAuthnOrigin) !== ''
     ? array_values(array_filter(array_map('trim', explode(',', $webAuthnOrigin)), static fn (string $origin): bool => $origin !== ''))
     : [$appUrl];
+$rateLimitStoreRaw = $env?->get('RATE_LIMIT_STORE');
+$rateLimitStore = $rateLimitStoreRaw !== null && trim($rateLimitStoreRaw) !== ''
+    ? strtolower(trim($rateLimitStoreRaw))
+    : ($appEnv === 'production' ? 'database' : 'memory');
+$rateLimitStoreConfig = match ($rateLimitStore) {
+    'database', 'sql', 'db' => [
+        'driver' => 'database',
+        'id' => \Renesans\AuthStorage\RateLimit\DatabaseRateLimitStore::class,
+    ],
+    'redis' => [
+        'driver' => 'redis',
+        'connection' => [
+            'host' => $env?->get('REDIS_HOST', '127.0.0.1') ?? '127.0.0.1',
+            'port' => $env?->int('REDIS_PORT', 6379) ?? 6379,
+            'password' => $env?->get('REDIS_PASSWORD', '') ?? '',
+            'database' => $env?->int('REDIS_DB', 0) ?? 0,
+        ],
+    ],
+    default => $rateLimitStore,
+};
 
 return [
     'table_prefix' => 'app_',
@@ -45,7 +65,7 @@ return [
     ],
     'api_tokens' => [
         'prefix' => $env?->get('AUTH_API_TOKEN_PREFIX', 'rnsp_') ?? 'rnsp_',
-        'default_ttl' => null,
+        'default_ttl' => $env?->int('AUTH_API_TOKEN_TTL', 2592000) ?? 2592000,
     ],
     'password_reset' => [
         'ttl' => $env?->int('AUTH_PASSWORD_RESET_TTL', 3600) ?? 3600,
@@ -74,11 +94,11 @@ return [
         'timeout' => 60000,
         'challenge_bytes' => 32,
         'attestation' => 'none',
-        'user_verification' => 'preferred',
+        'user_verification' => $env?->get('WEBAUTHN_USER_VERIFICATION', 'required') ?? 'required',
         'resident_key' => 'preferred',
     ],
     'rate_limits' => [
-        'store' => 'memory',
+        'store' => $rateLimitStoreConfig,
         'trusted_proxies' => [],
         'on_exceeded' => RateLimitExceededHandler::class,
         'rules' => [

@@ -17,6 +17,8 @@ final class AuditAction
     public const string PASSWORD_RESET_FAILED = 'password.reset.failed';
 
     public const string EMAIL_VERIFICATION_REQUESTED = 'email_verification.requested';
+    public const string EMAIL_VERIFICATION_COMPLETED = 'email_verification.completed';
+    public const string EMAIL_VERIFICATION_FAILED = 'email_verification.failed';
 
     public const string API_TOKEN_ISSUED = 'api_token.issued';
     public const string API_TOKEN_REVOKED = 'api_token.revoked';
@@ -41,6 +43,10 @@ final class AuditAction
     public const string RBAC_ROLE_PERMISSION_GRANTED = 'rbac.role.permission_granted';
     public const string RBAC_ROLE_PERMISSION_REVOKED = 'rbac.role.permission_revoked';
     public const string RBAC_PERMISSION_IMPLICATIONS_UPDATED = 'rbac.permission.implications_updated';
+    public const string RBAC_PERMISSION_CREATED = 'rbac.permission.created';
+    public const string RBAC_PERMISSION_DELETED = 'rbac.permission.deleted';
+    public const string RBAC_USER_ROLE_ASSIGNED = 'rbac.user_role.assigned';
+    public const string RBAC_USER_ROLE_REVOKED = 'rbac.user_role.revoked';
 
     public const string ACTOR_USER = 'user';
     public const string ACTOR_API_TOKEN = 'api_token';

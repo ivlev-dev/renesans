@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\Test;
 use ReflectionMethod;
 use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditQuery;
 use Renesans\Auth\Audit\InMemoryAuditLog;
 use Renesans\Auth\Contracts\AuthException;
 use Renesans\Auth\Rbac\AccessControl;
@@ -207,9 +208,24 @@ final class RbacDatabaseRegistryTest extends RbacDatabaseTestCase
                 AuditAction::RBAC_ROLE_PERMISSION_GRANTED,
                 AuditAction::RBAC_ROLE_PERMISSION_REVOKED,
                 AuditAction::RBAC_PERMISSION_IMPLICATIONS_UPDATED,
+                AuditAction::RBAC_PERMISSION_CREATED,
+                AuditAction::RBAC_PERMISSION_DELETED,
+                AuditAction::RBAC_USER_ROLE_ASSIGNED,
+                AuditAction::RBAC_USER_ROLE_REVOKED,
             ] as $action) {
                 self::assertContains($action, $actions);
             }
+
+            $assigned = $audit->find(new AuditQuery(action: AuditAction::RBAC_USER_ROLE_ASSIGNED));
+            self::assertNotEmpty($assigned);
+            self::assertSame('u-1', $assigned[0]->metadata['user_id'] ?? null);
+            self::assertSame('admin', $assigned[0]->metadata['role'] ?? null);
+            $createdPermission = $audit->find(new AuditQuery(action: AuditAction::RBAC_PERMISSION_CREATED));
+            self::assertSame('users.manage', $createdPermission[0]->metadata['permission'] ?? null);
+            $deletedPermission = $audit->find(new AuditQuery(action: AuditAction::RBAC_PERMISSION_DELETED));
+            self::assertSame('users.manage', $deletedPermission[0]->metadata['permission'] ?? null);
+            $revokedRole = $audit->find(new AuditQuery(action: AuditAction::RBAC_USER_ROLE_REVOKED));
+            self::assertSame('admin', $revokedRole[0]->metadata['role'] ?? null);
 
             foreach ($audit->all() as $event) {
                 self::assertSame(AuditOutcome::SUCCESS, $event->outcome);

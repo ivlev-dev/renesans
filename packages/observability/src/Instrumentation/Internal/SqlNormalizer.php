@@ -8,6 +8,8 @@ final class SqlNormalizer
 {
     private const int MAX_STATEMENT_LENGTH = 256;
 
+    private const int MAX_SCAN_BYTES = 4096;
+
     public static function operation(string $sql): string
     {
         $withoutComments = preg_replace('/^\s*(?:(?:--[^\n]*(?:\n|$))|\/\*.*?\*\/\s*)*/s', '', $sql) ?? $sql;
@@ -33,16 +35,37 @@ final class SqlNormalizer
             return null;
         }
 
-        $length = strlen($trimmed);
+        $fullLength = strlen($trimmed);
+        $length = min($fullLength, self::MAX_SCAN_BYTES);
         $result = '';
         $inSingleQuote = false;
         $inDoubleQuote = false;
         $inLineComment = false;
         $inBlockComment = false;
+        $dollarTag = null;
+        $truncated = false;
 
         for ($index = 0; $index < $length; $index++) {
+            if (strlen($result) >= self::MAX_STATEMENT_LENGTH) {
+                $truncated = true;
+                break;
+            }
+
             $char = $trimmed[$index];
             $next = $index + 1 < $length ? $trimmed[$index + 1] : '';
+
+            if ($dollarTag !== null) {
+                if ($char === '$') {
+                    $tagLength = strlen($dollarTag);
+
+                    if (substr($trimmed, $index, $tagLength) === $dollarTag) {
+                        $index += $tagLength - 1;
+                        $dollarTag = null;
+                    }
+                }
+
+                continue;
+            }
 
             if ($inLineComment) {
                 if ($char === "\n") {
@@ -125,6 +148,18 @@ final class SqlNormalizer
                 continue;
             }
 
+            if ($char === '$') {
+                $tagEnd = self::dollarTagEnd($trimmed, $index, $length);
+
+                if ($tagEnd !== null) {
+                    $dollarTag = substr($trimmed, $index, $tagEnd - $index + 1);
+                    $result .= '?';
+                    $index = $tagEnd;
+
+                    continue;
+                }
+            }
+
             if (ctype_space($char)) {
                 self::appendSpace($result);
 
@@ -148,17 +183,58 @@ final class SqlNormalizer
             $result .= $char;
         }
 
+        if ($index < $fullLength) {
+            $truncated = true;
+        }
+
         $normalized = trim($result);
 
         if ($normalized === '') {
             return null;
         }
 
-        if (strlen($normalized) > self::MAX_STATEMENT_LENGTH) {
-            return substr($normalized, 0, self::MAX_STATEMENT_LENGTH - 3) . '...';
+        if ($truncated || strlen($normalized) > self::MAX_STATEMENT_LENGTH) {
+            $trimmedResult = substr($normalized, 0, self::MAX_STATEMENT_LENGTH - 3);
+
+            return rtrim($trimmedResult) . '...';
         }
 
         return $normalized;
+    }
+
+    private static function dollarTagEnd(string $sql, int $start, int $length): ?int
+    {
+        $position = $start + 1;
+
+        if ($position >= $length) {
+            return null;
+        }
+
+        if ($sql[$position] === '$') {
+            return $position;
+        }
+
+        if (strspn($sql[$position], 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_') !== 1) {
+            return null;
+        }
+
+        $position++;
+
+        while ($position < $length) {
+            $char = $sql[$position];
+
+            if ($char === '$') {
+                return $position;
+            }
+
+            if (strspn($char, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_') !== 1) {
+                return null;
+            }
+
+            $position++;
+        }
+
+        return null;
     }
 
     private static function appendSpace(string &$result): void

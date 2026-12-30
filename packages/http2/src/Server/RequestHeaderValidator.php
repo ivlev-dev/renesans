@@ -9,14 +9,6 @@ use Renesans\Http2\Exception\HeaderException;
 
 final class RequestHeaderValidator
 {
-    private const string METHOD_CHARS = "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-    private const string HOST_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_~!$&'()*+,;=.%-";
-
-    private const string PATH_FORBIDDEN = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x20\x7F#";
-
-    private const string AUTHORITY_FORBIDDEN = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x20\x7F/@";
-
     /**
      * @param list<array<int, mixed>> $headers
      */
@@ -26,13 +18,62 @@ final class RequestHeaderValidator
         $method = $collected['method'];
         $scheme = $collected['scheme'];
         $path = $collected['path'];
+        $protocol = $collected['protocol'];
 
         if ($method === null || $method === '') {
             throw new HeaderException('Missing :method pseudo-header');
         }
 
-        if ($method !== 'GET' && $method !== 'POST' && $method !== 'HEAD' && \strspn($method, self::METHOD_CHARS) !== \strlen($method)) {
+        if (!HeaderValidator::isValidMethod($method)) {
             throw new HeaderException('Invalid :method pseudo-header');
+        }
+
+        if ($method === 'CONNECT') {
+            if ($protocol === null) {
+                if ($scheme !== null || $path !== null) {
+                    throw new HeaderException('CONNECT request must not include :scheme or :path without :protocol');
+                }
+
+                $authority = self::resolveAuthority($collected['authority'], $collected['hostValues'], null);
+
+                return new RequestHead(
+                    'CONNECT',
+                    '',
+                    $authority,
+                    '',
+                    $collected['regular'],
+                    $collected['normalizedContentLength'] === null ? null : (int) $collected['normalizedContentLength'],
+                    true,
+                );
+            }
+
+            if (!HeaderValidator::isValidProtocol($protocol)) {
+                throw new HeaderException('Invalid :protocol pseudo-header');
+            }
+
+            if ($scheme !== 'http' && $scheme !== 'https') {
+                throw new HeaderException('Invalid :scheme pseudo-header');
+            }
+
+            if ($path === null || $path === '' || !HeaderValidator::isValidPath($path, $method)) {
+                throw new HeaderException('Invalid :path pseudo-header');
+            }
+
+            $authority = self::resolveAuthority($collected['authority'], $collected['hostValues'], $scheme);
+
+            return new RequestHead(
+                $method,
+                $scheme,
+                $authority,
+                $path,
+                $collected['regular'],
+                $collected['normalizedContentLength'] === null ? null : (int) $collected['normalizedContentLength'],
+                true,
+            );
+        }
+
+        if ($protocol !== null) {
+            throw new HeaderException('Unexpected :protocol pseudo-header');
         }
 
         if ($scheme !== 'http' && $scheme !== 'https') {
@@ -43,17 +84,11 @@ final class RequestHeaderValidator
             throw new HeaderException('Missing :path pseudo-header');
         }
 
-        if ($path === '*') {
-            if (\strtoupper($method) !== 'OPTIONS') {
-                throw new HeaderException('Asterisk path is only allowed for OPTIONS');
-            }
-        } elseif ($path !== '/') {
-            if (\strcspn($path, self::PATH_FORBIDDEN) !== \strlen($path) || $path[0] !== '/') {
-                throw new HeaderException('Invalid :path pseudo-header');
-            }
+        if (!HeaderValidator::isValidPath($path, $method)) {
+            throw new HeaderException('Invalid :path pseudo-header');
         }
 
-        $authority = self::resolveAuthority($collected['authority'], $collected['hostValues']);
+        $authority = self::resolveAuthority($collected['authority'], $collected['hostValues'], $scheme);
 
         return new RequestHead(
             $method,
@@ -73,6 +108,7 @@ final class RequestHeaderValidator
      *     scheme: ?string,
      *     authority: ?string,
      *     path: ?string,
+     *     protocol: ?string,
      *     regular: list<array{0: string, 1: string}>,
      *     normalizedContentLength: ?string,
      *     hostValues: ?list<string>
@@ -84,6 +120,7 @@ final class RequestHeaderValidator
         $scheme = null;
         $authority = null;
         $path = null;
+        $protocol = null;
         $regular = [];
         $seenRegular = false;
         $normalizedContentLength = null;
@@ -130,6 +167,11 @@ final class RequestHeaderValidator
                         throw new HeaderException('Duplicate pseudo-header: :path');
                     }
                     $path = $value;
+                } elseif ($name === ':protocol') {
+                    if ($protocol !== null) {
+                        throw new HeaderException('Duplicate pseudo-header: :protocol');
+                    }
+                    $protocol = $value;
                 } else {
                     throw new HeaderException('Unknown pseudo-header: ' . $name);
                 }
@@ -171,6 +213,7 @@ final class RequestHeaderValidator
             'scheme' => $scheme,
             'authority' => $authority,
             'path' => $path,
+            'protocol' => $protocol,
             'regular' => $regular,
             'normalizedContentLength' => $normalizedContentLength,
             'hostValues' => $hostValues,
@@ -180,23 +223,32 @@ final class RequestHeaderValidator
     /**
      * @param ?list<string> $hostValues
      */
-    private static function resolveAuthority(?string $authority, ?array $hostValues): string
+    private static function resolveAuthority(?string $authority, ?array $hostValues, ?string $scheme): string
     {
-        if ($authority !== null) {
-            self::validateAuthority($authority);
+        if ($authority !== null && !HeaderValidator::isValidAuthority($authority)) {
+            throw new HeaderException('Invalid authority');
         }
 
         if ($hostValues !== null) {
-            foreach ($hostValues as $host) {
-                self::validateAuthority($host);
+            if (\count($hostValues) > 1) {
+                throw new HeaderException('Duplicate host header');
+            }
 
-                if ($authority !== null && \strcasecmp($host, $authority) !== 0) {
-                    throw new HeaderException('Conflicting :authority and host headers');
-                }
+            $host = $hostValues[0];
+
+            if (!HeaderValidator::isValidAuthority($host)) {
+                throw new HeaderException('Invalid authority');
+            }
+
+            if (
+                $authority !== null
+                && HeaderValidator::normalizeAuthority($host, $scheme) !== HeaderValidator::normalizeAuthority($authority, $scheme)
+            ) {
+                throw new HeaderException('Conflicting :authority and host headers');
             }
 
             if ($authority === null) {
-                $authority = $hostValues[0];
+                $authority = $host;
             }
         }
 
@@ -215,78 +267,16 @@ final class RequestHeaderValidator
 
         $digits = \ltrim($value, '0');
 
-        return $digits === '' ? '0' : $digits;
-    }
-
-    private static function validateAuthority(string $authority): void
-    {
-        if ($authority === '' || \strcspn($authority, self::AUTHORITY_FORBIDDEN) !== \strlen($authority)) {
-            throw new HeaderException('Invalid authority');
+        if ($digits === '') {
+            return '0';
         }
 
-        if ($authority[0] === '[') {
-            $closing = \strpos($authority, ']');
+        $length = \strlen($digits);
 
-            if ($closing === false) {
-                throw new HeaderException('Invalid authority');
-            }
-
-            $host = \substr($authority, 1, $closing - 1);
-
-            if ($host === '' || \strspn($host, '0123456789ABCDEFabcdef:.') !== \strlen($host)) {
-                throw new HeaderException('Invalid authority');
-            }
-
-            $rest = \substr($authority, $closing + 1);
-
-            if ($rest === '') {
-                return;
-            }
-
-            if ($rest[0] !== ':') {
-                throw new HeaderException('Invalid authority');
-            }
-
-            self::validatePort(\substr($rest, 1));
-
-            return;
+        if ($length > 19 || ($length === 19 && \strcmp($digits, (string) \PHP_INT_MAX) > 0)) {
+            throw new HeaderException('Content-length header overflows integer range');
         }
 
-        $colon = \strpos($authority, ':');
-
-        if ($colon === false) {
-            if (\strspn($authority, self::HOST_CHARS) !== \strlen($authority)) {
-                throw new HeaderException('Invalid authority');
-            }
-
-            return;
-        }
-
-        if (\strpos($authority, ':', $colon + 1) !== false) {
-            throw new HeaderException('Invalid authority');
-        }
-
-        $host = \substr($authority, 0, $colon);
-
-        if ($host === '' || \strspn($host, self::HOST_CHARS) !== \strlen($host)) {
-            throw new HeaderException('Invalid authority');
-        }
-
-        self::validatePort(\substr($authority, $colon + 1));
-    }
-
-    private static function validatePort(string $port): void
-    {
-        $length = \strlen($port);
-
-        if ($length === 0 || $length > 5 || \strspn($port, '0123456789') !== $length) {
-            throw new HeaderException('Invalid authority port');
-        }
-
-        $number = (int) $port;
-
-        if ($number < 1 || $number > 65535) {
-            throw new HeaderException('Invalid authority port');
-        }
+        return $digits;
     }
 }

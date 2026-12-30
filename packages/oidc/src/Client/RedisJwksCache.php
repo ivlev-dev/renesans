@@ -37,7 +37,7 @@ LUA;
     private static ?\WeakMap $exportedKeyCache = null;
 
     /**
-     * @var array<string, array{raw: string, expiresAt: int, keys: JwkSet}>
+     * @var array<string, array{raw: string, expiresAt: int, keys: KeySet}>
      */
     private array $decodedCache = [];
 
@@ -91,10 +91,10 @@ LUA;
                 return null;
             }
 
-            return $cached['keys']->toKeySet();
+            return $cached['keys'];
         }
 
-        $entry = $this->decode($raw);
+        $entry = $this->decode($raw, $jwksUri);
 
         if ($entry === null || $entry['expiresAt'] <= $current) {
             unset($this->decodedCache[$key]);
@@ -104,7 +104,7 @@ LUA;
         }
 
         try {
-            $jwks = JwkSet::fromArray(['keys' => $entry['keys']]);
+            $keys = JwkSet::fromArray(['keys' => $entry['keys']])->toKeySet();
         } catch (Throwable) {
             unset($this->decodedCache[$key]);
             $this->redis->del($key);
@@ -112,9 +112,16 @@ LUA;
             return null;
         }
 
-        $this->remember($key, $raw, $entry['expiresAt'], $jwks);
+        if ($keys->count() === 0) {
+            unset($this->decodedCache[$key]);
+            $this->redis->del($key);
 
-        return $jwks->toKeySet();
+            return null;
+        }
+
+        $this->remember($key, $raw, $entry['expiresAt'], $keys);
+
+        return $keys;
     }
 
     public function set(string $jwksUri, KeySet $keys, ?int $expiresAt = null): void
@@ -217,7 +224,7 @@ LUA;
             $encoded = self::$exportedKeyCache[$key] ?? null;
 
             if (!is_string($encoded)) {
-                $encoded = json_encode(JwkExporter::export($key), JSON_THROW_ON_ERROR);
+                $encoded = json_encode(JwkExporter::export($key, includeDefaultAlgorithm: false), JSON_THROW_ON_ERROR);
                 self::$exportedKeyCache[$key] = $encoded;
             }
 
@@ -229,7 +236,7 @@ LUA;
             . ',"expires_at":' . $expiry . '}';
     }
 
-    private function remember(string $key, string $raw, int $expiresAt, JwkSet $keys): void
+    private function remember(string $key, string $raw, int $expiresAt, KeySet $keys): void
     {
         if (count($this->decodedCache) >= self::DECODED_CACHE_LIMIT && !isset($this->decodedCache[$key])) {
             $this->decodedCache = array_slice($this->decodedCache, 1, null, true);
@@ -245,7 +252,7 @@ LUA;
     /**
      * @return array{keys: array<array-key, mixed>, expiresAt: int}|null
      */
-    private function decode(string $payload): ?array
+    private function decode(string $payload, string $expectedJwksUri): ?array
     {
         try {
             $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
@@ -257,8 +264,13 @@ LUA;
             return null;
         }
 
+        $jwksUri = $decoded['jwks_uri'] ?? null;
         $expiresAt = $decoded['expires_at'] ?? null;
         $rawKeys = $decoded['keys'] ?? null;
+
+        if (!is_string($jwksUri) || $jwksUri !== $expectedJwksUri) {
+            return null;
+        }
 
         if (!is_int($expiresAt)) {
             return null;

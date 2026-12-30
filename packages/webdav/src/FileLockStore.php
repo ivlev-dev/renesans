@@ -21,7 +21,7 @@ final class FileLockStore implements AtomicLockStoreInterface
             throw new InvalidArgumentException('Lock store directory must be a valid path');
         }
 
-        if (!\is_dir($directory) && !@\mkdir($directory, 0700, true) && !\is_dir($directory)) {
+        if (!\is_dir($directory) && !self::quietBool(static fn (): bool => \mkdir($directory, 0700, true)) && !\is_dir($directory)) {
             throw new RuntimeException('Unable to create lock store directory: ' . $directory);
         }
 
@@ -43,9 +43,9 @@ final class FileLockStore implements AtomicLockStoreInterface
             return null;
         }
 
-        $contents = @\file_get_contents($path);
+        $contents = self::quietMixed(static fn (): mixed => \file_get_contents($path));
 
-        if ($contents === false) {
+        if (!\is_string($contents)) {
             throw new RuntimeException('Unable to read lock entry');
         }
 
@@ -59,20 +59,20 @@ final class FileLockStore implements AtomicLockStoreInterface
         $payload = LockCodec::encode($lock);
 
         try {
-            if (@\file_put_contents($temporary, $payload, \LOCK_EX) === false) {
+            if (self::quietIntOrFalse(static fn (): int|false => \file_put_contents($temporary, $payload, \LOCK_EX)) === false) {
                 throw new RuntimeException('Unable to write lock entry');
             }
 
-            @\chmod($temporary, 0600);
+            self::quietBool(static fn (): bool => \chmod($temporary, 0600));
 
-            if (!@\rename($temporary, $target)) {
+            if (!self::quietBool(static fn (): bool => \rename($temporary, $target))) {
                 throw new RuntimeException('Unable to replace lock entry');
             }
 
             $temporary = '';
         } finally {
             if ($temporary !== '' && \is_file($temporary)) {
-                @\unlink($temporary);
+                self::quietBool(static fn (): bool => \unlink($temporary));
             }
         }
     }
@@ -81,7 +81,7 @@ final class FileLockStore implements AtomicLockStoreInterface
     {
         $path = $this->lockPath($token);
 
-        if (\is_file($path) && !@\unlink($path) && \is_file($path)) {
+        if (\is_file($path) && !self::quietBool(static fn (): bool => \unlink($path)) && self::fileExists($path)) {
             throw new RuntimeException('Unable to delete lock entry');
         }
     }
@@ -100,9 +100,9 @@ final class FileLockStore implements AtomicLockStoreInterface
                 continue;
             }
 
-            $contents = @\file_get_contents($path);
+            $contents = self::quietMixed(static fn (): mixed => \file_get_contents($path));
 
-            if ($contents === false) {
+            if (!\is_string($contents)) {
                 continue;
             }
 
@@ -125,5 +125,43 @@ final class FileLockStore implements AtomicLockStoreInterface
     private function lockPath(string $token): string
     {
         return $this->directory . '/' . \sha1($token) . '.lock';
+    }
+
+    private static function fileExists(string $path): bool
+    {
+        return \is_file($path);
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        $result = self::quietMixed($operation);
+
+        return \is_int($result) ? $result : false;
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            \restore_error_handler();
+        }
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            \restore_error_handler();
+        }
     }
 }

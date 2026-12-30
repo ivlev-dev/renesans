@@ -54,6 +54,7 @@ final class FlowControlTest extends TestCase
         $client->writeStream($streamId, '1234');
         $this->deliver($client, $server);
         self::assertSame('1234', $server->receivedStreamData($streamId));
+        self::assertSame(4, $server->bufferedStreamBytes());
 
         try {
             $client->writeStream($streamId, '5');
@@ -62,13 +63,17 @@ final class FlowControlTest extends TestCase
             $this->addToAssertionCount(1);
         }
 
-        // Server response carries queued MAX_DATA / MAX_STREAM_DATA frames.
+        self::assertSame('1234', $server->consumeStreamData($streamId));
+        self::assertSame('', $server->receivedStreamData($streamId));
+        self::assertSame(0, $server->bufferedStreamBytes());
         $server->writeStream($streamId, 'ok');
         $this->deliver($server, $client);
 
         $client->writeStream($streamId, '5678');
         $this->deliver($client, $server);
-        self::assertSame('12345678', $server->receivedStreamData($streamId));
+        self::assertSame('5678', $server->receivedStreamData($streamId));
+        self::assertSame('5678', $server->consumeStreamData($streamId));
+        self::assertSame(0, $server->bufferedStreamBytes());
     }
 
     #[Test]

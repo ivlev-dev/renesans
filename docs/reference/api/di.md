@@ -69,7 +69,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function __construct(?Renesans\Reflection\ReflectionCache $reflection = null, ?Renesans\EventLoop\EventLoop $loop = null)`
 - `public function alias(string $alias, string $id): Renesans\DI\Container`
 - `public function bind(string $interface, string $implementation, Renesans\DI\Lifetime $lifetime = Renesans\DI\Lifetime::Transient): Renesans\DI\Container` — Binds an interface to an implementation. The implementation is resolved through the container: when it has no explicit registration it is registered with the given lifetime, otherwise its existing registration is kept, and the interface becomes an alias of the implementation.
-- `public function close(): void` — Releases the root scope and resets scoped services. Inside a coroutine asynchronous disposers are awaited. Outside a coroutine the event loop is driven until async disposal finishes. All disposers run in reverse creation order; the first disposal error is thrown.
+- `public function close(): void` — Releases the root scope and resets scoped services. Inside a coroutine asynchronous disposers are awaited. Outside a coroutine the event loop is driven until async disposal finishes; when the loop is already running outside a coroutine disposal is scheduled in the loop and its errors are reported to the loop error handler. All disposers run in reverse creation order; otherwise the first disposal error is thrown.
 - `public function dispose(): void`
 - `public function factory(string $id, callable $factory, Renesans\DI\Lifetime $lifetime = Renesans\DI\Lifetime::Transient): Renesans\DI\Container`
 - `public function get(string $id): mixed`

@@ -30,6 +30,13 @@ final class FeatureManager
      */
     private array $flagCache = [];
 
+    /**
+     * @var array<string, array{flag: FeatureFlag|null, fetchedAt: float}>
+     */
+    private array $storeCache = [];
+
+    private const int STORE_CACHE_MAX_ENTRIES = 512;
+
     private readonly ?FeatureAuditLogInterface $audit;
 
     /**
@@ -37,11 +44,14 @@ final class FeatureManager
      */
     private readonly Closure $clock;
 
+    private readonly float $storeCacheTtlSeconds;
+
     public function __construct(
         private readonly FeatureStoreInterface $store,
         private readonly bool $defaultEnabled = false,
         FeatureAuditLogInterface|callable|null $audit = null,
         ?Closure $clock = null,
+        ?float $storeCacheTtlSeconds = 1.0,
     ) {
         if ($audit === null) {
             $this->audit = null;
@@ -52,6 +62,13 @@ final class FeatureManager
         }
 
         $this->clock = $clock ?? static fn (): int => time();
+        $ttl = $storeCacheTtlSeconds ?? 0.0;
+
+        if (!is_finite($ttl) || $ttl < 0.0) {
+            throw new \InvalidArgumentException('Feature manager store cache TTL must be a finite non-negative number');
+        }
+
+        $this->storeCacheTtlSeconds = $ttl;
     }
 
     /**
@@ -71,7 +88,7 @@ final class FeatureManager
      */
     public function isEnabled(string $name, array $context = []): bool
     {
-        $flag = $this->store->get($name);
+        $flag = $this->flag($name);
         if ($flag === null) {
             return $this->defaultEnabled;
         }
@@ -84,7 +101,7 @@ final class FeatureManager
      */
     public function variant(string $name, array $context = [], string $default = 'default'): string
     {
-        $flag = $this->store->get($name);
+        $flag = $this->flag($name);
         if ($flag === null) {
             return $default;
         }
@@ -117,6 +134,7 @@ final class FeatureManager
     {
         $existed = $this->store->get($flag->name) !== null;
         $this->store->set($flag);
+        $this->storeCache[$flag->name] = ['flag' => $flag, 'fetchedAt' => microtime(true)];
         $this->recordAudit(
             $existed ? FeatureAuditEvent::ACTION_UPDATED : FeatureAuditEvent::ACTION_CREATED,
             $flag,
@@ -131,22 +149,29 @@ final class FeatureManager
 
     public function get(string $name): ?FeatureFlag
     {
-        return $this->store->get($name);
+        return $this->flag($name);
     }
 
     public function has(string $name): bool
     {
-        return $this->store->get($name) !== null;
+        return $this->flag($name) !== null;
     }
 
     public function forget(string $name, ?string $actor = null): void
     {
         $existing = $this->store->get($name);
         $this->store->delete($name);
+        $this->storeCache[$name] = ['flag' => null, 'fetchedAt' => microtime(true)];
 
         if ($existing !== null) {
             $this->recordAudit(FeatureAuditEvent::ACTION_DELETED, $existing, $actor);
         }
+    }
+
+    public function clearCache(): void
+    {
+        $this->storeCache = [];
+        $this->flagCache = [];
     }
 
     /**
@@ -171,6 +196,29 @@ final class FeatureManager
     public function store(): FeatureStoreInterface
     {
         return $this->store;
+    }
+
+    private function flag(string $name): ?FeatureFlag
+    {
+        if ($this->storeCacheTtlSeconds > 0.0) {
+            $cached = $this->storeCache[$name] ?? null;
+
+            if ($cached !== null && microtime(true) - $cached['fetchedAt'] < $this->storeCacheTtlSeconds) {
+                return $cached['flag'];
+            }
+        }
+
+        $flag = $this->store->get($name);
+
+        if ($this->storeCacheTtlSeconds > 0.0) {
+            if (count($this->storeCache) >= self::STORE_CACHE_MAX_ENTRIES) {
+                $this->storeCache = [];
+            }
+
+            $this->storeCache[$name] = ['flag' => $flag, 'fetchedAt' => microtime(true)];
+        }
+
+        return $flag;
     }
 
     private function recordAudit(string $action, FeatureFlag $flag, ?string $actor): void

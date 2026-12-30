@@ -85,7 +85,7 @@ final class FrameCodec
             throw new \InvalidArgumentException('Mask key must be exactly 4 bytes');
         }
 
-        $blockSize = 4096;
+        $blockSize = 65536;
 
         if ($length <= $blockSize) {
             return $payload ^ self::maskBlock($length, $maskKey);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Queue;
 
+use Closure;
 use InvalidArgumentException;
 use Renesans\Database\ConnectionInterface;
 
@@ -108,6 +109,44 @@ final class QueueSchema
         foreach ($this->toSql($driver) as $statement) {
             $connection->execute($statement);
         }
+
+        $this->upgrade($connection);
+    }
+
+    /**
+     * @param (Closure(string): void)|null $onWarning
+     */
+    public function upgrade(ConnectionInterface $connection, ?Closure $onWarning = null): void
+    {
+        $driver = self::normalizeDriver($connection->getDriverName());
+        $jobsColumns = $this->existingColumns($connection, $driver, $this->jobsTable());
+        $failedColumns = $this->existingColumns($connection, $driver, $this->failedTable());
+
+        if ($jobsColumns === null || $failedColumns === null) {
+            foreach ($this->toSql($driver) as $statement) {
+                $connection->execute($statement);
+            }
+
+            $jobsColumns = $this->existingColumns($connection, $driver, $this->jobsTable());
+            $failedColumns = $this->existingColumns($connection, $driver, $this->failedTable());
+        }
+
+        if ($jobsColumns !== null) {
+            if (!in_array('metadata', $jobsColumns, true)) {
+                $connection->execute(
+                    'ALTER TABLE ' . self::quoteIdentifier($this->jobsTable(), $driver)
+                    . ' ADD COLUMN ' . self::quoteIdentifier('metadata', $driver)
+                    . ' ' . $this->columnType('text', $driver),
+                );
+            }
+
+            $this->ensureIndexes($connection, $driver, $this->jobsBaseName, $this->jobsTable(), ['queue', 'available_at', 'reserved_until']);
+            $this->ensureUniqueJobIndex($connection, $driver, $onWarning);
+        }
+
+        if ($failedColumns !== null) {
+            $this->ensureIndexes($connection, $driver, $this->failedBaseName, $this->failedTable(), ['queue', 'failed_at']);
+        }
     }
 
     public function drop(ConnectionInterface $connection): void
@@ -141,6 +180,14 @@ final class QueueSchema
 
         foreach ($this->indexes($this->jobsBaseName, ['queue', 'available_at', 'reserved_until'], $driver) as $statement) {
             $statements[] = $statement;
+        }
+
+        if ($driver !== 'mysql') {
+            $statements[] = 'CREATE UNIQUE INDEX IF NOT EXISTS '
+                . self::quoteIdentifier($this->tablePrefix . $this->jobsBaseName . '_unique_idx', $driver)
+                . ' ON ' . self::quoteIdentifier($this->jobsTable(), $driver)
+                . ' (' . self::quoteIdentifier('queue', $driver)
+                . ', ' . self::quoteIdentifier('unique_id', $driver) . ')';
         }
 
         foreach ($this->indexes($this->failedBaseName, ['queue', 'failed_at'], $driver) as $statement) {
@@ -211,12 +258,19 @@ final class QueueSchema
             $this->columnLine('reservation_token', 'string:128', true, $driver),
             $this->columnLine('timeout', 'double', true, $driver),
             $this->columnLine('unique_id', 'string:255', true, $driver),
+            $this->columnLine('metadata', 'text', true, $driver),
             $this->columnLine('created_at', 'bigint', false, $driver),
             $this->columnLine('failed_at', 'bigint', true, $driver),
             'PRIMARY KEY (' . self::quoteIdentifier('id', $driver) . ')',
         ];
 
         $this->appendMysqlIndexes($lines, $this->jobsBaseName, ['queue', 'available_at', 'reserved_until'], $driver);
+
+        if ($driver === 'mysql') {
+            $lines[] = 'UNIQUE KEY ' . self::quoteIdentifier($this->tablePrefix . $this->jobsBaseName . '_unique_idx', $driver)
+                . ' (' . self::quoteIdentifier('queue', $driver)
+                . ', ' . self::quoteIdentifier('unique_id', $driver) . ')';
+        }
 
         return 'CREATE TABLE IF NOT EXISTS ' . $quotedTable . " (\n  " . implode(",\n  ", $lines) . "\n)";
     }
@@ -312,6 +366,158 @@ final class QueueSchema
     private function indexName(string $baseName, string $column): string
     {
         return $this->tablePrefix . $baseName . '_' . $column . '_idx';
+    }
+
+    /**
+     * @param list<string> $columns
+     */
+    private function ensureIndexes(
+        ConnectionInterface $connection,
+        string $driver,
+        string $baseName,
+        string $tableName,
+        array $columns,
+    ): void {
+        $quotedTable = self::quoteIdentifier($tableName, $driver);
+
+        foreach ($columns as $column) {
+            $indexName = $this->indexName($baseName, $column);
+
+            if ($this->indexExists($connection, $driver, $tableName, $indexName)) {
+                continue;
+            }
+
+            $sql = 'CREATE INDEX ';
+
+            if ($driver !== 'mysql') {
+                $sql .= 'IF NOT EXISTS ';
+            }
+
+            $connection->execute(
+                $sql . self::quoteIdentifier($indexName, $driver)
+                . ' ON ' . $quotedTable . ' (' . self::quoteIdentifier($column, $driver) . ')',
+            );
+        }
+    }
+
+    /**
+     * @param (Closure(string): void)|null $onWarning
+     */
+    private function ensureUniqueJobIndex(ConnectionInterface $connection, string $driver, ?Closure $onWarning): void
+    {
+        $tableName = $this->jobsTable();
+        $indexName = $this->tablePrefix . $this->jobsBaseName . '_unique_idx';
+
+        if ($this->indexExists($connection, $driver, $tableName, $indexName)) {
+            return;
+        }
+
+        $quotedTable = self::quoteIdentifier($tableName, $driver);
+        $queue = self::quoteIdentifier('queue', $driver);
+        $uniqueId = self::quoteIdentifier('unique_id', $driver);
+        $duplicate = $connection->query(
+            'SELECT 1 AS present FROM ' . $quotedTable
+            . ' WHERE ' . $uniqueId . ' IS NOT NULL'
+            . ' GROUP BY ' . $queue . ', ' . $uniqueId
+            . ' HAVING COUNT(*) > 1 LIMIT 1',
+        )->rows();
+
+        if ($duplicate !== []) {
+            $message = 'QueueSchema: duplicate (queue, unique_id) rows detected; unique index was not created.';
+
+            if ($onWarning !== null) {
+                $onWarning($message);
+            } else {
+                error_log($message);
+            }
+
+            return;
+        }
+
+        $sql = 'CREATE UNIQUE INDEX ';
+
+        if ($driver !== 'mysql') {
+            $sql .= 'IF NOT EXISTS ';
+        }
+
+        $connection->execute(
+            $sql . self::quoteIdentifier($indexName, $driver)
+            . ' ON ' . $quotedTable . ' (' . $queue . ', ' . $uniqueId . ')',
+        );
+    }
+
+    private function indexExists(
+        ConnectionInterface $connection,
+        string $driver,
+        string $tableName,
+        string $indexName,
+    ): bool {
+        if ($driver === 'sqlite') {
+            $rows = $connection->query(
+                'PRAGMA index_list(' . self::quoteIdentifier($tableName, $driver) . ')',
+            )->rows();
+        } elseif ($driver === 'pgsql') {
+            $rows = $connection->query(
+                'SELECT indexname AS name FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ?',
+                [$tableName],
+            )->rows();
+        } else {
+            $rows = $connection->query(
+                'SELECT index_name AS name FROM information_schema.statistics'
+                . ' WHERE table_schema = DATABASE() AND table_name = ?',
+                [$tableName],
+            )->rows();
+        }
+
+        foreach ($rows as $row) {
+            $name = $row['name'] ?? $row['NAME'] ?? $row['index_name'] ?? $row['INDEX_NAME'] ?? null;
+
+            if ($name === $indexName) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function existingColumns(ConnectionInterface $connection, string $driver, string $tableName): ?array
+    {
+        if ($driver === 'sqlite') {
+            $rows = $connection->query(
+                'PRAGMA table_info(' . self::quoteIdentifier($tableName, $driver) . ')',
+            )->rows();
+        } elseif ($driver === 'pgsql') {
+            $rows = $connection->query(
+                'SELECT column_name AS name FROM information_schema.columns'
+                . ' WHERE table_schema = current_schema() AND table_name = ?',
+                [$tableName],
+            )->rows();
+        } else {
+            $rows = $connection->query(
+                'SELECT column_name AS name FROM information_schema.columns'
+                . ' WHERE table_schema = DATABASE() AND table_name = ?',
+                [$tableName],
+            )->rows();
+        }
+
+        if ($rows === []) {
+            return null;
+        }
+
+        $columns = [];
+
+        foreach ($rows as $row) {
+            $name = $row['name'] ?? $row['NAME'] ?? $row['column_name'] ?? $row['COLUMN_NAME'] ?? null;
+
+            if (is_string($name)) {
+                $columns[] = $name;
+            }
+        }
+
+        return $columns;
     }
 
     private static function validateIdentifier(string $identifier, string $label): void

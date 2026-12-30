@@ -1,5 +1,7 @@
 # renesans/quic
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 QUIC v1, TLS 1.3, HTTP/3, WebTransport over HTTP/3 и WebTransport over HTTP/2
 (draft-ietf-webtrans-http2-16) для Renesans: проводной кодек, packet/header
 protection AES-128-GCM, Retry integrity, X25519/TLS handshake, QUIC connection поверх UDP,

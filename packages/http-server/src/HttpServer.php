@@ -48,6 +48,8 @@ final class HttpServer
 
     private readonly Http2ConnectionRunner $http2;
 
+    private readonly HttpConnectionHandler $connectionHandler;
+
     public function __construct(
         string $address = '127.0.0.1:0',
         ?ServerOptions $serverOptions = null,
@@ -69,6 +71,7 @@ final class HttpServer
             $dispatcher->dispatch(...),
             $this->requestScope,
             $logger,
+            $dispatcher->dispatchError(...),
         );
         $this->upgradeHandlers = new UpgradeHandlerRegistry();
         $upgradePipeline = new UpgradePipelineRunner($this->pipeline, $errorTracker);
@@ -78,7 +81,7 @@ final class HttpServer
             $this->errorResponses,
             $this->requestScope,
         );
-        $connectionHandler = new HttpConnectionHandler(
+        $this->connectionHandler = new HttpConnectionHandler(
             $this->options,
             $dispatcher,
             $this->http2,
@@ -87,9 +90,10 @@ final class HttpServer
             $this->upgradeHandlers,
             $upgradeProcessor,
             $this->requestScope,
+            $logger,
         );
         $this->server = new TcpServer($address, $serverOptions, $loop ?? Loop::get());
-        $this->server->onConnection($connectionHandler->handle(...));
+        $this->server->onConnection($this->connectionHandler->handle(...));
     }
 
     public function setProblemDetails(bool $enabled = true): self
@@ -150,6 +154,7 @@ final class HttpServer
     public function setLogger(?LoggerInterface $logger): self
     {
         $this->http2->setLogger($logger);
+        $this->connectionHandler->setLogger($logger);
 
         return $this;
     }

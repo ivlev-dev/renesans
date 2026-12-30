@@ -1,5 +1,7 @@
 # renesans/coroutine
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Корутины на PHP Fiber поверх [`renesans/event-loop`](../event-loop/README.md): `async`/`await`, `Future`/`Deferred`, каналы, мьютексы, семафоры, группы задач и отмена с токенами.
 
 ## Установка
@@ -50,7 +52,7 @@ Loop::run();
 - `delay(Duration|int|float $seconds, ?CancellationToken $token = null): void` — приостановить корутину, не блокируя цикл; `0` уступает управление очереди.
 - `sleep(...)` — синоним `delay()`.
 - `timeout(Future $future, Duration|int|float $seconds, ?string $message = null): Future` — возвращает `Future`, отклоняемый `TimeoutException` по истечении срока; исходная операция не отменяется.
-- `awaitReadable($stream, ?CancellationToken $token = null): void` и `awaitWritable(...)` — дождаться готовности потока.
+- `awaitReadable($stream, ?CancellationToken $token = null): void` и `awaitWritable(...)` — дождаться готовности потока; если поток закрыт/снят извне или произошла ошибка event loop, ожидание отклоняется `StreamClosedException`.
 - `all(iterable $futures)`, `race(iterable $futures)`, `any(iterable $futures)` — обёртки над `Future::all()/race()/any()`.
 
 ## Future и Deferred
@@ -62,7 +64,7 @@ Loop::run();
 - `then(callable $onFulfilled, ?callable $onRejected = null): Future`, `catch(callable $onRejected): Future`, `finally(callable $onFinally): Future`, `map(callable $mapper): Future`. Колбэки `then`/`catch`/`finally` выполняются асинхронно через очередь цикла.
 - `Future::all($futures)` ждёт все и возвращает массив с сохранением ключей; при первом отклонении отклоняется им же.
 - `Future::race($futures)` завершается первым завершившимся `Future` (успехом или ошибкой); пустой список — `InvalidArgumentException`.
-- `Future::any($futures)` возвращает первый успешный результат, а если отклонены все — `AggregateException` с массивом ошибок по ключам.
+- `Future::any($futures)` возвращает первый успешный результат, а если отклонены все — `AggregateException` с массивом ошибок по ключам. Проигравшие/лишние подписки комбинаторов отписываются при первом завершении/отказе; элементы iterable валидируются как `Future`.
 
 [`Deferred`](src/Deferred.php) — ручное управление `Future`:
 
@@ -74,7 +76,7 @@ $future = $deferred->getFuture();
 $deferred->resolve('готово');
 ```
 
-`resolve()`/`reject()` нельзя вызывать дважды (`LogicException`). Доступны `isSettled()`, `await(?CancellationToken)`. Методы `onSettleImmediate()`/`whenSettled()` предназначены для внутренней интеграции; `whenSettled()` планирует вызов через очередь цикла.
+`resolve()`/`reject()` нельзя вызывать дважды (`LogicException`). Доступны `isSettled()`, `await(?CancellationToken)`. Методы `onSettleImmediate()`/`whenSettled()` предназначены для внутренней интеграции; `whenSettled(\Closure(bool, mixed): void $handler): int` планирует вызов через очередь цикла и возвращает id подписки (`0`, если уже settled; отписка — `unsubscribeHandler(int $id)`). Сигнатура возврата изменена с `void` на `int` (BC-замечание: код, ожидающий `void`, обычно игнорирует результат).
 
 ## Отмена
 
@@ -105,10 +107,10 @@ async(static function () use ($source): void {
 ## Синхронизация и каналы
 
 - [`Channel`](src/Channel.php) — буферизованный канал; `new Channel($capacity = 0)`, где `0` — рандеву. Методы `send($value, ?CancellationToken)`, `receive(?CancellationToken)`, неблокирующие `trySend($value): bool` и `tryReceive(&$value): bool`, `close()`, `capacity()`, `length()`, `isClosed()`. После `close()` ожидающие получатели и отправители получают `ChannelClosedException`; повторный `close()` безопасен.
-- [`Mutex`](src/Mutex.php) — нереентерабельная блокировка: `lock(?CancellationToken)`, `tryLock(): bool`, `unlock()` (только владелец-корутина), `synchronized(callable, ?CancellationToken): mixed`, `isLocked()`. Ожидающие получают блокировку в порядке FIFO.
+- [`Mutex`](src/Mutex.php) — нереентерабельная блокировка: `lock(?CancellationToken)`, `tryLock(): bool`, `unlock()` (только владелец-корутина), `synchronized(callable, ?CancellationToken): mixed`, `isLocked()`. Ожидающие получают блокировку в порядке FIFO; при завершении или отмене владельца блокировка освобождается и передаётся следующему ожидающему.
 - [`Semaphore`](src/Semaphore.php) — `new Semaphore($permits)`, `acquire(int $permits = 1, ?CancellationToken)`, `tryAcquire(int $permits = 1): bool`, `release(int $permits = 1)`, `getAvailable()`, `getMaxPermits()`. FIFO; освобождение сверх максимума — `LogicException`.
 - [`WaitGroup`](src/WaitGroup.php) — счётчик: `add(int $delta = 1)` (только положительный), `done()`, `wait(?CancellationToken)`, `getCount()`. `wait()` при нуле возвращается сразу даже вне корутины.
-- [`TaskGroup`](src/TaskGroup.php) — `spawn(callable, ...$args): Future`, `await(?CancellationToken): array` (результаты в порядке spawn), `cancel(?Throwable)`, `close()`, `getPendingCount()`, `count()`. При первой ошибке дочерней задачи группа отменяет остальных, закрывается и пробрасывает эту ошибку из `await()`. `close()` запрещает новые `spawn()`, но даёт запущенным завершиться.
+- [`TaskGroup`](src/TaskGroup.php) — `spawn(callable, ...$args): Future`, `await(?CancellationToken): array` (результаты в порядке spawn), `cancel(?Throwable)`, `close()`, `getPendingCount()`, `count()`. При первой ошибке дочерней задачи группа отменяет остальных, закрывается и пробрасывает эту ошибку из `await()`. `close()` запрещает новые `spawn()`, но даёт запущенным завершиться. Отмена ожидающего `await()` (через `Coroutine::cancel`) отменяет дочерние задачи и закрывает группу. Необработанные ошибки дочерних `spawn()` репортируются в error handler цикла, если группа не ожидалась через `await()`/`cancel()`.
 
 ## Coroutine API
 

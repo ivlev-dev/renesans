@@ -187,6 +187,9 @@ final class Http2WebTransportServer
         $transport = new ServerConnectionByteTransport($connection, $this->readChunkSize, $buffered);
         $http2 = $this->createHttp2Connection($transport);
         $adapter = new Http2WebTransportAdapter($http2, $this->maxSessions);
+        $http2->onClose(function () use ($connection): void {
+            $this->detach($connection);
+        });
 
         foreach ($this->connectListeners as $listener) {
             $this->bindListener($adapter, $listener);
@@ -227,11 +230,27 @@ final class Http2WebTransportServer
      * Inside a coroutine this call suspends until data arrives or the transport
      * reaches EOF/closed state.
      */
+    private static function connectionIsClosed(Connection $connection): bool
+    {
+        return $connection->isClosed();
+    }
+
     public function pump(Connection $connection): bool
     {
-        $adapter = $this->adapterFor($connection) ?? $this->attach($connection);
+        if ($connection->isClosed()) {
+            $this->detach($connection);
 
-        return $adapter->pump();
+            return false;
+        }
+
+        $adapter = $this->adapterFor($connection) ?? $this->attach($connection);
+        $result = $adapter->pump();
+
+        if (self::connectionIsClosed($connection) || $adapter->connection()->isClosed()) {
+            $this->detach($connection);
+        }
+
+        return $result;
     }
 
     /**

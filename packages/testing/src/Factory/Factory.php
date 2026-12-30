@@ -7,8 +7,10 @@ namespace Renesans\Testing\Factory;
 use Closure;
 use DateTimeInterface;
 use ReflectionClass;
+use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
+use ReflectionParameter;
 use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\Collection;
 use Renesans\Orm\EntityManager;
@@ -358,7 +360,7 @@ abstract class Factory
      */
     private function makeEntity(ClassMetadata $metadata, array $attributes, bool $persist): object
     {
-        $entity = $this->instantiate();
+        $entity = $this->instantiate($attributes);
 
         foreach ($metadata->associations as $association) {
             if (!$association->isToMany()) {
@@ -394,13 +396,16 @@ abstract class Factory
             ReflectionHelper::write($entity, $name, $value);
         }
 
+        $this->initializeUnmappedProperties($entity, $metadata);
+
         return $entity;
     }
 
     /**
+     * @param array<string, mixed> $attributes
      * @return T
      */
-    private function instantiate(): object
+    private function instantiate(array $attributes): object
     {
         $class = $this->entityClass();
 
@@ -408,15 +413,159 @@ abstract class Factory
             $reflection = new ReflectionClass($class);
             $constructor = $reflection->getConstructor();
 
-            if ($constructor === null || $constructor->getNumberOfRequiredParameters() === 0) {
+            if ($constructor === null) {
                 return $reflection->newInstance();
             }
 
-            return $reflection->newInstanceWithoutConstructor();
+            $args = [];
+            $required = $constructor->getNumberOfRequiredParameters();
+
+            if ($required === 0) {
+                foreach ($constructor->getParameters() as $parameter) {
+                    $value = $this->constructorValue($parameter, $attributes, true);
+
+                    if ($value['found']) {
+                        $args[] = $value['value'];
+                    } elseif ($parameter->isDefaultValueAvailable()) {
+                        $args[] = $parameter->getDefaultValue();
+                    }
+                }
+
+                return $args === [] ? $reflection->newInstance() : $reflection->newInstanceArgs($args);
+            }
+
+            foreach ($constructor->getParameters() as $parameter) {
+                if ($parameter->isVariadic()) {
+                    break;
+                }
+
+                $value = $this->constructorValue($parameter, $attributes, false);
+
+                if ($value['found']) {
+                    $args[] = $value['value'];
+                    continue;
+                }
+
+                if ($parameter->isDefaultValueAvailable()) {
+                    $args[] = $parameter->getDefaultValue();
+                    continue;
+                }
+
+                if ($parameter->allowsNull()) {
+                    $args[] = null;
+                    continue;
+                }
+
+                throw new FactoryException(sprintf(
+                    "Constructor parameter '%s' of entity '%s' requires an attribute value",
+                    $parameter->getName(),
+                    $class,
+                ));
+            }
+
+            return $reflection->newInstanceArgs($args);
+        } catch (FactoryException $error) {
+            throw $error;
         } catch (Throwable $error) {
             throw new FactoryException(
                 sprintf("Unable to instantiate entity '%s': %s", $class, $error->getMessage()),
             );
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $attributes
+     * @return array{found: bool, value: mixed}
+     */
+    private function constructorValue(ReflectionParameter $parameter, array $attributes, bool $optional): array
+    {
+        $name = $parameter->getName();
+
+        if (array_key_exists($name, $attributes)) {
+            return ['found' => true, 'value' => $attributes[$name]];
+        }
+
+        $snake = strtolower((string) preg_replace('/(?<!^)[A-Z]/', '_$0', $name));
+
+        if ($snake !== $name && array_key_exists($snake, $attributes)) {
+            return ['found' => true, 'value' => $attributes[$snake]];
+        }
+
+        $camel = lcfirst(str_replace(' ', '', ucwords(str_replace('_', ' ', $name))));
+
+        if ($camel !== $name && array_key_exists($camel, $attributes)) {
+            return ['found' => true, 'value' => $attributes[$camel]];
+        }
+
+        if ($optional) {
+            return ['found' => false, 'value' => null];
+        }
+
+        return ['found' => false, 'value' => null];
+    }
+
+    private function initializeUnmappedProperties(object $entity, ClassMetadata $metadata): void
+    {
+        $mapped = [];
+
+        foreach ($metadata->properties as $property) {
+            $mapped[$property->propertyName] = true;
+        }
+
+        foreach ($metadata->associations as $association) {
+            $mapped[$association->propertyName] = true;
+        }
+
+        $reflection = new ReflectionClass($entity);
+        $class = $reflection;
+
+        while ($class !== false) {
+            foreach ($class->getProperties() as $property) {
+                if ($property->isStatic() || $property->getDeclaringClass()->getName() !== $class->getName()) {
+                    continue;
+                }
+
+                if (isset($mapped[$property->getName()]) || $property->isInitialized($entity)) {
+                    continue;
+                }
+
+                $type = $property->getType();
+
+                if ($type instanceof ReflectionNamedType) {
+                    if ($type->allowsNull()) {
+                        $value = null;
+                    } elseif ($type->isBuiltin()) {
+                        $value = match ($type->getName()) {
+                            'string' => '',
+                            'int' => 0,
+                            'float' => 0.0,
+                            'bool' => false,
+                            'array' => [],
+                            default => null,
+                        };
+                    } elseif (is_a($type->getName(), DateTimeInterface::class, true)) {
+                        $value = new \DateTimeImmutable();
+                    } else {
+                        $value = null;
+                    }
+
+                    if ($value === null && !$type->allowsNull()) {
+                        throw new FactoryException(sprintf(
+                            "Entity '%s' has uninitialized property '%s' that cannot be populated automatically",
+                            $entity::class,
+                            $property->getName(),
+                        ));
+                    }
+                } elseif ($type instanceof \ReflectionUnionType && $type->allowsNull()) {
+                    $value = null;
+                } else {
+                    $value = null;
+                }
+
+                $property->setValue($entity, $value);
+            }
+
+            $class = $class->getParentClass();
         }
     }
 

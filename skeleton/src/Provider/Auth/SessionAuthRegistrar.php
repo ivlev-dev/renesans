@@ -66,7 +66,8 @@ final class SessionAuthRegistrar
         $container->singleton(ApiTokenOptions::class, static function () use ($app): ApiTokenOptions {
             return new ApiTokenOptions(
                 prefix: ConfigHelper::stringConfig($app, 'auth.api_tokens.prefix', 'rnsp_'),
-                defaultTtl: ConfigHelper::nullableIntConfig($app, 'auth.api_tokens.default_ttl'),
+                defaultTtl: ConfigHelper::nullableIntConfig($app, 'auth.api_tokens.default_ttl', ApiTokenOptions::DEFAULT_TTL)
+                    ?? ApiTokenOptions::DEFAULT_TTL,
             );
         });
 

@@ -8,6 +8,7 @@ require_once __DIR__ . '/TestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Container\ContainerInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Renesans\Application\Application;
 use Renesans\Application\Exception\ApplicationException;
 use Renesans\Application\Tests\Fixtures\BootThrowingProvider;
@@ -355,6 +356,149 @@ final class ApplicationTest extends TestCase
         $app->shutdown();
 
         self::assertSame(1, $calls);
+    }
+
+    #[Test]
+    public function itContinuesShutdownCallbacksAndContainerCloseWhenDispatcherResolutionFails(): void
+    {
+        $dir = $this->makeTempDirectory();
+        $app = new Application($dir, new Config([]), new Env());
+        $app->getContainer()->value(EventDispatcherInterface::class, new \stdClass());
+        $called = false;
+        $state = new \stdClass();
+        $state->disposed = false;
+        $app->onShutdown(static function () use (&$called): void {
+            $called = true;
+        });
+        $app->getContainer()->scoped('shutdown.resource', static function () use ($state): object {
+            return new class ($state) implements \Renesans\DI\DisposableInterface {
+                public function __construct(private \stdClass $state)
+                {
+                }
+
+                public function dispose(): void
+                {
+                    $this->state->disposed = true;
+                }
+            };
+        });
+        $app->getContainer()->get('shutdown.resource');
+
+        try {
+            $app->shutdown();
+            self::fail('Expected dispatcher resolution error');
+        } catch (ApplicationException $error) {
+            self::assertStringContainsString('must implement', $error->getMessage());
+        }
+
+        self::assertTrue($called);
+        self::assertTrue($state->disposed);
+        self::assertTrue($app->isShutdown());
+    }
+
+    #[Test]
+    public function itRetriesBootWithoutReRegisteringAlreadyRegisteredProviders(): void
+    {
+        $dir = $this->makeTempDirectory();
+        $app = new Application($dir);
+        $provider = new class () implements \Renesans\Application\ServiceProviderInterface {
+            public int $registers = 0;
+            public int $boots = 0;
+
+            public function register(Application $app): void
+            {
+                $this->registers++;
+            }
+
+            public function boot(Application $app): void
+            {
+                $this->boots++;
+
+                if ($this->boots === 1) {
+                    throw new RuntimeException('first boot failed');
+                }
+            }
+        };
+        $app->register($provider);
+
+        try {
+            $app->boot();
+            self::fail('Expected boot failure');
+        } catch (RuntimeException $error) {
+            self::assertSame('first boot failed', $error->getMessage());
+        }
+
+        self::assertFalse($app->isBooted());
+        self::assertSame([$provider], $app->providers());
+
+        $app->boot();
+
+        self::assertTrue($app->isBooted());
+        self::assertSame(1, $provider->registers);
+        self::assertSame(2, $provider->boots);
+    }
+
+    #[Test]
+    public function itRejectsProviderRegistrationDuringBoot(): void
+    {
+        $dir = $this->makeTempDirectory();
+        $app = new Application($dir);
+        $state = new \stdClass();
+        $state->caught = null;
+        $provider = new class ($app, $state) implements \Renesans\Application\ServiceProviderInterface {
+            public function __construct(private Application $app, private \stdClass $state)
+            {
+            }
+
+            public function register(Application $app): void
+            {
+                try {
+                    $this->app->register(new FirstProvider());
+                } catch (\Throwable $error) {
+                    $this->state->caught = $error;
+                }
+            }
+
+            public function boot(Application $app): void
+            {
+            }
+        };
+        $app->register($provider);
+        $app->boot();
+
+        self::assertInstanceOf(ApplicationException::class, $state->caught);
+        self::assertCount(1, $app->providers());
+    }
+
+    #[Test]
+    public function itResetsBootedWhenBootedEventListenerThrowsAndCanBeRetried(): void
+    {
+        $dir = $this->makeTempDirectory();
+        $app = new Application($dir);
+        $dispatcher = new \Renesans\Events\EventDispatcher();
+        $app->getContainer()->value(EventDispatcherInterface::class, $dispatcher);
+        $fail = true;
+        $dispatcher->listen(
+            \Renesans\Application\Events\ApplicationBooted::class,
+            static function () use (&$fail): void {
+                if ($fail) {
+                    $fail = false;
+                    throw new RuntimeException('booted listener failed');
+                }
+            },
+        );
+
+        try {
+            $app->boot();
+            self::fail('Expected listener failure');
+        } catch (RuntimeException $error) {
+            self::assertSame('booted listener failed', $error->getMessage());
+        }
+
+        self::assertFalse($app->isBooted());
+
+        $app->boot();
+        self::assertTrue($app->isBooted());
     }
 
     #[Test]

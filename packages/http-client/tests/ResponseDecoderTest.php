@@ -206,6 +206,187 @@ final class ResponseDecoderTest extends TestCase
     }
 
     #[Test]
+    public function rejectsDecompressionBombWithHardOutputLimit(): void
+    {
+        $plain = str_repeat('a', 2_000_000);
+        $payloads = [
+            'gzip' => gzencode($plain, 9),
+            'deflate' => gzcompress($plain, 9),
+        ];
+
+        if (function_exists('brotli_compress')) {
+            $payloads['br'] = brotli_compress($plain);
+        }
+
+        if (function_exists('zstd_compress')) {
+            $payloads['zstd'] = zstd_compress($plain);
+        }
+
+        $options = new HttpClientOptions(maxResponseBytes: 1024);
+
+        foreach ($payloads as $coding => $payload) {
+            self::assertIsString($payload);
+
+            try {
+                ResponseDecoder::decode(
+                    ['Content-Encoding' => [$coding], 'Content-Length' => [(string) strlen($payload)]],
+                    $payload,
+                    $options,
+                );
+                self::fail('Expected size limit exception for ' . $coding);
+            } catch (ProtocolException $error) {
+                self::assertStringContainsString('limit', $error->getMessage());
+            }
+        }
+    }
+
+    #[Test]
+    public function rejectsCompositeStageAboveLimit(): void
+    {
+        $plain = str_repeat('b', 20_000);
+        $gzip = gzencode($plain, 9);
+        self::assertIsString($gzip);
+
+        if (!function_exists('brotli_compress')) {
+            $this->addToAssertionCount(1);
+
+            return;
+        }
+
+        $combo = brotli_compress($gzip);
+        self::assertIsString($combo);
+
+        $this->expectException(ProtocolException::class);
+        ResponseDecoder::decode(
+            ['Content-Encoding' => ['gzip, br'], 'Content-Length' => [(string) strlen($combo)]],
+            $combo,
+            new HttpClientOptions(maxResponseBytes: 10_000),
+        );
+    }
+
+    #[Test]
+    public function removesHopByHopHeadersAfterDecoding(): void
+    {
+        $gzip = gzencode('hop-by-hop body');
+        self::assertIsString($gzip);
+
+        $decoded = ResponseDecoder::decode(
+            [
+                'Content-Encoding' => ['gzip'],
+                'Content-Length' => [(string) strlen($gzip)],
+                'Transfer-Encoding' => ['chunked'],
+                'Connection' => ['keep-alive, X-Remove'],
+                'Keep-Alive' => ['timeout=5'],
+                'Proxy-Connection' => ['keep-alive'],
+                'X-Remove' => ['secret'],
+                'X-Keep' => ['yes'],
+            ],
+            $gzip,
+            new HttpClientOptions(),
+        );
+
+        self::assertSame('hop-by-hop body', $decoded['body']);
+        self::assertArrayNotHasKey('Content-Encoding', $decoded['headers']);
+        self::assertArrayNotHasKey('Transfer-Encoding', $decoded['headers']);
+        self::assertArrayNotHasKey('Connection', $decoded['headers']);
+        self::assertArrayNotHasKey('Keep-Alive', $decoded['headers']);
+        self::assertArrayNotHasKey('Proxy-Connection', $decoded['headers']);
+        self::assertArrayNotHasKey('X-Remove', $decoded['headers']);
+        self::assertSame(['yes'], $decoded['headers']['X-Keep']);
+        self::assertSame(['15'], $decoded['headers']['Content-Length']);
+    }
+
+    #[Test]
+    public function preservesSemanticHeadersForEmptyEncodedBodies(): void
+    {
+        $codings = ['gzip', 'zstd', 'br'];
+        $headers = [
+            'Content-Encoding' => ['gzip, br'],
+            'Content-Length' => ['123'],
+        ];
+
+        foreach ($codings as $coding) {
+            $sourceHeaders = [
+                'Content-Encoding' => [$coding],
+                'Content-Length' => ['123'],
+            ];
+            $decoded = ResponseDecoder::decode($sourceHeaders, '', new HttpClientOptions());
+            self::assertSame('', $decoded['body']);
+            self::assertSame($sourceHeaders, $decoded['headers']);
+
+            $emptyLengthHeaders = [
+                'content-encoding' => [$coding],
+                'content-length' => ['0'],
+                'connection' => ['keep-alive'],
+                'transfer-encoding' => ['chunked'],
+            ];
+            $emptyLengthDecoded = ResponseDecoder::decode(
+                $emptyLengthHeaders,
+                '',
+                new HttpClientOptions(),
+            );
+            self::assertSame('', $emptyLengthDecoded['body']);
+            self::assertSame($emptyLengthHeaders, $emptyLengthDecoded['headers']);
+        }
+
+        $untouched = ResponseDecoder::decode($headers, '', new HttpClientOptions());
+        self::assertSame($headers, $untouched['headers']);
+    }
+
+    #[Test]
+    public function shouldNotDecodeNoBodyMethodsStatusesAndInformationalResponses(): void
+    {
+        $options = new HttpClientOptions();
+        $headers = ['Content-Encoding' => ['gzip'], 'Content-Length' => ['123']];
+
+        self::assertFalse(ResponseDecoder::shouldDecode($headers, $options, 'HEAD', 200));
+        self::assertFalse(ResponseDecoder::shouldDecode($headers, $options, 'GET', 204));
+        self::assertFalse(ResponseDecoder::shouldDecode($headers, $options, 'GET', 304));
+        self::assertFalse(ResponseDecoder::shouldDecode($headers, $options, 'GET', 100));
+        self::assertFalse(ResponseDecoder::shouldDecode($headers, $options, 'GET', 103));
+        self::assertTrue(ResponseDecoder::shouldDecode($headers, $options, 'GET', 200));
+        self::assertTrue(ResponseDecoder::shouldDecode($headers, $options, 'POST', 201));
+    }
+
+    #[Test]
+    public function rejectsCorruptedGzipCrcAndTruncatedStreams(): void
+    {
+        $gzip = gzencode('checksum data');
+        self::assertIsString($gzip);
+        $corruptedCrc = substr($gzip, 0, -8) . strrev(substr($gzip, -8));
+        $truncated = substr($gzip, 0, -4);
+
+        foreach ([$corruptedCrc, $truncated] as $payload) {
+            try {
+                ResponseDecoder::decode(
+                    ['Content-Encoding' => ['gzip'], 'Content-Length' => [(string) strlen($payload)]],
+                    $payload,
+                    new HttpClientOptions(),
+                );
+                self::fail('Expected corrupt gzip rejection');
+            } catch (ProtocolException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        if (function_exists('zstd_compress')) {
+            $zstd = zstd_compress('checksum data');
+            self::assertIsString($zstd);
+
+            try {
+                ResponseDecoder::decode(
+                    ['Content-Encoding' => ['zstd'], 'Content-Length' => [(string) strlen($zstd)]],
+                    substr($zstd, 0, -3),
+                    new HttpClientOptions(),
+                );
+                self::fail('Expected truncated zstd rejection');
+            } catch (ProtocolException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
     public function shouldDecodeDetectsSupportedCompositeAndDisabledCases(): void
     {
         $options = new HttpClientOptions();

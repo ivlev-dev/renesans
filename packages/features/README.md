@@ -1,5 +1,7 @@
 # Renesans Features
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Feature flags с подключаемыми хранилищами, контекстными allow/deny-списками, детерминированным процентным rollout и взвешенными вариантами.
 
 ## FeatureFlag
@@ -20,8 +22,8 @@ $flag = new FeatureFlag(
 
 - `name` — непустая строка;
 - `rolloutPercentage` — `0..100` (по умолчанию `100`);
-- `variants` — `array<string, int>`, веса неотрицательные, сумма `100` (пустой массив = без вариантов);
-- `allowList` / `denyList` — списки непустых строк;
+- `variants` — `array<string, int>` (строгие типы: строковый ключ, целочисленный вес >= 0), сумма `100` (пустой массив = без вариантов);
+- `allowList` / `denyList` — списки непустых строк (не-строки отклоняются `InvalidFeatureFlagException`);
 - `toArray()` / `fromArray()` — сериализация для хранилищ.
 
 ## FeatureManager
@@ -73,11 +75,11 @@ $features->variant('checkout-v2', ['id' => 'user-42'], 'control');
 
 ## Хранилища
 
-`FeatureStoreInterface`: `get(string $name): ?FeatureFlag`, `all(): array<string, FeatureFlag>`, `set(FeatureFlag $flag): void`, `delete(string $name): void`.
+`FeatureStoreInterface`: `get(string $name): ?FeatureFlag`, `all(): array<string, FeatureFlag>`, `set(FeatureFlag $flag): void`, `delete(string $name): void`. `FeatureManager` кеширует прочитанные флаги (включая отрицательные) ограниченно (до 512 записей) с TTL по умолчанию 1.0 сек (5-й аргумент конструктора `$storeCacheTtlSeconds`, `0`/`null` отключает), инвалидирует кеш на `define`/`set`/`forget` и имеет `clearCache()`; это убирает обращения к store на каждый `isEnabled()`/`variant()`.
 
 - `InMemoryFeatureStore(array $flags = [])` — в памяти.
 - `ArrayFeatureStore(array $definitions = [])` — из конфиг-массива: значения `FeatureFlag`, `bool` (enabled), `int` (rollout, enabled=true) или массив опций (`description`, `enabled`, `rolloutPercentage`, `variants`, `allowList`, `denyList`; имя берётся из ключа, если `name` не указан). Поддерживает `set()`/`delete()`.
-- `JsonFileFeatureStore(string $path, ?LoggerInterface $logger = null)` — персистентный JSON-файл вида `{"flags": {"name": {...}}}`. Запись атомарная (temp-файл в той же директории + `rename`) под эксклюзивной блокировкой `<path>.lock`. Пустой/отсутствующий файл читается как пустой набор. Ошибки чтения/JSON/валидации/записи логируются (если передан логгер) и бросают `FeatureStoreException`. Каталог для записи должен существовать и быть доступен на запись.
+- `JsonFileFeatureStore(string $path, ?LoggerInterface $logger = null)` — персистентный JSON-файл вида `{"flags": {"name": {...}}}`. Запись атомарная (temp-файл в той же директории + `rename`) под эксклюзивной блокировкой `<path>.lock`. Пустой/отсутствующий файл читается как пустой набор. Ошибки чтения/JSON/валидации/записи логируются (если передан логгер) и бросают `FeatureStoreException`. Каталог для записи должен существовать и быть доступен на запись. Кеш чтения инвалидируется по `inode+ctime+mtime+size+dev`, а `mutate()` всегда перечитывает файл под `flock` без кеша, что исключает stale-запись при атомарных заменах в одну секунду.
 - `RedisFeatureStore` — хранение флагов в Redis (см. ниже); требует `renesans/redis`.
 - `DatabaseFeatureStore` — хранение флагов в таблице SQLite/PostgreSQL/MySQL (см. ниже); требует `renesans/database`.
 

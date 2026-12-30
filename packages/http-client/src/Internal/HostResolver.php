@@ -27,18 +27,21 @@ final class HostResolver
     ) {
     }
 
-    /**
-     * Resolves a host name to an IPv4/IPv6 literal.
-     *
-     * When an addressFilter is configured, resolution is mandatory and the exact
-     * validated address is returned so the connector can pin it (preserving the
-     * original Host header and TLS SNI/peer name).
-     *
-     * Returns null when the host should be passed to the system resolver as-is
-     * (IP literals are already validated, localhost is mapped to 127.0.0.1,
-     * async DNS disabled without an address filter, or no nameserver available).
-     */
     public function resolve(string $host, ?int $deadline): ?string
+    {
+        $addresses = $this->resolveAll($host, $deadline);
+
+        if ($addresses === null) {
+            return null;
+        }
+
+        return $addresses[0] ?? null;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    public function resolveAll(string $host, ?int $deadline): ?array
     {
         $host = trim($host);
         $unbracketed = trim($host, '[]');
@@ -49,56 +52,123 @@ final class HostResolver
         }
 
         if ($normalized === 'localhost' || str_ends_with($normalized, '.localhost')) {
-            return $this->validateAddress('127.0.0.1', $host);
+            return [$this->validateAddress('127.0.0.1', $host)];
         }
 
-        if (inet_pton($unbracketed) !== false) {
-            return $this->validateAddress($unbracketed, $host);
+        if (self::canonicalizeAddress($unbracketed) !== null) {
+            return [$this->validateAddress($unbracketed, $host)];
         }
 
         if ($deadline !== null && $deadline <= hrtime(true)) {
             throw new TransportException('Connection timed out', true);
         }
 
+        $inCoroutine = Coroutine::getCurrent() !== null;
         $client = null;
 
-        if ($this->options->asyncDns && Coroutine::getCurrent() !== null) {
+        if ($inCoroutine && ($this->options->asyncDns || $this->options->addressFilter !== null)) {
             $client = $this->getDnsClient();
         }
 
         if ($client !== null) {
-            $address = $this->queryAddress($client, $normalized, RecordType::A, $host, $deadline);
+            $addresses = $this->queryAddresses($client, $normalized, RecordType::A, $host, $deadline, true);
 
-            if ($address !== null) {
-                return $this->validateAddress($address, $host);
+            if ($addresses === []) {
+                $addresses = $this->queryAddresses($client, $normalized, RecordType::AAAA, $host, $deadline, true);
+            } else {
+                try {
+                    $addresses = array_merge(
+                        $addresses,
+                        $this->queryAddresses($client, $normalized, RecordType::AAAA, $host, $deadline, false),
+                    );
+                } catch (TransportException $error) {
+                    if ($error->isTimeout() && ($deadline === null || $deadline > hrtime(true))) {
+                        throw $error;
+                    }
+                }
             }
 
-            $address = $this->queryAddress($client, $normalized, RecordType::AAAA, $host, $deadline);
+            $canonical = [];
 
-            if ($address !== null) {
-                return $this->validateAddress($address, $host);
+            foreach ($addresses as $address) {
+                $value = self::canonicalizeAddress($address);
+
+                if ($value !== null && !in_array($value, $canonical, true)) {
+                    $canonical[] = $value;
+                }
             }
 
-            throw new TransportException('Failed to resolve host ' . $host . ': no address records');
+            if ($canonical === []) {
+                throw new TransportException('Failed to resolve host ' . $host . ': no address records');
+            }
+
+            return $this->validateAll($canonical, $host);
         }
 
         if ($this->options->addressFilter === null) {
             return null;
         }
 
-        $addresses = self::systemResolveAll($normalized);
+        if ($inCoroutine) {
+            throw new TransportException(
+                'Synchronous DNS resolution is not available inside a coroutine for host ' . $host,
+            );
+        }
 
-        if ($addresses === []) {
+        $addresses = self::systemResolveAll($normalized);
+        $canonical = [];
+
+        foreach ($addresses as $address) {
+            $value = self::canonicalizeAddress($address);
+
+            if ($value !== null && !in_array($value, $canonical, true)) {
+                $canonical[] = $value;
+            }
+        }
+
+        if ($canonical === []) {
             throw new TransportException('Failed to resolve host ' . $host . ': no address records');
         }
 
-        $first = $this->validateAddress($addresses[0], $host);
+        return $this->validateAll($canonical, $host);
+    }
 
-        foreach (\array_slice($addresses, 1) as $address) {
-            $this->validateAddress($address, $host);
+    public static function canonicalizeAddress(string $address): ?string
+    {
+        $address = trim($address);
+        $zone = null;
+
+        $position = strpos($address, '%');
+
+        if ($position !== false) {
+            $zone = substr($address, $position + 1);
+            $address = substr($address, 0, $position);
+
+            if ($zone === '') {
+                return null;
+            }
         }
 
-        return $first;
+        $packed = inet_pton($address);
+
+        if ($packed === false) {
+            return null;
+        }
+
+        if (
+            strlen($packed) === 16
+            && substr($packed, 0, 12) === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff"
+        ) {
+            $packed = substr($packed, 12, 4);
+        }
+
+        $canonical = inet_ntop($packed);
+
+        if ($canonical === false) {
+            return null;
+        }
+
+        return $zone === null ? $canonical : $canonical . '%' . $zone;
     }
 
     public function close(): void
@@ -108,45 +178,85 @@ final class HostResolver
         $this->initialized = false;
     }
 
+    /**
+     * @param list<string> $addresses
+     * @return list<string>
+     */
+    private function validateAll(array $addresses, string $host): array
+    {
+        $validated = [];
+
+        foreach ($addresses as $address) {
+            $validated[] = $this->validateAddress($address, $host);
+        }
+
+        return $validated;
+    }
+
     private function validateAddress(string $address, string $host): string
     {
+        $canonical = self::canonicalizeAddress($address);
+
+        if ($canonical === null) {
+            throw new TransportException(sprintf('Invalid address %s resolved for host %s', $address, $host));
+        }
+
         $filter = $this->options->addressFilter;
 
         if ($filter === null) {
-            return $address;
+            return $canonical;
+        }
+
+        $filterAddress = $canonical;
+        $zonePosition = strpos($canonical, '%');
+
+        if ($zonePosition !== false) {
+            $filterAddress = substr($canonical, 0, $zonePosition);
         }
 
         try {
-            $allowed = $filter($address);
+            $allowed = $filter($filterAddress);
         } catch (\Throwable $error) {
             throw new TransportException(
-                sprintf('Address %s resolved for host %s was rejected: %s', $address, $host, $error->getMessage()),
+                sprintf('Address %s resolved for host %s was rejected: %s', $filterAddress, $host, $error->getMessage()),
                 false,
                 $error,
             );
         }
 
         if ($allowed !== true) {
-            throw new TransportException(sprintf('Address %s resolved for host %s is blocked', $address, $host));
+            throw new TransportException(sprintf('Address %s resolved for host %s is blocked', $filterAddress, $host));
         }
 
-        return $address;
+        return $canonical;
     }
 
-    private function queryAddress(
+    /**
+     * @return list<string>
+     */
+    private function queryAddresses(
         DnsClient $client,
         string $name,
         RecordType $type,
         string $originalHost,
         ?int $deadline,
-    ): ?string {
+        bool $throwOnFailure,
+    ): array {
         if (Coroutine::getCurrent() === null) {
-            return null;
+            return [];
         }
 
         try {
             $response = $client->query($name, $type, null, $deadline);
         } catch (DnsTransportException $error) {
+            if (!$throwOnFailure && $deadline !== null && $deadline <= hrtime(true)) {
+                throw new TransportException('Connection timed out', true, $error);
+            }
+
+            if (!$throwOnFailure) {
+                return [];
+            }
+
             if ($deadline !== null && $deadline <= hrtime(true)) {
                 throw new TransportException('Connection timed out', true, $error);
             }
@@ -157,6 +267,10 @@ final class HostResolver
                 $error,
             );
         } catch (DnsException $error) {
+            if (!$throwOnFailure) {
+                return [];
+            }
+
             throw new TransportException(
                 'Failed to resolve host ' . $originalHost . ': ' . $error->getMessage(),
                 false,
@@ -169,16 +283,25 @@ final class HostResolver
         }
 
         if ($response->rcode === Rcode::NXDOMAIN->value) {
+            if (!$throwOnFailure) {
+                return [];
+            }
+
             throw new TransportException('Failed to resolve host ' . $originalHost . ': NXDOMAIN');
         }
 
         if ($response->rcode !== Rcode::NOERROR->value) {
+            if (!$throwOnFailure) {
+                return [];
+            }
+
             throw new TransportException(
                 'Failed to resolve host ' . $originalHost . ': DNS rcode ' . $response->rcode,
             );
         }
 
         $typeValue = $type->value;
+        $addresses = [];
 
         foreach ($response->answers as $record) {
             if ($record->type !== $typeValue || !is_string($record->data)) {
@@ -186,11 +309,11 @@ final class HostResolver
             }
 
             if (inet_pton($record->data) !== false) {
-                return $record->data;
+                $addresses[] = $record->data;
             }
         }
 
-        return null;
+        return $addresses;
     }
 
     /**
@@ -199,11 +322,14 @@ final class HostResolver
     private static function systemResolveAll(string $hostname): array
     {
         $addresses = [];
-        // Unresolvable host is expected input; failure is reported via false/empty result.
-        $records = @dns_get_record($hostname, DNS_A | DNS_AAAA);
+        $records = self::quietMixed(static fn (): mixed => dns_get_record($hostname, DNS_A | DNS_AAAA));
 
         if (is_array($records)) {
             foreach ($records as $record) {
+                if (!is_array($record)) {
+                    continue;
+                }
+
                 $ip = $record['ip'] ?? null;
 
                 if (is_string($ip) && inet_pton($ip) !== false) {
@@ -219,8 +345,7 @@ final class HostResolver
         }
 
         if ($addresses === []) {
-            // Unresolvable host is expected input; failure is reported via false/empty result.
-            $ipv4 = @gethostbynamel($hostname);
+            $ipv4 = self::quietMixed(static fn (): mixed => gethostbynamel($hostname));
 
             if (is_array($ipv4)) {
                 foreach ($ipv4 as $ip) {
@@ -267,8 +392,7 @@ final class HostResolver
      */
     private static function systemNameservers(): array
     {
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $contents = @file_get_contents('/etc/resolv.conf');
+        $contents = self::quietMixed(static fn (): mixed => file_get_contents('/etc/resolv.conf'));
 
         if (!is_string($contents) || $contents === '') {
             return [];
@@ -302,5 +426,18 @@ final class HostResolver
         }
 
         return false;
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            \restore_error_handler();
+        }
     }
 }

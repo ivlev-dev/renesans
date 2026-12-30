@@ -21,12 +21,21 @@ final class ConnectionSendScheduler
 {
     public const int DEFAULT_STREAM_URGENCY = 3;
     public const int MAX_STREAM_URGENCY = 7;
+    private const int MAX_TRACKED_PRIORITIES = 1024;
 
     /** @var array<int, array{urgency: int, incremental: bool}> Stream ID => RFC 9218 priority. */
     private array $streamPriorities = [];
 
-    /** @var list<array{level: int, frames: list<Frame>, sequence: int}> */
+    /** @var array<int, array{level: int, frames: list<Frame>, sequence: int}> */
     private array $pending = [];
+
+    /** @var array<int, array{control: bool, urgency: int, incremental: bool, streamId: ?int, offset: ?int}> */
+    private array $metadata = [];
+
+    /** @var list<int> */
+    private array $ordered = [];
+
+    private int $orderedOffset = 0;
 
     private int $nextSequence = 0;
 
@@ -45,11 +54,56 @@ final class ConnectionSendScheduler
             throw new QuicException('QUIC stream urgency must be between 0 and 7');
         }
 
-        $this->streamPriorities[$streamId] = [
-            'urgency' => $urgency,
-            'incremental' => $incremental,
-        ];
+        $existing = $this->streamPriorities[$streamId] ?? null;
+        $previousUrgency = $existing['urgency'] ?? self::DEFAULT_STREAM_URGENCY;
+        $previousIncremental = $existing['incremental'] ?? false;
+        $metadataChanged = false;
+
+        if ($existing === null || $previousUrgency !== $urgency || $previousIncremental !== $incremental) {
+            if (!isset($this->streamPriorities[$streamId]) && \count($this->streamPriorities) >= self::MAX_TRACKED_PRIORITIES) {
+                $oldest = \array_key_first($this->streamPriorities);
+                unset($this->streamPriorities[$oldest]);
+                $metadataChanged = $this->refreshPendingStreamMetadata($oldest);
+            }
+
+            $this->streamPriorities[$streamId] = [
+                'urgency' => $urgency,
+                'incremental' => $incremental,
+            ];
+        }
+
+        if ($previousUrgency === $urgency && $previousIncremental === $incremental) {
+            if ($metadataChanged) {
+                $this->dirty = true;
+            }
+
+            return;
+        }
+
+        $this->refreshPendingStreamMetadata($streamId);
         $this->dirty = true;
+    }
+
+    private function refreshPendingStreamMetadata(int $streamId): bool
+    {
+        $changed = false;
+
+        foreach ($this->pending as $sequence => $item) {
+            foreach ($item['frames'] as $frame) {
+                if ($frame instanceof StreamFrame && $frame->streamId === $streamId) {
+                    $priority = $this->pendingFramesPriority($item['frames']);
+
+                    if ($this->metadata[$sequence] !== $priority) {
+                        $this->metadata[$sequence] = $priority;
+                        $changed = true;
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return $changed;
     }
 
     /**
@@ -72,11 +126,13 @@ final class ConnectionSendScheduler
      */
     public function enqueue(int $level, array $frames): void
     {
-        $this->pending[] = [
+        $sequence = $this->nextSequence++;
+        $this->pending[$sequence] = [
             'level' => $level,
             'frames' => $frames,
-            'sequence' => $this->nextSequence++,
+            'sequence' => $sequence,
         ];
+        $this->metadata[$sequence] = $this->pendingFramesPriority($frames);
         $this->dirty = true;
     }
 
@@ -97,12 +153,29 @@ final class ConnectionSendScheduler
     {
         $this->ensureOrdered();
 
-        return $this->pending[0] ?? null;
+        if (!isset($this->ordered[$this->orderedOffset])) {
+            return null;
+        }
+
+        return $this->pending[$this->ordered[$this->orderedOffset]] ?? null;
     }
 
     public function dequeue(): void
     {
-        \array_shift($this->pending);
+        $this->ensureOrdered();
+
+        if (!isset($this->ordered[$this->orderedOffset])) {
+            return;
+        }
+
+        $sequence = $this->ordered[$this->orderedOffset];
+        unset($this->pending[$sequence], $this->metadata[$sequence]);
+        $this->orderedOffset++;
+
+        if ($this->orderedOffset >= \count($this->ordered)) {
+            $this->ordered = [];
+            $this->orderedOffset = 0;
+        }
     }
 
     public function dropLevel(int $level): void
@@ -111,10 +184,21 @@ final class ConnectionSendScheduler
             return;
         }
 
-        $this->pending = \array_values(\array_filter(
-            $this->pending,
-            static fn (array $item): bool => $item['level'] !== $level,
-        ));
+        $removed = false;
+
+        foreach ($this->pending as $sequence => $item) {
+            if ($item['level'] === $level) {
+                unset($this->pending[$sequence], $this->metadata[$sequence]);
+                $removed = true;
+            }
+        }
+
+        if (!$removed) {
+            return;
+        }
+
+        $this->ordered = [];
+        $this->orderedOffset = 0;
         $this->dirty = true;
     }
 
@@ -129,8 +213,15 @@ final class ConnectionSendScheduler
     {
         $this->ensureOrdered();
         $order = [];
+        $orderedCount = \count($this->ordered);
 
-        foreach ($this->pending as $item) {
+        for ($index = $this->orderedOffset; $index < $orderedCount; $index++) {
+            $item = $this->pending[$this->ordered[$index]] ?? null;
+
+            if ($item === null) {
+                continue;
+            }
+
             foreach ($item['frames'] as $frame) {
                 if ($frame instanceof StreamFrame) {
                     $order[] = $frame->streamId;
@@ -157,88 +248,42 @@ final class ConnectionSendScheduler
             return;
         }
 
-        if (\count($this->pending) < 2) {
-            $this->dirty = false;
+        $this->dirty = false;
+        $this->ordered = [];
+        $this->orderedOffset = 0;
 
+        if ($this->pending === []) {
             return;
         }
 
         $control = [];
-        /** @var list<array{item: array{level: int, frames: list<Frame>, sequence: int}, urgency: int, incremental: bool, streamId: ?int, offset: ?int}> $data */
-        $data = [];
+        /** @var array<int, array{0: list<int>, 1: list<int>}> $groups */
+        $groups = [];
 
-        foreach ($this->pending as $item) {
-            $priority = $this->pendingFramesPriority($item['frames']);
+        foreach ($this->pending as $sequence => $item) {
+            $metadata = $this->metadata[$sequence];
 
-            if ($priority['control']) {
-                $control[] = $item;
+            if ($metadata['control']) {
+                $control[] = $sequence;
 
                 continue;
             }
 
-            $data[] = [
-                'item' => $item,
-                'urgency' => $priority['urgency'],
-                'incremental' => $priority['incremental'],
-                'streamId' => $priority['streamId'],
-                'offset' => $priority['offset'],
-            ];
+            $groups[$metadata['urgency']][$metadata['incremental'] ? 1 : 0][] = $sequence;
         }
-
-        \usort($control, static fn (array $left, array $right): int => $left['sequence'] <=> $right['sequence']);
-        \usort($data, static function (array $left, array $right): int {
-            $urgency = $left['urgency'] <=> $right['urgency'];
-
-            if ($urgency !== 0) {
-                return $urgency;
-            }
-
-            $incremental = ($left['incremental'] ? 1 : 0) <=> ($right['incremental'] ? 1 : 0);
-
-            if ($incremental !== 0) {
-                return $incremental;
-            }
-
-            $sequence = $left['item']['sequence'] <=> $right['item']['sequence'];
-
-            if ($sequence !== 0) {
-                return $sequence;
-            }
-
-            $streamId = ($left['streamId'] ?? \PHP_INT_MAX) <=> ($right['streamId'] ?? \PHP_INT_MAX);
-
-            if ($streamId !== 0) {
-                return $streamId;
-            }
-
-            $offset = ($left['offset'] ?? \PHP_INT_MAX) <=> ($right['offset'] ?? \PHP_INT_MAX);
-
-            if ($offset !== 0) {
-                return $offset;
-            }
-
-            return $left['item']['level'] <=> $right['item']['level'];
-        });
 
         $ordered = $control;
-        $groups = [];
 
-        foreach ($data as $entry) {
-            $groups[$entry['urgency']][] = $entry;
-        }
-
-        foreach ($groups as $entries) {
-            $incremental = [];
-
-            foreach ($entries as $entry) {
-                if (!$entry['incremental']) {
-                    $ordered[] = $entry['item'];
-
-                    continue;
-                }
-
-                $incremental[] = $entry;
+        for ($urgency = 0; $urgency <= self::MAX_STREAM_URGENCY; $urgency++) {
+            if (!isset($groups[$urgency])) {
+                continue;
             }
+
+            foreach ($groups[$urgency][0] ?? [] as $sequence) {
+                $ordered[] = $sequence;
+            }
+
+            $incremental = $groups[$urgency][1] ?? [];
 
             if ($incremental === []) {
                 continue;
@@ -247,17 +292,18 @@ final class ConnectionSendScheduler
             $buckets = [];
             $keys = [];
 
-            foreach ($incremental as $entry) {
-                $key = $entry['streamId'] !== null
-                    ? 'stream:' . $entry['streamId']
-                    : 'item:' . $entry['item']['sequence'];
+            foreach ($incremental as $sequence) {
+                $streamId = $this->metadata[$sequence]['streamId'];
+                $key = $streamId !== null
+                    ? 'stream:' . $streamId
+                    : 'item:' . $sequence;
 
                 if (!isset($buckets[$key])) {
                     $buckets[$key] = [];
                     $keys[] = $key;
                 }
 
-                $buckets[$key][] = $entry['item'];
+                $buckets[$key][] = $sequence;
             }
 
             $positions = [];
@@ -283,8 +329,7 @@ final class ConnectionSendScheduler
             }
         }
 
-        $this->pending = $ordered;
-        $this->dirty = false;
+        $this->ordered = $ordered;
     }
 
     /**

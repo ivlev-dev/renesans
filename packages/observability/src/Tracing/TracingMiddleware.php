@@ -28,16 +28,17 @@ final class TracingMiddleware implements MiddlewareInterface
         $method = strtoupper($request->getMethod());
         $routeAttribute = $request->getAttribute('_route');
 
+        $uri = $request->getUri();
+        $path = $uri->getPath();
+
+        if ($path === '') {
+            $path = '/';
+        }
+
         if (is_string($routeAttribute) && trim($routeAttribute) !== '') {
             $route = $routeAttribute;
-            $uri = $request->getUri();
         } else {
-            $uri = $request->getUri();
-            $route = $uri->getPath();
-
-            if ($route === '') {
-                $route = '/';
-            }
+            $route = $path;
         }
 
         $span = $this->tracer->startSpan(
@@ -46,7 +47,7 @@ final class TracingMiddleware implements MiddlewareInterface
             $parent,
             [
                 'http.method' => $method,
-                'http.url' => (string) $uri,
+                'http.url' => self::safeUrl($uri),
                 'http.route' => $route,
             ],
         );
@@ -89,5 +90,25 @@ final class TracingMiddleware implements MiddlewareInterface
         } finally {
             $span->end();
         }
+    }
+
+    private static function safeUrl(\Psr\Http\Message\UriInterface $uri): string
+    {
+        $path = $uri->getPath();
+
+        if ($path === '') {
+            $path = '/';
+        }
+
+        $scheme = $uri->getScheme();
+        $host = $uri->getHost();
+
+        if ($scheme === '' || $host === '') {
+            return $path;
+        }
+
+        $port = $uri->getPort();
+
+        return $scheme . '://' . $host . ($port !== null ? ':' . $port : '') . $path;
     }
 }

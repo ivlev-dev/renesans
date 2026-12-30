@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\UploadedFileInterface;
+use Renesans\Http\Message\Stream;
 use Renesans\Http\Message\StreamFactory;
 use Renesans\Http\Message\UploadedFile;
 use Renesans\Validation\Attribute\File;
@@ -151,6 +152,26 @@ final class FileRulesTest extends TestCase
             self::fail('Expected InvalidArgumentException');
         } catch (InvalidArgumentException) {
             self::addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function mimesAndImageRejectClientMediaTypeFallbackForEmptyOrUnknownUploads(): void
+    {
+        $validator = new Validator();
+        $emptyPng = new UploadedFile(new Stream(''), 0, UPLOAD_ERR_OK, 'empty.png', 'image/png');
+        $unknownExtension = new UploadedFile(
+            new Stream("\x01\x02\x03"),
+            3,
+            UPLOAD_ERR_OK,
+            'payload.unknownext',
+            'image/png',
+        );
+        $spoofedEmpty = new UploadedFile(new Stream(''), 0, UPLOAD_ERR_OK, 'file', 'image/png');
+
+        foreach ([$emptyPng, $unknownExtension, $spoofedEmpty] as $upload) {
+            self::assertFalse($validator->validateValue($upload, new Mimes('image/png'))->isValid());
+            self::assertFalse($validator->validateValue($upload, new Image())->isValid());
         }
     }
 

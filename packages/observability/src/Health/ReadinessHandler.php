@@ -9,6 +9,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Http\Message\Response;
+use Renesans\Observability\Security\EndpointAccessPolicy;
 
 final class ReadinessHandler implements RequestHandlerInterface
 {
@@ -16,11 +17,28 @@ final class ReadinessHandler implements RequestHandlerInterface
         private readonly HealthRegistry $registry,
         private readonly bool $includeMessages = false,
         private readonly bool $includeDetails = false,
+        private readonly ?EndpointAccessPolicy $accessPolicy = null,
     ) {
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
+        $denied = $this->accessPolicy?->enforce($request, false);
+
+        if ($denied !== null) {
+            return $denied;
+        }
+
+        $method = strtoupper($request->getMethod());
+
+        if ($method !== 'GET' && $method !== 'HEAD') {
+            return new Response(
+                405,
+                ['Allow' => 'GET, HEAD', 'Content-Type' => 'application/json'],
+                '{"error":"method_not_allowed"}',
+            );
+        }
+
         $report = $this->registry->runAll();
 
         if (!$this->includeMessages && !$this->includeDetails) {

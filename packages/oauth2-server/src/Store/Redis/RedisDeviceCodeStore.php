@@ -18,8 +18,17 @@ final class RedisDeviceCodeStore extends AbstractRedisStore implements DeviceCod
 local old = redis.call('GET', KEYS[1])
 if old then
     local ok, decoded = pcall(cjson.decode, old)
-    if ok and type(decoded) == 'table' and type(decoded['userCode']) == 'string' and decoded['userCode'] ~= ARGV[3] then
-        redis.call('DEL', ARGV[5] .. decoded['userCode'])
+    if ok and type(decoded) == 'table' then
+        local oldStatus = decoded['status']
+        if type(oldStatus) == 'string' and oldStatus ~= 'pending' then
+            if ARGV[6] ~= 'pending' then
+                return 0
+            end
+            return 2
+        end
+        if type(decoded['userCode']) == 'string' and decoded['userCode'] ~= ARGV[3] then
+            redis.call('DEL', ARGV[5] .. decoded['userCode'])
+        end
     end
 end
 redis.call('SETEX', KEYS[1], ARGV[1], ARGV[2])
@@ -33,7 +42,14 @@ if not data then
     return false
 end
 local ok, decoded = pcall(cjson.decode, data)
-if ok and type(decoded) == 'table' and type(decoded['userCode']) == 'string' and decoded['userCode'] ~= '' then
+if not ok or type(decoded) ~= 'table' then
+    redis.call('DEL', KEYS[1])
+    return false
+end
+if decoded['status'] ~= 'approved' then
+    return false
+end
+if type(decoded['userCode']) == 'string' and decoded['userCode'] ~= '' then
     redis.call('DEL', KEYS[1], ARGV[1] .. decoded['userCode'])
 else
     redis.call('DEL', KEYS[1])
@@ -97,7 +113,7 @@ LUA;
             fn (): mixed => $this->redis->eval(
                 self::SAVE_SCRIPT,
                 [$key, $userKey],
-                [$ttl, $payload, $authorization->userCode, $authorization->deviceCodeHash, $this->deviceUserPrefix],
+                [$ttl, $payload, $authorization->userCode, $authorization->deviceCodeHash, $this->deviceUserPrefix, $status],
             ),
             'Failed to save OAuth2 device authorization in Redis',
         );

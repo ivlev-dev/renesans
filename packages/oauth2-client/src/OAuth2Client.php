@@ -20,10 +20,13 @@ use Renesans\OAuth2\Client\Exception\OAuth2ClientException;
 use Renesans\OAuth2\Client\Exception\OAuth2ServerErrorException;
 use Renesans\OAuth2\Client\Exception\SlowDownException;
 use Renesans\OAuth2\Client\Exception\TokenRequestException;
+use Renesans\OAuth2\Client\Internal\HttpTransport;
 
 final class OAuth2Client
 {
     private const STATE_TTL = 600;
+
+    private const REFRESH_RESULT_TTL = 60;
 
     private readonly AuthorizationStateStoreInterface $stateStore;
 
@@ -41,6 +44,15 @@ final class OAuth2Client
 
     private readonly ?DpopProofBuilder $dpopProofBuilder;
 
+    private readonly RefreshLockInterface $refreshLock;
+
+    private ?ClientInterface $transport = null;
+
+    /**
+     * @var array<string, array{token: OAuth2Token, expiresAt: int}>
+     */
+    private array $recentRefreshResults = [];
+
     /**
      * @param (\Closure(): int)|null $clock
      */
@@ -50,11 +62,13 @@ final class OAuth2Client
         ?AuthorizationStateStoreInterface $stateStore = null,
         ?TokenStoreInterface $tokenStore = null,
         ?\Closure $clock = null,
+        ?RefreshLockInterface $refreshLock = null,
     ) {
         $this->stateStore = $stateStore ?? new InMemoryAuthorizationStateStore();
         $this->tokenStore = $tokenStore;
         $this->clock = $clock ?? $options->clock;
         $this->dpopProofBuilder = $options->dpopKey !== null ? new DpopProofBuilder($options->dpopKey) : null;
+        $this->refreshLock = $refreshLock ?? new InProcessRefreshLock();
 
         $headers = [];
 
@@ -146,7 +160,11 @@ final class OAuth2Client
             throw new TokenRequestException('Authorization code must not be empty');
         }
 
-        $authorizationState = $this->stateStore->consume($state, $this->now());
+        $peekable = $this->stateStore instanceof PeekableAuthorizationStateStoreInterface;
+        $authorizationState = $peekable
+            ? $this->stateStore->peek($state, $this->now())
+            : $this->stateStore->consume($state, $this->now());
+
         if ($authorizationState === null) {
             throw new InvalidStateException('Authorization state is invalid, expired or already used');
         }
@@ -167,6 +185,15 @@ final class OAuth2Client
         $merged = $this->mergeExtraParams($params, $extraParams ?? []);
 
         $token = $this->requestToken($merged, $authorizationState->scopes);
+
+        if ($peekable) {
+            $consumed = $this->stateStore->consume($state, $this->now());
+
+            if ($consumed === null) {
+                throw new InvalidStateException('Authorization state is invalid, expired or already used');
+            }
+        }
+
         $this->tokenStore?->save($token);
 
         return $token;
@@ -178,54 +205,90 @@ final class OAuth2Client
     public function refreshToken(OAuth2Token|string $token, ?array $scopes = null): OAuth2Token
     {
         $oldToken = $token instanceof OAuth2Token ? $token : null;
-        $refreshToken = $token instanceof OAuth2Token ? $token->refreshToken : null;
+        $refreshToken = $token instanceof OAuth2Token ? $token->refreshToken : $token;
 
         if ($refreshToken === null || $refreshToken === '') {
-            if ($token instanceof OAuth2Token) {
-                throw new MissingRefreshTokenException('Token does not contain a refresh token');
-            }
-
-            $stored = $this->tokenStore?->get();
-            if ($stored !== null && $stored->hasRefreshToken()) {
-                $oldToken = $stored;
-                $refreshToken = $stored->refreshToken;
-            } elseif ($token !== '') {
-                $refreshToken = $token;
-            }
-        }
-
-        if ($refreshToken === null || $refreshToken === '') {
-            throw new MissingRefreshTokenException('Refresh token is required');
+            throw new MissingRefreshTokenException($token instanceof OAuth2Token ? 'Token does not contain a refresh token' : 'Refresh token is required');
         }
 
         $this->validateScopes($scopes);
+        $lockKey = hash('sha256', $refreshToken);
+        $cacheKey = $lockKey . "\0" . $this->refreshScopeKey($scopes);
 
-        $params = [
-            'grant_type' => 'refresh_token',
-            'refresh_token' => $refreshToken,
-        ];
-
-        if ($scopes !== null && $scopes !== []) {
-            $params['scope'] = implode(' ', $scopes);
+        if (!$this->refreshLock->acquire($lockKey, 10)) {
+            throw new OAuth2ClientException('Timed out waiting for concurrent token refresh');
         }
 
-        $fallbackScopes = $scopes ?? ($oldToken !== null ? $oldToken->scopes : []);
-        $newToken = $this->requestToken($params, $fallbackScopes);
+        try {
+            $cached = $this->cachedRefreshResult($cacheKey);
+            $stored = $oldToken !== null ? $this->tokenStore?->get() : null;
 
-        if ($newToken->refreshToken === null || $newToken->refreshToken === '') {
-            $newToken = new OAuth2Token(
-                $newToken->accessToken,
-                $newToken->tokenType,
-                $refreshToken,
-                $newToken->expiresAt,
-                $newToken->scopes !== [] ? $newToken->scopes : $fallbackScopes,
-                $newToken->rawResponse,
-            );
+            if ($stored !== null && $cached !== null) {
+                $comparison = $this->compareRefreshResults($stored, $cached, $refreshToken, $oldToken);
+
+                if ($comparison > 0) {
+                    return $this->resolveStoredRefreshResult($stored, $scopes, $cacheKey);
+                }
+
+                return $cached;
+            }
+
+            if ($stored !== null && $this->storedRefreshTokenIsNewer($stored, $refreshToken)) {
+                return $this->resolveStoredRefreshResult($stored, $scopes, $cacheKey);
+            }
+
+            if ($cached !== null) {
+                return $cached;
+            }
+
+            $params = [
+                'grant_type' => 'refresh_token',
+                'refresh_token' => $refreshToken,
+            ];
+
+            if ($scopes !== null && $scopes !== []) {
+                $params['scope'] = implode(' ', $scopes);
+            }
+
+            $fallbackScopes = $scopes ?? ($oldToken !== null ? $oldToken->scopes : []);
+            $newToken = $this->requestToken($params, $fallbackScopes);
+
+            if ($newToken->refreshToken === null || $newToken->refreshToken === '') {
+                $newToken = new OAuth2Token(
+                    $newToken->accessToken,
+                    $newToken->tokenType,
+                    $refreshToken,
+                    $newToken->expiresAt,
+                    $newToken->scopes !== [] ? $newToken->scopes : $fallbackScopes,
+                    $newToken->rawResponse,
+                );
+            }
+
+            if ($oldToken !== null && $this->tokenStore !== null) {
+                $latestStored = $this->tokenStore->get();
+
+                if ($latestStored !== null) {
+                    $comparison = $this->compareRefreshResults($latestStored, $newToken, $refreshToken, $oldToken);
+
+                    if ($comparison > 0) {
+                        return $this->resolveStoredRefreshResult($latestStored, $scopes, $cacheKey);
+                    }
+
+                    if ($comparison === 0) {
+                        $this->rememberRefreshResult($cacheKey, $newToken);
+
+                        return $newToken;
+                    }
+                }
+            }
+
+            $this->rememberRefreshResult($cacheKey, $newToken);
+            $this->tokenStore?->save($newToken);
+
+            return $newToken;
+        } finally {
+            $this->refreshLock->release($lockKey);
         }
-
-        $this->tokenStore?->save($newToken);
-
-        return $newToken;
     }
 
     /**
@@ -270,7 +333,7 @@ final class OAuth2Client
         }
 
         $request = $this->buildClientRequest($endpoint, $params);
-        $response = $this->httpClient->sendRequest($request);
+        $response = $this->send($request);
         $data = $this->parseJsonResponse($response, 'Device authorization request failed');
 
         return DeviceAuthorization::fromResponse($data, $this->now());
@@ -336,23 +399,38 @@ final class OAuth2Client
             try {
                 return $this->pollDeviceToken($authorization);
             } catch (DeviceAuthorizationPendingException) {
-                if ($sleeper !== null) {
-                    $sleeper($interval);
-                } else {
-                    sleep($interval);
-                }
+                $this->pause($interval, $sleeper);
             } catch (SlowDownException) {
                 $interval += 5;
-
-                if ($sleeper !== null) {
-                    $sleeper($interval);
-                } else {
-                    sleep($interval);
-                }
+                $this->pause($interval, $sleeper);
             }
         }
 
         throw new DeviceAuthorizationPendingException('Device authorization polling exceeded maximum attempts');
+    }
+
+    /**
+     * @param (callable(int): void)|null $sleeper
+     */
+    private function pause(int $seconds, ?callable $sleeper): void
+    {
+        if ($sleeper !== null) {
+            $sleeper($seconds);
+
+            return;
+        }
+
+        if (
+            class_exists(\Renesans\Coroutine\Coroutine::class)
+            && \Renesans\Coroutine\Coroutine::getCurrent() !== null
+            && function_exists('Renesans\\Coroutine\\delay')
+        ) {
+            \Renesans\Coroutine\delay((float) $seconds);
+
+            return;
+        }
+
+        sleep($seconds);
     }
 
     /**
@@ -371,7 +449,7 @@ final class OAuth2Client
         }
 
         $request = $this->buildClientRequest($endpoint, $authorizationParams);
-        $response = $this->httpClient->sendRequest($request);
+        $response = $this->send($request);
         $data = $this->parseJsonResponse($response, 'Pushed authorization request failed');
 
         return PushedAuthorizationRequest::fromResponse($data, $this->now());
@@ -460,7 +538,7 @@ final class OAuth2Client
             'token_type_hint' => $tokenTypeHint,
         ]);
 
-        $response = $this->httpClient->sendRequest($request);
+        $response = $this->send($request);
         $status = $response->getStatusCode();
 
         if ($status >= 200 && $status < 300) {
@@ -489,7 +567,7 @@ final class OAuth2Client
             'token_type_hint' => $tokenTypeHint,
         ]);
 
-        $response = $this->httpClient->sendRequest($request);
+        $response = $this->send($request);
 
         return $this->parseJsonResponse($response, 'Token introspection failed');
     }
@@ -508,7 +586,7 @@ final class OAuth2Client
             $current = $this->refreshToken($current);
         }
 
-        $response = $this->httpClient->sendRequest($this->withAccessToken($request, $current));
+        $response = $this->send($this->withAccessToken($request, $current));
 
         if (
             $response->getStatusCode() === 401
@@ -521,10 +599,231 @@ final class OAuth2Client
                 $body->rewind();
             }
 
-            $response = $this->httpClient->sendRequest($this->withAccessToken($request, $refreshed));
+            $response = $this->send($this->withAccessToken($request, $refreshed));
         }
 
         return $response;
+    }
+
+    private function send(RequestInterface $request): ResponseInterface
+    {
+        $this->transport ??= HttpTransport::wrap(
+            $this->httpClient,
+            $this->options->allowInsecureHttp,
+            $this->options->allowUnsafeRedirectingClient,
+        );
+        $response = $this->transport->sendRequest($request);
+        $status = $response->getStatusCode();
+
+        if ($status >= 300 && $status < 400) {
+            throw new OAuth2ServerErrorException(
+                'OAuth2 request redirected with HTTP ' . $status . '; redirects are not allowed',
+                $status,
+            );
+        }
+
+        return $response;
+    }
+
+    private function rememberRefreshResult(string $key, OAuth2Token $token): void
+    {
+        foreach ($this->recentRefreshResults as $cachedKey => $entry) {
+            if ($entry['expiresAt'] <= $this->now()) {
+                unset($this->recentRefreshResults[$cachedKey]);
+            }
+        }
+
+        if (count($this->recentRefreshResults) >= 64 && !isset($this->recentRefreshResults[$key])) {
+            $this->recentRefreshResults = array_slice($this->recentRefreshResults, 1, null, true);
+        }
+
+        $this->recentRefreshResults[$key] = [
+            'token' => $token,
+            'expiresAt' => $this->now() + self::REFRESH_RESULT_TTL,
+        ];
+    }
+
+    private function cachedRefreshResult(string $key): ?OAuth2Token
+    {
+        $entry = $this->recentRefreshResults[$key] ?? null;
+
+        if ($entry === null) {
+            return null;
+        }
+
+        if ($entry['expiresAt'] <= $this->now()) {
+            unset($this->recentRefreshResults[$key]);
+
+            return null;
+        }
+
+        return $entry['token'];
+    }
+
+    /**
+     * @param list<string>|null $scopes
+     */
+    private function refreshScopeKey(?array $scopes): string
+    {
+        if ($scopes === null) {
+            return 'default';
+        }
+
+        $normalized = [];
+
+        foreach ($scopes as $scope) {
+            $normalized[$scope] = true;
+        }
+
+        $keys = array_keys($normalized);
+        sort($keys, SORT_STRING);
+
+        return 'explicit:' . implode("\0", $keys);
+    }
+
+    /**
+     * @param list<string>|null $scopes
+     */
+    private function tokenMatchesRequestedScopes(OAuth2Token $token, ?array $scopes): bool
+    {
+        if ($scopes === null || $scopes === []) {
+            return true;
+        }
+
+        $requested = [];
+
+        foreach ($scopes as $scope) {
+            $requested[$scope] = true;
+        }
+
+        $actual = [];
+
+        foreach ($token->scopes as $scope) {
+            $actual[$scope] = true;
+        }
+
+        $requestedList = array_keys($requested);
+        $actualList = array_keys($actual);
+        sort($requestedList, SORT_STRING);
+        sort($actualList, SORT_STRING);
+
+        return $requestedList === $actualList;
+    }
+
+    private function storedRefreshTokenIsNewer(OAuth2Token $stored, string $oldRefreshToken): bool
+    {
+        $storedRefreshToken = $stored->refreshToken;
+
+        return $storedRefreshToken !== null
+            && $storedRefreshToken !== ''
+            && !hash_equals($oldRefreshToken, $storedRefreshToken);
+    }
+
+    private function compareRefreshResults(
+        OAuth2Token $stored,
+        OAuth2Token $candidate,
+        string $oldRefreshToken,
+        ?OAuth2Token $requestedToken,
+    ): int {
+        $storedRefresh = $stored->refreshToken;
+        $candidateRefresh = $candidate->refreshToken;
+
+        if ($this->isRequestedBaseToken($stored, $requestedToken)) {
+            return $candidate->accessToken === $stored->accessToken
+                && $candidate->refreshToken === $stored->refreshToken
+                && $candidate->expiresAt === $stored->expiresAt
+                ? 0
+                : -1;
+        }
+
+        if ($storedRefresh !== null && $storedRefresh !== '' && $candidateRefresh !== null && $candidateRefresh !== '' && hash_equals($storedRefresh, $candidateRefresh)) {
+            if ($stored->accessToken === $candidate->accessToken && $stored->expiresAt === $candidate->expiresAt) {
+                return 0;
+            }
+
+            if ($stored->expiresAt === null && $candidate->expiresAt === null) {
+                return 1;
+            }
+
+            if ($stored->expiresAt === null) {
+                return 1;
+            }
+
+            if ($candidate->expiresAt === null) {
+                return -1;
+            }
+
+            if ($stored->expiresAt > $candidate->expiresAt) {
+                return 1;
+            }
+
+            if ($stored->expiresAt < $candidate->expiresAt) {
+                return -1;
+            }
+
+            return 1;
+        }
+
+        $storedIsOld = $storedRefresh === null || $storedRefresh === '' || hash_equals($oldRefreshToken, $storedRefresh);
+        $candidateIsOld = $candidateRefresh === null || $candidateRefresh === '' || hash_equals($oldRefreshToken, $candidateRefresh);
+
+        if (!$storedIsOld && !$candidateIsOld) {
+            return 1;
+        }
+
+        if ($storedIsOld && !$candidateIsOld) {
+            return -1;
+        }
+
+        if (!$storedIsOld) {
+            return 1;
+        }
+
+        $storedExpiry = $stored->expiresAt ?? PHP_INT_MIN;
+        $candidateExpiry = $candidate->expiresAt ?? PHP_INT_MIN;
+
+        if ($storedExpiry > $candidateExpiry) {
+            return 1;
+        }
+
+        if ($storedExpiry < $candidateExpiry) {
+            return -1;
+        }
+
+        return $stored->accessToken === $candidate->accessToken ? 0 : 1;
+    }
+
+    private function isRequestedBaseToken(OAuth2Token $stored, ?OAuth2Token $requestedToken): bool
+    {
+        if ($requestedToken === null) {
+            return false;
+        }
+
+        return $stored->accessToken === $requestedToken->accessToken
+            && $stored->refreshToken === $requestedToken->refreshToken;
+    }
+
+    /**
+     * @param list<string>|null $scopes
+     */
+    private function resolveStoredRefreshResult(
+        OAuth2Token $stored,
+        ?array $scopes,
+        string $cacheKey,
+    ): OAuth2Token {
+        if ($this->tokenMatchesRequestedScopes($stored, $scopes)) {
+            $this->rememberRefreshResult($cacheKey, $stored);
+
+            return $stored;
+        }
+
+        $storedRefresh = $stored->refreshToken;
+
+        if ($storedRefresh === null || $storedRefresh === '') {
+            throw new OAuth2ClientException('Stored token does not contain a refresh token for requested scopes');
+        }
+
+        return $this->refreshToken($stored, $scopes);
     }
 
     /**
@@ -534,7 +833,7 @@ final class OAuth2Client
     private function requestToken(array $formParams, array $fallbackScopes): OAuth2Token
     {
         $request = $this->buildClientRequest($this->options->tokenEndpoint, $formParams);
-        $response = $this->httpClient->sendRequest($request);
+        $response = $this->send($request);
         $data = $this->parseJsonResponse($response, 'Token request failed');
 
         try {

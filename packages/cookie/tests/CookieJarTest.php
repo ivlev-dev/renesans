@@ -70,7 +70,7 @@ final class CookieJarTest extends TestCase
         $headers = $response->getHeader('Set-Cookie');
 
         self::assertCount(1, $headers);
-        self::assertStringStartsWith('a=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/app; Domain=example.com; HttpOnly; SameSite=Lax', $headers[0]);
+        self::assertStringStartsWith('a=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/app; Domain=example.com; Secure; HttpOnly; SameSite=Lax', $headers[0]);
     }
 
     public function testRemoveMissingStillEmitsDeletion(): void
@@ -169,7 +169,7 @@ final class CookieJarTest extends TestCase
         $jar = new CookieJar();
         $jar->set(new Cookie('a', '1'));
 
-        $response = new Response(200, ['Set-Cookie' => 'a=1; Path=/; HttpOnly; SameSite=Lax']);
+        $response = new Response(200, ['Set-Cookie' => 'a=1; Path=/; Secure; HttpOnly; SameSite=Lax']);
         $result = $jar->applyTo($response);
 
         self::assertCount(1, $result->getHeader('Set-Cookie'));

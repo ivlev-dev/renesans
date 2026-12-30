@@ -70,6 +70,10 @@ final class DnsCodec
 
             self::writeName($output, $compression, $question->name, true, true);
             $output .= \pack('nn', $question->type, $question->class);
+
+            if (\strlen($output) > 65535) {
+                throw new DnsException('DNS message exceeds 65535 bytes');
+            }
         }
 
         foreach ([$message->answers, $message->authorities, $message->additionals] as $records) {
@@ -79,7 +83,15 @@ final class DnsCodec
                 }
 
                 self::encodeRecord($output, $compression, $record);
+
+                if (\strlen($output) > 65535) {
+                    throw new DnsException('DNS message exceeds 65535 bytes');
+                }
             }
+        }
+
+        if (\strlen($output) > 65535) {
+            throw new DnsException('DNS message exceeds 65535 bytes');
         }
 
         return $output;

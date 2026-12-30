@@ -1,5 +1,7 @@
 # renesans/http-core
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Протокольно-независимый прикладной слой HTTP для Renesans: PSR-15 middleware, роутер, CORS, сжатие ответов, кеш ответов, статические файлы, multipart, Server-Sent Events, версионирование API, сериализация/content negotiation, Problem Details, lifecycle-события, dev-страницы ошибок и maintenance mode.
 
 Пакет не зависит от `renesans/server`, `renesans/event-loop` и `renesans/http2`: его можно использовать в прикладных и тестовых приложениях без запуска сокет-сервера. Транспорт и HTTP/2-сервер вынесены в [`renesans/http-server`](../http-server/README.md), а метапакет [`renesans/http`](../http/README.md) устанавливает оба пакета для обратной совместимости.
@@ -16,10 +18,11 @@ composer require renesans/http-core
 
 ## Зависимости
 
+- `ext-zlib` — **обязательное** расширение PHP (gzip/deflate-сжатие; установка без zlib падает на `composer install`);
 - `renesans/http-message` — PSR-7/PSR-17 сообщения;
 - `renesans/coroutine` — `Future` в middleware/router и `await` в разрешении результата handler'а;
 - `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/event-dispatcher`.
-- Опционально: `renesans/redis` (Redis-хранилище response-cache), `renesans/observability` (извлечение `trace_id` в `HtmlErrorRenderer`). Оба пакета указаны в `suggest`; жёстких зависимостей нет.
+- Опционально: `ext-zstd`/`ext-brotli` (кодеки сжатия; при отсутствии исключаются из согласования), `renesans/redis` (Redis-хранилище response-cache), `renesans/observability` (извлечение `trace_id` в `HtmlErrorRenderer`). Опциональные пакеты указаны в `suggest`; жёстких зависимостей нет.
 - `renesans/serializer` и `renesans/validation` не требуются: DTO-маппинг и валидация подключаются duck-typing через `BodyMapperInterface`/`PayloadValidatorInterface`.
 
 ## Состав

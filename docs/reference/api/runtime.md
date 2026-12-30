@@ -25,6 +25,7 @@ Namespace: `Renesans\Runtime`. Публичных типов: 5.
 
 **Properties**
 
+- `public readonly ?float $commandReadyFallback`
 - `public readonly ?int $maxRestarts`
 - `public readonly ?int $memoryLimitMb`
 - `public readonly float $gracefulTimeout`
@@ -39,7 +40,7 @@ Namespace: `Renesans\Runtime`. Публичных типов: 5.
 
 **Methods**
 
-- `public function __construct(int $workers = 1, float $gracefulTimeout = 10.0, ?int $maxRestarts = 5, float $restartBackoff = 0.1, float $maxRestartBackoff = 5.0, float $restartResetSeconds = 60.0, ?int $memoryLimitMb = null, float $memoryCheckInterval = 0.5, float $startupTimeout = 10.0, float $reloadTimeout = 30.0, int $maxReloadAttempts = 3)`
+- `public function __construct(int $workers = 1, float $gracefulTimeout = 10.0, ?int $maxRestarts = 5, float $restartBackoff = 0.1, float $maxRestartBackoff = 5.0, float $restartResetSeconds = 60.0, ?int $memoryLimitMb = null, float $memoryCheckInterval = 0.5, float $startupTimeout = 10.0, float $reloadTimeout = 30.0, int $maxReloadAttempts = 3, ?float $commandReadyFallback = null)`
 
 ## `Renesans\Runtime\WorkerInterface`
 

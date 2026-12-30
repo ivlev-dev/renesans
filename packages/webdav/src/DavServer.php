@@ -10,6 +10,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Http\Message\Response;
 use Renesans\WebDav\Exceptions\MethodNotAllowedException;
 use Renesans\WebDav\Internal\DavXml;
+use Renesans\WebDav\Internal\FileMutex;
 use Renesans\WebDav\Internal\Handlers\CollectionHandler;
 use Renesans\WebDav\Internal\Handlers\ContentHandler;
 use Renesans\WebDav\Internal\Handlers\LockHandler;
@@ -23,6 +24,8 @@ use Throwable;
 final class DavServer implements RequestHandlerInterface
 {
     private const ALLOWED_METHODS = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK';
+
+    private const WRITE_METHODS = ['PUT', 'DELETE', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK'];
 
     /**
      * @var \Closure(ServerRequestInterface): DavBackendInterface
@@ -57,6 +60,7 @@ final class DavServer implements RequestHandlerInterface
         ?PropertyStoreInterface $properties = null,
         ?LockStoreInterface $locks = null,
         ?DavServerOptions $options = null,
+        ?FileMutex $mutex = null,
     ) {
         if ($backend instanceof DavBackendInterface) {
             $this->backend = $backend;
@@ -72,6 +76,7 @@ final class DavServer implements RequestHandlerInterface
             $locks ?? new InMemoryLockStore(),
             $this->options->defaultLockTimeout,
             $this->options->maxLockTimeout,
+            $mutex,
         );
         $this->propfindHandler = new PropfindHandler();
         $this->proppatchHandler = new ProppatchHandler();
@@ -87,6 +92,11 @@ final class DavServer implements RequestHandlerInterface
             $backend = $this->backend ?? ($this->backendResolver)($request);
             $method = \strtoupper($request->getMethod());
             $path = PathNormalizer::fromUriPath($request->getUri()->getPath(), $this->options->basePath);
+
+            if (PathNormalizer::containsReservedSegment($path)) {
+                throw new Exceptions\NotFoundException('Resource not found');
+            }
+
             $ifHeader = $this->parseIfHeader($request);
             $context = new RequestContext(
                 $backend,
@@ -97,22 +107,30 @@ final class DavServer implements RequestHandlerInterface
                 $this->lockManager,
                 $this->properties,
             );
-            $context->evaluateIfHeader($path, true);
+            $dispatch = function () use ($context, $method, $path): ResponseInterface {
+                $context->evaluateIfHeader($path, true);
 
-            return match ($method) {
-                'OPTIONS' => $this->handleOptions(),
-                'PROPFIND' => $this->propfindHandler->handle($context),
-                'PROPPATCH' => $this->proppatchHandler->handle($context),
-                'MKCOL' => $this->collectionHandler->handleMkcol($context),
-                'GET', 'HEAD' => $this->contentHandler->handleGet($context, $method === 'HEAD'),
-                'PUT' => $this->contentHandler->handlePut($context),
-                'DELETE' => $this->collectionHandler->handleDelete($context),
-                'COPY' => $this->transferHandler->handleCopy($context),
-                'MOVE' => $this->transferHandler->handleMove($context),
-                'LOCK' => $this->lockHandler->handleLock($context),
-                'UNLOCK' => $this->lockHandler->handleUnlock($context),
-                default => throw new MethodNotAllowedException(),
+                return match ($method) {
+                    'OPTIONS' => $this->handleOptions(),
+                    'PROPFIND' => $this->propfindHandler->handle($context),
+                    'PROPPATCH' => $this->proppatchHandler->handle($context),
+                    'MKCOL' => $this->collectionHandler->handleMkcol($context),
+                    'GET', 'HEAD' => $this->contentHandler->handleGet($context, $method === 'HEAD'),
+                    'PUT' => $this->contentHandler->handlePut($context),
+                    'DELETE' => $this->collectionHandler->handleDelete($context),
+                    'COPY' => $this->transferHandler->handleCopy($context),
+                    'MOVE' => $this->transferHandler->handleMove($context),
+                    'LOCK' => $this->lockHandler->handleLock($context),
+                    'UNLOCK' => $this->lockHandler->handleUnlock($context),
+                    default => throw new MethodNotAllowedException(),
+                };
             };
+
+            if (in_array($method, self::WRITE_METHODS, true)) {
+                return $this->lockManager->exclusive($dispatch);
+            }
+
+            return $dispatch();
         } catch (DavException $exception) {
             return $this->errorResponse($exception);
         } catch (Throwable) {

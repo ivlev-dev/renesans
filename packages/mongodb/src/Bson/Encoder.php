@@ -9,11 +9,34 @@ use Renesans\MongoDb\Exception\MongoException;
 
 final class Encoder
 {
+    public const MAX_DEPTH = 100;
+
+    public const MAX_DOCUMENT_SIZE = 16_777_216;
+
     /**
      * @param array<array-key, mixed> $document
      */
     public static function encodeDocument(array $document): string
     {
+        return self::encodeDocumentInternal($document, 0);
+    }
+
+    public static function encodeValue(mixed $value): string
+    {
+        $type = 0;
+
+        return self::encodeTyped($value, $type, 0);
+    }
+
+    /**
+     * @param array<array-key, mixed> $document
+     */
+    private static function encodeDocumentInternal(array $document, int $depth): string
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new MongoException('BSON document exceeds maximum nesting depth');
+        }
+
         $body = '';
 
         foreach ($document as $key => $value) {
@@ -45,26 +68,25 @@ final class Encoder
                 $encoded = $value ? "\x01" : "\x00";
             } elseif (\is_array($value)) {
                 $type = \array_is_list($value) ? 0x04 : 0x03;
-                $encoded = self::encodeDocument($value);
+                $encoded = self::encodeDocumentInternal($value, $depth + 1);
             } else {
                 $type = 0;
-                $encoded = self::encodeTyped($value, $type);
+                $encoded = self::encodeTyped($value, $type, $depth);
             }
 
             $body .= \chr($type & 0xFF) . $name . "\0" . $encoded;
         }
 
-        return \pack('V', 5 + \strlen($body)) . $body . "\0";
+        $length = 5 + \strlen($body);
+
+        if ($length > self::MAX_DOCUMENT_SIZE) {
+            throw new MongoException('BSON document exceeds maximum size');
+        }
+
+        return \pack('V', $length) . $body . "\0";
     }
 
-    public static function encodeValue(mixed $value): string
-    {
-        $type = 0;
-
-        return self::encodeTyped($value, $type);
-    }
-
-    private static function encodeTyped(mixed $value, int &$type): string
+    private static function encodeTyped(mixed $value, int &$type, int $depth): string
     {
         if (\is_string($value)) {
             $type = 0x02;
@@ -105,13 +127,13 @@ final class Encoder
         if (\is_array($value)) {
             $type = \array_is_list($value) ? 0x04 : 0x03;
 
-            return self::encodeDocument($value);
+            return self::encodeDocumentInternal($value, $depth + 1);
         }
 
         if ($value instanceof \stdClass) {
             $type = 0x03;
 
-            return self::encodeDocument(\get_object_vars($value));
+            return self::encodeDocumentInternal(\get_object_vars($value), $depth + 1);
         }
 
         if ($value instanceof ObjectId) {
@@ -149,6 +171,50 @@ final class Encoder
             $type = 0x11;
 
             return \pack('VV', $value->increment, $value->timestamp);
+        }
+
+        if ($value instanceof Decimal128) {
+            $type = 0x13;
+
+            return $value->value;
+        }
+
+        if ($value instanceof MinKey) {
+            $type = 0xFF;
+
+            return '';
+        }
+
+        if ($value instanceof MaxKey) {
+            $type = 0x7F;
+
+            return '';
+        }
+
+        if ($value instanceof Symbol) {
+            $type = 0x0E;
+
+            return \pack('V', \strlen($value->value) + 1) . $value->value . "\0";
+        }
+
+        if ($value instanceof DBPointer) {
+            $type = 0x0C;
+
+            return $value->namespace . "\0" . $value->id->toBytes();
+        }
+
+        if ($value instanceof JavaScript) {
+            if ($value->scope === null) {
+                $type = 0x0D;
+
+                return \pack('V', \strlen($value->code) + 1) . $value->code . "\0";
+            }
+
+            $type = 0x0F;
+            $code = \pack('V', \strlen($value->code) + 1) . $value->code . "\0";
+            $scope = self::encodeDocumentInternal($value->scope, $depth + 1);
+
+            return \pack('V', 4 + \strlen($code) + \strlen($scope)) . $code . $scope;
         }
 
         throw new MongoException('Unsupported BSON value type: ' . \get_debug_type($value));

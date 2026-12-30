@@ -16,11 +16,20 @@ final class ValueCodec
 
     public static function encode(mixed $value): mixed
     {
+        return self::encodeValue($value, 0);
+    }
+
+    private static function encodeValue(mixed $value, int $depth): mixed
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new MetadataException('Metadata value is nested too deeply');
+        }
+
         if (is_array($value)) {
             if (array_key_exists(self::MARKER, $value)) {
                 $encoded = [];
                 foreach ($value as $key => $item) {
-                    $encoded[$key] = self::encode($item);
+                    $encoded[$key] = self::encodeValue($item, $depth + 1);
                 }
 
                 return [self::MARKER => 'array', 'v' => $encoded];
@@ -28,7 +37,7 @@ final class ValueCodec
 
             $encoded = [];
             foreach ($value as $key => $item) {
-                $encoded[$key] = self::encode($item);
+                $encoded[$key] = self::encodeValue($item, $depth + 1);
             }
 
             return $encoded;
@@ -99,21 +108,21 @@ final class ValueCodec
             if ($type === 'enum') {
                 $class = $value['c'] ?? null;
                 $name = $value['n'] ?? null;
-                if (!is_string($class) || !is_string($name)) {
+                if (!is_string($class) || !is_string($name) || $class === '' || $name === '') {
                     throw new MetadataException('Corrupted encoded enum value');
                 }
 
-                $constant = $class . '::' . $name;
-                if (!defined($constant)) {
-                    throw new MetadataException('Unknown enum case ' . $constant);
+                if (!enum_exists($class) || !is_subclass_of($class, UnitEnum::class)) {
+                    throw new MetadataException('Unknown enum ' . $class);
                 }
 
-                $case = constant($constant);
-                if (!$case instanceof UnitEnum) {
-                    throw new MetadataException('Invalid enum case ' . $constant);
+                foreach ($class::cases() as $candidate) {
+                    if ($candidate->name === $name) {
+                        return $candidate;
+                    }
                 }
 
-                return $case;
+                throw new MetadataException('Unknown enum case ' . $class . '::' . $name);
             }
 
             if ($type === 'serialized') {

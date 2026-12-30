@@ -22,7 +22,7 @@ Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных ти
 
 **Methods**
 
-- `public function __construct(Renesans\Database\ConnectionInterface $connection, ?Renesans\Queue\QueueOptions $options = null, string $tablePrefix = '', ?string $jobsTable = null, ?string $failedTable = null, ?Renesans\Queue\JobSerializerInterface $serializer = null)`
+- `public function __construct(Renesans\Database\ConnectionInterface $connection, ?Renesans\Queue\QueueOptions $options = null, string $tablePrefix = '', ?string $jobsTable = null, ?string $failedTable = null, ?Renesans\Queue\JobSerializerInterface $serializer = null, ?Psr\Log\LoggerInterface $logger = null)`
 - `public function ack(Renesans\Queue\QueueMessage $message): void`
 - `public function clear(string $queue): void`
 - `public function connection(): Renesans\Database\ConnectionInterface`
@@ -317,7 +317,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function failedJobs(string $queue = 'default', ?int $limit = null): array`
 - `public function options(): Renesans\Queue\QueueOptions`
 - `public function purgeFailed(string $queue = 'default'): int`
-- `public function push(Renesans\Queue\JobInterface|callable|string $job, array $payload = [], string $queue = 'default', int $delaySeconds = 0, ?int $maxAttempts = null): string`
+- `public function push(Renesans\Queue\JobInterface|callable|string $job, array $payload = [], string $queue = 'default', int $delaySeconds = 0, ?int $maxAttempts = null, ?float $timeout = null, ?string $uniqueId = null): string`
 - `public function resolver(): Renesans\Queue\JobHandlerResolverInterface`
 - `public function retryFailed(string $queue = 'default', ?string $id = null): int`
 - `public function serializer(): Renesans\Queue\JobSerializerInterface`
@@ -356,14 +356,14 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(array $drivers = [], ?Renesans\Queue\QueueOptions $options = null, ?Renesans\Queue\JobHandlerResolverInterface $resolver = null, ?Renesans\Queue\JobSerializerInterface $serializer = null, ?Renesans\Queue\ClockInterface $clock = null, ?Psr\Log\LoggerInterface $logger = null, ?string $defaultDriver = null)`
+- `public function __construct(array $drivers = [], ?Renesans\Queue\QueueOptions $options = null, ?Renesans\Queue\JobHandlerResolverInterface $resolver = null, ?Renesans\Queue\JobSerializerInterface $serializer = null, ?Renesans\Queue\ClockInterface $clock = null, ?Psr\Log\LoggerInterface $logger = null, ?string $defaultDriver = null, array $connectionOptions = [])`
 - `public function clear(string $queue = 'default', ?string $connection = null): void`
 - `public function connection(?string $name = null): Renesans\Queue\QueueDriverInterface`
 - `public function dispatch(Renesans\Queue\JobInterface $job, ?string $queue = null, ?string $connection = null): string`
 - `public function failedJobs(string $queue = 'default', ?int $limit = null, ?string $connection = null): array`
 - `public static function fromConfig(array $config, ?Renesans\Queue\JobHandlerResolverInterface $resolver = null, ?Renesans\Queue\JobSerializerInterface $serializer = null, ?Renesans\Queue\ClockInterface $clock = null, ?Psr\Log\LoggerInterface $logger = null): Renesans\Queue\QueueManager`
 - `public function purgeFailed(string $queue = 'default', ?string $connection = null): int`
-- `public function push(Renesans\Queue\JobInterface|callable|string $job, array $payload = [], string $queue = 'default', int $delaySeconds = 0, ?int $maxAttempts = null, ?string $connection = null): string`
+- `public function push(Renesans\Queue\JobInterface|callable|string $job, array $payload = [], string $queue = 'default', int $delaySeconds = 0, ?int $maxAttempts = null, ?string $connection = null, ?float $timeout = null, ?string $uniqueId = null): string`
 - `public function queue(?string $name = null): Renesans\Queue\Queue`
 - `public function register(string $name, Renesans\Queue\QueueDriverInterface|Closure $driver): void`
 - `public function retryFailed(string $queue = 'default', ?string $id = null, ?string $connection = null): int`
@@ -380,6 +380,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?float $timeout`
 - `public readonly ?string $reservationToken`
 - `public readonly ?string $uniqueId`
+- `public readonly array $metadata`
 - `public readonly array $payload`
 - `public readonly int $attempts`
 - `public readonly int $availableAt`
@@ -391,12 +392,13 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $id, string $queue, string $jobClass, array $payload = [], int $attempts = 0, int $maxAttempts = 3, int $availableAt = 0, int $createdAt = 0, ?float $timeout = null, ?string $uniqueId = null, ?string $reservationToken = null)`
+- `public function __construct(string $id, string $queue, string $jobClass, array $payload = [], int $attempts = 0, int $maxAttempts = 3, int $availableAt = 0, int $createdAt = 0, ?float $timeout = null, ?string $uniqueId = null, ?string $reservationToken = null, array $metadata = [])`
 - `public static function fromArray(array $data): Renesans\Queue\QueueMessage`
 - `public static function generateId(): string`
 - `public function toArray(): array`
 - `public function withAttempts(int $attempts): Renesans\Queue\QueueMessage`
 - `public function withAvailableAt(int $availableAt): Renesans\Queue\QueueMessage`
+- `public function withMetadata(array $metadata): Renesans\Queue\QueueMessage`
 - `public function withQueue(string $queue): Renesans\Queue\QueueMessage`
 - `public function withReservationToken(?string $reservationToken): Renesans\Queue\QueueMessage`
 
@@ -446,6 +448,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function tablePrefix(): string`
 - `public function tables(): array`
 - `public function toSql(string $driver): array`
+- `public function upgrade(Renesans\Database\ConnectionInterface $connection, ?Closure $onWarning = null): void`
 - `public static function validatePrefix(string $prefix): void`
 
 ## `Renesans\Queue\QueueWorker`

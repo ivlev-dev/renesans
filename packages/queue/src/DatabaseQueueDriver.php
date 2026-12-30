@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Queue;
 
 use InvalidArgumentException;
+use Psr\Log\LoggerInterface;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Database\ConnectionInterface;
 use Renesans\Database\Exception\DeadlockException;
@@ -14,7 +15,7 @@ use function Renesans\Coroutine\delay;
 
 final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryInterface, QueueLeaseRenewalInterface
 {
-    private const int MAX_RESERVE_ATTEMPTS = 10;
+    private const int MAX_RESERVE_ATTEMPTS = 25;
 
     private readonly QueueOptions $options;
 
@@ -70,6 +71,8 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
 
     private readonly string $existsSql;
 
+    private readonly string $uniqueSelectSql;
+
     public function __construct(
         private readonly ConnectionInterface $connection,
         ?QueueOptions $options = null,
@@ -77,6 +80,7 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
         ?string $jobsTable = null,
         ?string $failedTable = null,
         ?JobSerializerInterface $serializer = null,
+        private readonly ?LoggerInterface $logger = null,
     ) {
         $this->options = $options ?? new QueueOptions();
         $this->schema = new QueueSchema($tablePrefix, $jobsTable, $failedTable);
@@ -109,6 +113,7 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
         $reservationToken = $quote('reservation_token');
         $timeout = $quote('timeout');
         $uniqueId = $quote('unique_id');
+        $metadata = $quote('metadata');
         $createdAt = $quote('created_at');
         $failedAt = $quote('failed_at');
 
@@ -126,10 +131,11 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                 'reservation_token',
                 'timeout',
                 'unique_id',
+                'metadata',
                 'created_at',
                 'failed_at',
             ])
-            . ') VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, NULL)';
+            . ') VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, NULL)';
 
         $reserveSet = 'UPDATE ' . $this->jobsTable . ' SET '
             . $reservedAt . ' = ?, '
@@ -158,7 +164,8 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                 . $reserveWhere . ')';
         } else {
             $this->reserveReturning = false;
-            $this->reserveSelectSql = 'SELECT * FROM ' . $this->jobsTable . $reserveWhere;
+            $lockClause = $driver === 'mysql' ? ' FOR UPDATE SKIP LOCKED' : '';
+            $this->reserveSelectSql = 'SELECT * FROM ' . $this->jobsTable . $reserveWhere . $lockClause;
             $this->reserveSql = $reserveSet
                 . ' WHERE ' . $id . ' = ?'
                 . ' AND (' . $reservedUntil . ' IS NULL OR ' . $reservedUntil . ' <= ?)';
@@ -223,31 +230,116 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
             . ' WHERE ' . $queue . ' = ? AND ' . $id . ' = ?';
 
         $this->existsSql = 'SELECT ' . $id . ' FROM ' . $this->jobsTable . ' WHERE ' . $id . ' = ? LIMIT 1';
+        $this->uniqueSelectSql = 'SELECT ' . $id . ' FROM ' . $this->jobsTable
+            . ' WHERE ' . $queue . ' = ? AND ' . $uniqueId . ' = ? LIMIT 1';
     }
 
     public function push(QueueMessage $message): string
     {
         $stored = $message->reservationToken === null ? $message : $message->withReservationToken(null);
         $payload = $this->serializer->encodePayload($stored->payload);
+        $metadata = $this->encodeMetadata($stored->metadata);
+        $availableAt = $stored->availableAt <= 0
+            ? ($stored->createdAt > 0 ? $stored->createdAt : time())
+            : $stored->availableAt;
+        $params = [
+            $stored->id,
+            $stored->queue,
+            $stored->jobClass,
+            $payload,
+            $stored->attempts,
+            $stored->maxAttempts,
+            $availableAt,
+            $stored->timeout,
+            $stored->uniqueId,
+            $metadata,
+            $stored->createdAt,
+        ];
+
+        if ($stored->uniqueId !== null) {
+            $existing = $this->connection->query($this->uniqueSelectSql, [$stored->queue, $stored->uniqueId])->first();
+
+            if ($existing !== null) {
+                return $this->requireString($existing['id'] ?? null, 'id');
+            }
+        }
 
         try {
-            $this->connection->execute($this->insertSql, [
-                $stored->id,
-                $stored->queue,
-                $stored->jobClass,
-                $payload,
-                $stored->attempts,
-                $stored->maxAttempts,
-                $stored->availableAt <= 0 ? ($stored->createdAt > 0 ? $stored->createdAt : time()) : $stored->availableAt,
-                $stored->timeout,
-                $stored->uniqueId,
-                $stored->createdAt,
-            ]);
+            $this->connection->execute($this->insertSql, $params);
         } catch (\Throwable $error) {
+            if ($stored->uniqueId !== null) {
+                try {
+                    $existing = $this->connection->query($this->uniqueSelectSql, [$stored->queue, $stored->uniqueId])->first();
+
+                    if ($existing !== null) {
+                        return $this->requireString($existing['id'] ?? null, 'id');
+                    }
+                } catch (\Throwable $lookupError) {
+                    $this->logger?->warning('Queue unique job lookup failed after insert error', [
+                        'queue' => $stored->queue,
+                        'unique_id' => $stored->uniqueId,
+                        'error_class' => $lookupError::class,
+                        'error' => $lookupError->getMessage(),
+                    ]);
+                }
+            }
+
             throw new QueueDriverException('Unable to push job to database queue: ' . $error->getMessage(), 0, $error);
         }
 
         return $stored->id;
+    }
+
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private function encodeMetadata(array $metadata): ?string
+    {
+        if ($metadata === []) {
+            return null;
+        }
+
+        try {
+            return json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        } catch (\JsonException $error) {
+            throw new QueueDriverException('Unable to encode database queue metadata: ' . $error->getMessage(), 0, $error);
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function decodeMetadata(mixed $raw): array
+    {
+        if ($raw === null || $raw === '') {
+            return [];
+        }
+
+        if (!is_string($raw)) {
+            throw new QueueDriverException('Database queue field "metadata" must be a JSON string');
+        }
+
+        try {
+            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $error) {
+            throw new QueueDriverException('Unable to decode database queue metadata: ' . $error->getMessage(), 0, $error);
+        }
+
+        if (!is_array($decoded)) {
+            throw new QueueDriverException('Database queue field "metadata" must be a JSON object');
+        }
+
+        $metadata = [];
+
+        foreach ($decoded as $key => $value) {
+            if (!is_string($key) || $key === '' || !is_string($value)) {
+                throw new QueueDriverException('Database queue metadata must map non-empty strings to strings');
+            }
+
+            $metadata[$key] = $value;
+        }
+
+        return $metadata;
     }
 
     public function reserve(string $queue, int $now, int $visibilityTimeout): ?ReservedJob
@@ -275,7 +367,13 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                         return null;
                     }
 
-                    $message = $this->messageFromRow($row);
+                    try {
+                        $message = $this->messageFromRow($row);
+                    } catch (QueueDriverException $error) {
+                        $this->quarantineRow($row, $queue, $error, $now, $token);
+
+                        continue;
+                    }
 
                     return new ReservedJob($message, $token, $until, $message->attempts);
                 }
@@ -300,7 +398,14 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                         continue;
                     }
 
-                    $stored = $this->messageFromRow($row);
+                    try {
+                        $stored = $this->messageFromRow($row);
+                    } catch (QueueDriverException $error) {
+                        $this->quarantineRow($row, $queue, $error, $now, $token);
+
+                        continue;
+                    }
+
                     $message = new QueueMessage(
                         id: $stored->id,
                         queue: $stored->queue,
@@ -313,6 +418,7 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                         timeout: $stored->timeout,
                         uniqueId: $stored->uniqueId,
                         reservationToken: $token,
+                        metadata: $stored->metadata,
                     );
 
                     return new ReservedJob($message, $token, $until, $message->attempts);
@@ -332,6 +438,16 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                 if ($row === null) {
                     return null;
                 }
+
+                try {
+                    $message = $this->messageFromRow($row);
+                } catch (QueueDriverException $error) {
+                    $this->quarantineRow($row, $queue, $error, $now, $token);
+
+                    continue;
+                }
+
+                return new ReservedJob($message, $token, $until, $message->attempts);
             } catch (DeadlockException $error) {
                 if ($attempt === self::MAX_RESERVE_ATTEMPTS - 1) {
                     throw new QueueDriverException('Unable to reserve job due to database lock contention', 0, $error);
@@ -341,13 +457,115 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
 
                 continue;
             }
-
-            $message = $this->messageFromRow($row);
-
-            return new ReservedJob($message, $token, $until, $message->attempts);
         }
 
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function quarantineRow(
+        array $row,
+        string $queue,
+        QueueDriverException $error,
+        int $now,
+        ?string $token = null,
+    ): void {
+        $id = is_string($row['id'] ?? null) && $row['id'] !== ''
+            ? $row['id']
+            : 'corrupt-' . hash('sha256', $queue . "\0" . $now . "\0" . $error->getMessage());
+        $queueName = is_string($row['queue'] ?? null) && $row['queue'] !== '' ? $row['queue'] : $queue;
+        $jobClass = is_string($row['job_class'] ?? null) && $row['job_class'] !== '' ? $row['job_class'] : 'unknown';
+        $payload = '{}';
+        $attemptsValue = $row['attempts'] ?? 0;
+        $attempts = is_int($attemptsValue) || is_numeric($attemptsValue) ? (int) $attemptsValue : 0;
+        $maxAttemptsValue = $row['max_attempts'] ?? 1;
+        $maxAttempts = is_int($maxAttemptsValue) || is_numeric($maxAttemptsValue) ? max(1, (int) $maxAttemptsValue) : 1;
+        $availableValue = $row['available_at'] ?? $now;
+        $availableAt = is_int($availableValue) || is_numeric($availableValue) ? (int) $availableValue : $now;
+        $createdValue = $row['created_at'] ?? $now;
+        $createdAt = is_int($createdValue) || is_numeric($createdValue) ? (int) $createdValue : $now;
+
+        try {
+            $this->connection->transaction(function () use (
+                $id,
+                $queueName,
+                $jobClass,
+                $payload,
+                $attempts,
+                $maxAttempts,
+                $availableAt,
+                $createdAt,
+                $now,
+                $error,
+                $token,
+            ): void {
+                $this->connection->execute($this->failInsertSql, [
+                    $id,
+                    $queueName,
+                    $jobClass,
+                    $payload,
+                    $attempts,
+                    $maxAttempts,
+                    $availableAt,
+                    $createdAt,
+                    $now,
+                    $error::class,
+                    $error->getMessage(),
+                ]);
+
+                $deleted = $token !== null
+                    ? $this->connection->execute($this->deleteTokenSql, [$id, $token])->affectedRows()
+                    : $this->connection->execute($this->deleteSql, [$id])->affectedRows();
+
+                if ($deleted !== 1) {
+                    throw new QueueDriverException(sprintf(
+                        'Corrupt database queue job "%s" changed during quarantine',
+                        $id,
+                    ));
+                }
+            });
+        } catch (\Throwable $quarantineError) {
+            $message = sprintf(
+                'Unable to quarantine corrupt database queue job "%s": %s',
+                $id,
+                $quarantineError->getMessage(),
+            );
+
+            if ($this->logger !== null) {
+                $this->logger->error('Queue corrupt job quarantine failed', [
+                    'job_id' => $id,
+                    'queue' => $queueName,
+                    'job_class' => $jobClass,
+                    'error_class' => $quarantineError::class,
+                    'error' => $quarantineError->getMessage(),
+                    'decode_error_class' => $error::class,
+                    'decode_error' => $error->getMessage(),
+                ]);
+            } else {
+                \error_log($message);
+            }
+
+            throw new QueueDriverException($message, 0, $quarantineError);
+        }
+
+        if ($this->logger !== null) {
+            $this->logger->warning('Queue corrupt job quarantined', [
+                'job_id' => $id,
+                'queue' => $queueName,
+                'job_class' => $jobClass,
+                'decode_error_class' => $error::class,
+                'decode_error' => $error->getMessage(),
+            ]);
+        } else {
+            \error_log(sprintf(
+                'Queue corrupt job quarantined: job "%s" in queue "%s": %s',
+                $id,
+                $queueName,
+                $error->getMessage(),
+            ));
+        }
     }
 
     public function ack(QueueMessage $message): void
@@ -568,6 +786,7 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
                         $availableAt,
                         null,
                         null,
+                        null,
                         $failedJob->createdAt > 0 ? $failedJob->createdAt : $availableAt,
                     ]);
 
@@ -615,19 +834,28 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
             throw new QueueDriverException('Unable to decode database queue payload: ' . $error->getMessage(), 0, $error);
         }
 
-        return new QueueMessage(
-            id: $this->requireString($row['id'] ?? null, 'id'),
-            queue: $this->requireString($row['queue'] ?? null, 'queue'),
-            jobClass: $this->requireString($row['job_class'] ?? null, 'job_class'),
-            payload: $payload,
-            attempts: $this->requireInt($row['attempts'] ?? 0, 'attempts'),
-            maxAttempts: $this->requireInt($row['max_attempts'] ?? 1, 'max_attempts'),
-            availableAt: $this->requireInt($row['available_at'] ?? 0, 'available_at'),
-            createdAt: $this->requireInt($row['created_at'] ?? 0, 'created_at'),
-            timeout: $this->nullableFloat($row['timeout'] ?? null, 'timeout'),
-            uniqueId: $this->nullableString($row['unique_id'] ?? null, 'unique_id'),
-            reservationToken: $this->nullableString($row['reservation_token'] ?? null, 'reservation_token'),
-        );
+        $metadata = $this->decodeMetadata($row['metadata'] ?? null);
+
+        try {
+            return new QueueMessage(
+                id: $this->requireString($row['id'] ?? null, 'id'),
+                queue: $this->requireString($row['queue'] ?? null, 'queue'),
+                jobClass: $this->requireString($row['job_class'] ?? null, 'job_class'),
+                payload: $payload,
+                attempts: $this->requireInt($row['attempts'] ?? 0, 'attempts'),
+                maxAttempts: $this->requireInt($row['max_attempts'] ?? 1, 'max_attempts'),
+                availableAt: $this->requireInt($row['available_at'] ?? 0, 'available_at'),
+                createdAt: $this->requireInt($row['created_at'] ?? 0, 'created_at'),
+                timeout: $this->nullableFloat($row['timeout'] ?? null, 'timeout'),
+                uniqueId: $this->nullableString($row['unique_id'] ?? null, 'unique_id'),
+                reservationToken: $this->nullableString($row['reservation_token'] ?? null, 'reservation_token'),
+                metadata: $metadata,
+            );
+        } catch (QueueDriverException $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            throw new QueueDriverException('Invalid database queue message: ' . $error->getMessage(), 0, $error);
+        }
     }
 
     /**

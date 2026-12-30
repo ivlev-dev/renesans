@@ -43,7 +43,7 @@ final class SessionGuardTest extends TestCase
         self::assertSame('u-1', $session->get('auth.user_id'));
         self::assertSame('bar', $session->get('foo'));
         self::assertSame('saved', $session->getFlash('status'));
-        self::assertSame($csrf, $session->csrfToken());
+        self::assertNotSame($csrf, $session->csrfToken());
         self::assertTrue($session->isDirty());
         self::assertTrue($session->isRegenerated());
         self::assertSame([$oldId], $session->pendingDestroyIds());
@@ -124,10 +124,12 @@ final class SessionGuardTest extends TestCase
         $session->set('foo', 'bar');
         $session->flash('status', 'saved');
         $oldId = $session->id();
+        $csrf = $session->csrfToken();
 
         $guard->logout($this->requestWithSession($session));
 
         self::assertNotSame($oldId, $session->id());
+        self::assertNotSame($csrf, $session->csrfToken());
         self::assertFalse($session->has('auth.user_id'));
         self::assertSame('bar', $session->get('foo'));
         self::assertSame('saved', $session->getFlash('status'));

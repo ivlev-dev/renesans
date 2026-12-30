@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Tests;
 
+use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Http\Events\RequestHandled;
+use Renesans\Http\Events\RequestReceived;
 use Renesans\Http\HttpServer;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\Response;
+use Renesans\Http\Tests\Support\ForeignResponse;
 use Renesans\Http\Tests\Support\Http2TestClient;
 use Renesans\Http2\ConnectionPreface;
 use Renesans\Http2\ErrorCode;
@@ -28,6 +33,7 @@ use function Renesans\Coroutine\delay;
 require_once __DIR__ . '/HttpTestCase.php';
 require_once __DIR__ . '/Support/Http2Response.php';
 require_once __DIR__ . '/Support/Http2TestClient.php';
+require_once __DIR__ . '/Support/ForeignResponse.php';
 
 final class Http2ServerTest extends HttpTestCase
 {
@@ -500,6 +506,55 @@ final class Http2ServerTest extends HttpTestCase
     }
 
     #[Test]
+    public function hardHeaderCountLimitAndMalformedHpackCloseConnectionWithExpectedCodes(): void
+    {
+        $server = $this->createEchoServer();
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendFrame(new Frame(
+                FrameType::HEADERS->value,
+                Flags::END_HEADERS | Flags::END_STREAM,
+                $streamId,
+                \str_repeat("\x82", 1025),
+            ));
+            $goAway = $this->readUntilType($client, FrameType::GOAWAY);
+            $this->assertSame(ErrorCode::ENHANCE_YOUR_CALM->value, GoAway::decode($goAway)['errorCode']);
+        });
+
+        $server = $this->createEchoServer();
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendFrame(new Frame(
+                FrameType::HEADERS->value,
+                Flags::END_HEADERS | Flags::END_STREAM,
+                $streamId,
+                "\x40",
+            ));
+            $goAway = $this->readUntilType($client, FrameType::GOAWAY);
+            $this->assertSame(ErrorCode::COMPRESSION_ERROR->value, GoAway::decode($goAway)['errorCode']);
+        });
+
+        $limited = $this->createEchoServer(new HttpServerOptions(maxHeaderBytes: 128));
+        $this->inCoroutine(function () use ($limited): void {
+            $client = $this->connectClient($limited);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendFrame(new Frame(
+                FrameType::HEADERS->value,
+                Flags::END_HEADERS | Flags::END_STREAM,
+                $streamId,
+                "\x82\x86\x84\x41\x01a",
+            ));
+            $response = $client->readResponse($streamId);
+            $this->assertSame(431, $response->status);
+        });
+    }
+
+    #[Test]
     public function concurrentStreamLimitRefusesExtraStreams(): void
     {
         $server = $this->startHttpServer(new HttpServerOptions(http2MaxConcurrentStreams: 1));
@@ -709,6 +764,216 @@ final class Http2ServerTest extends HttpTestCase
 
             $goAway = $this->readUntilType($client, FrameType::GOAWAY);
             $this->assertSame(ErrorCode::ENHANCE_YOUR_CALM->value, GoAway::decode($goAway)['errorCode']);
+        });
+    }
+
+    #[Test]
+    public function responseContentLengthAndForeignHeadersAreNormalized(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static function (ServerRequestInterface $request): ResponseInterface {
+            return match ($request->getUri()->getPath()) {
+                '/mismatch' => new Response(200, ['Content-Length' => '999'], 'hello'),
+                '/no-content' => new Response(204, ['Content-Length' => '5'], ''),
+                '/foreign' => new ForeignResponse(200, [
+                    'X-Good' => ['ok'],
+                    'X-Bad' => ["bad\r\nInjected: yes"],
+                    'Bad Name' => ['drop'],
+                ], 'foreign-body'),
+                default => new Response(200, [], 'ok'),
+            };
+        });
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+
+            $mismatchId = $client->nextStreamId();
+            $client->sendRequest($mismatchId, 'GET', '/mismatch');
+            $mismatch = $client->readResponse($mismatchId);
+            $this->assertSame(200, $mismatch->status);
+            $this->assertFalse($mismatch->hasHeader('content-length'));
+            $this->assertSame('hello', $mismatch->body);
+
+            $emptyId = $client->nextStreamId();
+            $client->sendRequest($emptyId, 'GET', '/no-content');
+            $empty = $client->readResponse($emptyId);
+            $this->assertSame(204, $empty->status);
+            $this->assertFalse($empty->hasHeader('content-length'));
+            $this->assertSame('', $empty->body);
+
+            $foreignId = $client->nextStreamId();
+            $client->sendRequest($foreignId, 'GET', '/foreign');
+            $foreign = $client->readResponse($foreignId);
+            $this->assertSame(200, $foreign->status);
+            $this->assertSame('ok', $foreign->getHeader('x-good'));
+            $this->assertFalse($foreign->hasHeader('x-bad'));
+            $this->assertFalse($foreign->hasHeader('injected'));
+            $this->assertSame('foreign-body', $foreign->body);
+        });
+    }
+
+    #[Test]
+    public function trailersAreAcceptedAndValidatedPerStream(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
+            200,
+            ['Content-Type' => 'text/plain'],
+            (string) $request->getBody(),
+        ));
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $authority = $server->getHost() . ':' . $server->getPort();
+
+            $streamId = $client->nextStreamId();
+            $client->sendHeaders($streamId, [
+                [':method', 'POST'],
+                [':scheme', 'http'],
+                [':authority', $authority],
+                [':path', '/'],
+                ['content-type', 'text/plain'],
+            ], false);
+            $client->sendData($streamId, 'hello', false);
+            $client->sendHeaders($streamId, [['x-trailer', 'ok']], true);
+            $response = $client->readResponse($streamId);
+            $this->assertSame(200, $response->status);
+            $this->assertSame('hello', $response->body);
+
+            $invalidId = $client->nextStreamId();
+            $client->sendHeaders($invalidId, [
+                [':method', 'POST'],
+                [':scheme', 'http'],
+                [':authority', $authority],
+                [':path', '/'],
+            ], false);
+            $client->sendData($invalidId, 'x', false);
+            $client->sendHeaders($invalidId, [['x-trailer', 'ok']], false);
+            $reset = $this->readUntilType($client, FrameType::RST_STREAM, $invalidId);
+            $this->assertSame(ErrorCode::PROTOCOL_ERROR->value, RstStream::decode($reset));
+        });
+    }
+
+    #[Test]
+    public function stalledRequestBodyTimesOutAndReleasesConcurrentStreamSlot(): void
+    {
+        $server = $this->startHttpServer(new HttpServerOptions(
+            http2MaxConcurrentStreams: 1,
+            requestBodyTimeout: 0.08,
+        ));
+        $server->setHandler(static function (ServerRequestInterface $request): ResponseInterface {
+            if ($request->getMethod() === 'POST') {
+                return new Response(200, ['Content-Type' => 'text/plain'], (string) $request->getBody());
+            }
+
+            return new Response(200, ['Content-Type' => 'text/plain'], 'ok');
+        });
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $authority = $server->getHost() . ':' . $server->getPort();
+            $streamId = $client->nextStreamId();
+            $client->sendHeaders($streamId, [
+                [':method', 'POST'],
+                [':scheme', 'http'],
+                [':authority', $authority],
+                [':path', '/'],
+                ['content-length', '10'],
+            ], false);
+            delay(0.02);
+            $client->sendFrame(Ping::encode('keepaliv', false));
+            $reset = $this->readUntilType($client, FrameType::RST_STREAM, $streamId);
+            $this->assertSame(ErrorCode::CANCEL->value, RstStream::decode($reset));
+
+            $nextId = $client->nextStreamId();
+            $client->sendRequest($nextId, 'GET', '/ok');
+            $next = $client->readResponse($nextId);
+            $this->assertSame(200, $next->status);
+            $this->assertSame('ok', $next->body);
+        });
+    }
+
+    #[Test]
+    public function rejectedStreamsRunMiddlewareEventsAndReleaseSlot(): void
+    {
+        $server = $this->startHttpServer(new HttpServerOptions(
+            maxBodyBytes: 4,
+            http2MaxConcurrentStreams: 1,
+        ));
+        $dispatcher = new class () implements EventDispatcherInterface {
+            /** @var list<object> */
+            public array $events = [];
+
+            public function dispatch(object $event): object
+            {
+                if ($event instanceof RequestReceived || $event instanceof RequestHandled) {
+                    $this->events[] = $event;
+                }
+
+                return $event;
+            }
+        };
+        $server->setEventDispatcher($dispatcher);
+        $server->use(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            return $next->handle($request)->withHeader('X-Middleware', 'yes');
+        });
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+
+        $this->inCoroutine(function () use ($server, $dispatcher): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $authority = $server->getHost() . ':' . $server->getPort();
+            $streamId = $client->nextStreamId();
+            $client->sendHeaders($streamId, [
+                [':method', 'POST'],
+                [':scheme', 'http'],
+                [':authority', $authority],
+                [':path', '/'],
+                ['content-length', '5'],
+            ], false);
+            $response = $client->readResponse($streamId);
+            $this->assertSame(413, $response->status);
+            $this->assertSame('application/problem+json', $response->getHeader('content-type'));
+            $this->assertSame('yes', $response->getHeader('x-middleware'));
+
+            $nextId = $client->nextStreamId();
+            $client->sendRequest($nextId, 'GET', '/ok');
+            $next = $client->readResponse($nextId);
+            $this->assertSame(200, $next->status);
+            $this->assertGreaterThanOrEqual(2, \count($dispatcher->events));
+        });
+    }
+
+    #[Test]
+    public function builderErrorsUseMiddlewareAndProblemDetails(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setProblemDetails(true);
+        $handlerCalls = 0;
+        $server->use(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            return $next->handle($request)->withHeader('X-Middleware', 'yes');
+        });
+        $server->setHandler(static function () use (&$handlerCalls): ResponseInterface {
+            $handlerCalls++;
+
+            return new Response(200, [], 'ok');
+        });
+
+        $this->inCoroutine(function () use ($server, &$handlerCalls): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendRequest($streamId, 'POST', '/upload', [
+                'content-type' => 'multipart/form-data; boundary=broken',
+            ], "--broken\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nvalue");
+            $response = $client->readResponse($streamId);
+            $this->assertSame(400, $response->status);
+            $this->assertSame('application/problem+json', $response->getHeader('content-type'));
+            $this->assertSame('yes', $response->getHeader('x-middleware'));
+            $this->assertSame(0, $handlerCalls);
         });
     }
 

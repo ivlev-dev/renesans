@@ -187,6 +187,14 @@ final readonly class ClientHello
             throw new QuicException('Trailing TLS structure bytes');
         }
 
+        if ($legacyVersion !== self::LEGACY_VERSION) {
+            throw new QuicException('ClientHello legacy version must be TLS 1.2');
+        }
+
+        if ($compressionMethods !== "\0") {
+            throw new QuicException('ClientHello compression methods must only contain null');
+        }
+
         return new self($random, $sessionId, $cipherSuites, $compressionMethods, $extensions, $legacyVersion);
     }
 
@@ -220,5 +228,63 @@ final readonly class ClientHello
         $data = $this->extension(ExtensionType::ALPN);
 
         return $data === null ? [] : Tls13Extensions::parseAlpn($data);
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function signatureAlgorithms(): array
+    {
+        $data = $this->extension(ExtensionType::SIGNATURE_ALGORITHMS);
+
+        if ($data === null) {
+            return [];
+        }
+
+        $total = \strlen($data);
+
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $listLength = (\ord($data[0]) << 8) | \ord($data[1]);
+
+        if (2 + $listLength !== $total || $listLength % 2 !== 0) {
+            throw new QuicException('Invalid signature_algorithms extension');
+        }
+
+        $algorithms = [];
+
+        for ($offset = 2; $offset < $total; $offset += 2) {
+            $algorithms[] = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+        }
+
+        return $algorithms;
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function pskKeyExchangeModes(): array
+    {
+        $data = $this->extension(ExtensionType::PSK_KEY_EXCHANGE_MODES);
+
+        if ($data === null || $data === '') {
+            return [];
+        }
+
+        $length = \ord($data[0]);
+
+        if (1 + $length !== \strlen($data)) {
+            throw new QuicException('Invalid psk_key_exchange_modes extension');
+        }
+
+        $modes = [];
+
+        for ($offset = 1; $offset <= $length; $offset++) {
+            $modes[] = \ord($data[$offset]);
+        }
+
+        return $modes;
     }
 }

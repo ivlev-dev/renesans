@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Renesans\Benchmarks\Environment;
 use Renesans\Benchmarks\PhpCommand;
+use Renesans\Benchmarks\Report;
 use Renesans\Benchmarks\Result;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -104,15 +106,112 @@ function parseJsonLines(string $stdout): array
     return $records;
 }
 
+/**
+ * @param list<array<string, mixed>> $records
+ * @return list<array<string, mixed>>
+ */
+function normalizeGroupRecords(array $records, string $group): array
+{
+    foreach ($records as $index => $record) {
+        $record['group'] = $record['group'] ?? $group;
+        $record['package'] = $record['package'] ?? $group;
+        $records[$index] = $record;
+    }
+
+    return $records;
+}
+
+/**
+ * @param list<array<string, mixed>> $records
+ */
+function recordsNeedExternalRepeats(array $records): bool
+{
+    foreach ($records as $record) {
+        if (($record['skipped'] ?? false) === true) {
+            continue;
+        }
+
+        if (($record['repeatable'] ?? null) === false || ($record['single_run'] ?? false) === true || ($record['synthetic_rounds'] ?? false) === true) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * @param list<list<array<string, mixed>>> $runs
+ * @return list<array<string, mixed>>
+ */
+function aggregatePackageRuns(array $runs, string $mode): array
+{
+    $buckets = [];
+
+    foreach ($runs as $run) {
+        foreach ($run as $record) {
+            $benchmark = (string) ($record['benchmark'] ?? '');
+            $key = ($record['group'] ?? '') . '|' . ($record['package'] ?? '') . '|' . ($record['runtime'] ?? '') . '|' . $benchmark;
+
+            if (!isset($buckets[$key])) {
+                $buckets[$key] = ['records' => [], 'skipped' => null];
+            }
+
+            if (($record['skipped'] ?? false) === true) {
+                if ($buckets[$key]['skipped'] === null) {
+                    $buckets[$key]['skipped'] = $record;
+                }
+                continue;
+            }
+
+            $buckets[$key]['records'][] = $record;
+        }
+    }
+
+    $aggregated = [];
+
+    foreach ($buckets as $bucket) {
+        if ($bucket['records'] === []) {
+            if ($bucket['skipped'] !== null) {
+                $aggregated[] = $bucket['skipped'];
+            }
+            continue;
+        }
+
+        $first = $bucket['records'][0];
+        $benchmark = (string) ($first['benchmark'] ?? '');
+        $merged = \Renesans\Benchmarks\BenchmarkRunner::aggregate($bucket['records'], $benchmark, '', $mode);
+        unset($merged['runtime']);
+        $merged['benchmark'] = $benchmark;
+        if (isset($first['group'])) {
+            $merged['group'] = $first['group'];
+        }
+        if (isset($first['package'])) {
+            $merged['package'] = $first['package'];
+        }
+        if (isset($first['notes'])) {
+            $merged['notes'] = $first['notes'];
+        }
+        $count = count($bucket['records']);
+        $merged['repeatable'] = $count >= 2;
+        $merged['single_run'] = $count < 2;
+        $merged['synthetic_rounds'] = false;
+        $aggregated[] = $merged;
+    }
+
+    return $aggregated;
+}
+
 $options = Result::parseOptions($argv);
 
 if (isset($options['help'])) {
     echo <<<'TXT'
     Usage: php bin/run-packages.php [options]
 
-      --quick              smaller iteration counts
+      --quick              quick mode: smaller total budget, 3 rounds per benchmark
+      --mode=quick|full    explicit mode (quick/full); --quick is legacy alias
       --only=a,b           run only selected groups (saves packages-<only>-latest.json)
-      --timeout=300        per-script timeout in seconds
+      --timeout=420        per-script timeout in seconds (quick default 240)
+      --require-quiet      fail if load_average/cpu_count is above threshold
       --help               show help
 
     Partial run (--only=...) never overwrites the full packages-latest.json report.
@@ -122,13 +221,32 @@ if (isset($options['help'])) {
     exit(0);
 }
 
-$quick = isset($options['quick']);
+$startTime = microtime(true);
+$loadStart = Environment::loadAverages()[0];
+$modeOption = Result::stringOption($options, 'mode', '');
+if ($modeOption !== '' && $modeOption !== 'quick' && $modeOption !== 'full') {
+    fwrite(STDERR, "Option --mode must be quick or full\n");
+    exit(2);
+}
+$quick = isset($options['quick']) || $modeOption === 'quick';
+if ($modeOption === 'full') {
+    $quick = false;
+}
+if (isset($options['quick']) && $modeOption === 'full') {
+    fwrite(STDERR, "--quick and --mode=full conflict\n");
+    exit(2);
+}
+$mode = $quick ? 'quick' : 'full';
 $baseDir = dirname(__DIR__);
-$timeout = (float) Result::stringOption($options, 'timeout', $quick ? '120' : '300');
+$timeout = (float) Result::stringOption($options, 'timeout', $quick ? '240' : '420');
 $onlyOption = Result::stringOption($options, 'only', '');
 
 if ($timeout <= 0.0) {
     fwrite(STDERR, "Timeout must be positive\n");
+    exit(2);
+}
+
+if (Environment::requireQuiet(isset($options['require-quiet']), 'run-packages.php')) {
     exit(2);
 }
 
@@ -151,32 +269,10 @@ foreach ($scripts as $script) {
 
     echo "== {$group} ==\n";
     $command = PhpCommand::script($script, $quick ? ['--quick'] : []);
+    $targetRepeats = \Renesans\Benchmarks\BenchmarkRunner::roundsForMode($mode);
 
     $result = runProcess($command, $baseDir, $timeout);
-    $parsed = parseJsonLines($result['stdout']);
-
-    foreach ($parsed as $record) {
-        $record['group'] = $record['group'] ?? $group;
-        $record['package'] = $record['package'] ?? $group;
-        $records[] = $record;
-
-        if (($record['skipped'] ?? false) === true) {
-            printf("  %-36s SKIPPED: %s\n", (string) $record['benchmark'], (string) ($record['reason'] ?? 'skipped'));
-            continue;
-        }
-
-        $line = sprintf('  %-36s %12.1f ops/s', (string) $record['benchmark'], (float) ($record['ops_per_sec'] ?? 0.0));
-
-        if (isset($record['rtt_avg_ms'])) {
-            $line .= sprintf('  avg=%.4f ms', (float) $record['rtt_avg_ms']);
-        }
-
-        if (isset($record['memory_peak_bytes'])) {
-            $line .= sprintf('  mem=%.1f MB', (float) $record['memory_peak_bytes'] / 1_048_576);
-        }
-
-        echo $line . "\n";
-    }
+    $parsed = normalizeGroupRecords(parseJsonLines($result['stdout']), $group);
 
     if ($parsed === [] || $result['exit'] !== 0) {
         $reason = trim($result['stderr']);
@@ -190,6 +286,69 @@ foreach ($scripts as $script) {
             'timed_out' => $result['timed_out'],
         ];
         echo "  [failure] {$reason}\n";
+    } elseif (recordsNeedExternalRepeats($parsed) && $targetRepeats > 1) {
+        $runs = [$parsed];
+        echo "  [repeats] {$targetRepeats} независимых запусков скрипта для adapter-записей\n";
+
+        for ($repeat = 1; $repeat < $targetRepeats; $repeat++) {
+            $repeatResult = runProcess($command, $baseDir, $timeout);
+
+            if ($repeatResult['exit'] !== 0) {
+                $reason = trim($repeatResult['stderr']);
+                if ($reason === '') {
+                    $reason = "repeat {$repeat} exited with code {$repeatResult['exit']} without results";
+                }
+                $failures[] = [
+                    'group' => $group,
+                    'reason' => $reason,
+                    'exit' => $repeatResult['exit'],
+                    'timed_out' => $repeatResult['timed_out'],
+                ];
+                echo "  [failure] {$reason}\n";
+                break;
+            }
+
+            $repeatRecords = normalizeGroupRecords(parseJsonLines($repeatResult['stdout']), $group);
+
+            if ($repeatRecords === []) {
+                $failures[] = [
+                    'group' => $group,
+                    'reason' => "repeat {$repeat} produced no records",
+                    'exit' => $repeatResult['exit'],
+                    'timed_out' => $repeatResult['timed_out'],
+                ];
+                break;
+            }
+
+            $runs[] = $repeatRecords;
+        }
+
+        $parsed = aggregatePackageRuns($runs, $mode);
+    }
+
+    foreach ($parsed as $record) {
+        $records[] = $record;
+
+        if (($record['skipped'] ?? false) === true) {
+            printf("  %-36s SKIPPED: %s\n", (string) $record['benchmark'], (string) ($record['reason'] ?? 'skipped'));
+            continue;
+        }
+
+        $line = sprintf('  %-36s %12.1f ops/s (rounds=%d)', (string) $record['benchmark'], (float) ($record['ops_per_sec'] ?? 0.0), (int) ($record['rounds'] ?? 1));
+
+        if (isset($record['rtt_avg_ms'])) {
+            $line .= sprintf('  avg=%.4f ms', (float) $record['rtt_avg_ms']);
+        }
+
+        if (isset($record['stdev_percent']) && is_numeric($record['stdev_percent'])) {
+            $line .= sprintf('  stdev=%.1f%%', (float) $record['stdev_percent']);
+        }
+
+        if (isset($record['memory_peak_bytes'])) {
+            $line .= sprintf('  mem=%.1f MB', (float) $record['memory_peak_bytes'] / 1_048_576);
+        }
+
+        echo $line . "\n";
     }
 }
 
@@ -208,32 +367,33 @@ if ($partial) {
 $report = [
     'started_at' => $startedAt,
     'config' => [
-        'quick' => $quick,
         'only' => $only,
         'partial' => $partial,
         'timeout' => $timeout,
     ],
     'environment' => [
         'openswoole' => phpversion('openswoole') ?: null,
-    ] + PhpCommand::environment(),
+    ] + Environment::childProcessProfile(),
     'records' => $records,
     'failures' => $failures,
 ];
 
+$report = Report::finalize($report, $startedAt, $startTime, $quick, $mode, $loadStart);
 $resultsDir = $baseDir . '/results';
+$runPrefix = $partial ? 'packages-' . $slug : 'packages';
 
-if (!is_dir($resultsDir)) {
-    @mkdir($resultsDir, 0777, true);
+try {
+    $runFile = Report::save($resultsDir, $latestFile, $runPrefix, $report);
+} catch (Throwable $e) {
+    fwrite(STDERR, "cannot write report: {$e->getMessage()}\n");
+    exit(1);
 }
 
-$json = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
-file_put_contents($resultsDir . '/' . $latestFile, $json);
-$runFile = $partial
-    ? 'packages-' . $slug . '-run-' . date('Ymd-His') . '.json'
-    : 'packages-run-' . date('Ymd-His') . '.json';
-file_put_contents($resultsDir . '/' . $runFile, $json);
+if (!empty($report['environment']['noisy'])) {
+    echo 'WARN  noisy host: ' . ($report['environment']['noisy_reason'] ?? 'load_average/cpu_count above threshold') . "\n";
+}
 
-echo "\nReport saved to benchmarks/results/{$latestFile}\n";
+echo "\nReport saved to benchmarks/results/{$latestFile} ({$runFile})\n";
 
 if ($records === [] || $failures !== []) {
     exit(1);

@@ -25,6 +25,7 @@ final class HttpServerOptions
         public readonly float $requestHeaderTimeout = 10.0,
         public readonly float $requestBodyTimeout = 30.0,
         public readonly int $maxLeadingEmptyLines = 8,
+        public readonly int $maxMultipartFieldBytes = 1048576,
     ) {
         if ($this->maxRequestLineBytes < 1) {
             throw new InvalidArgumentException('Max request line bytes must be at least 1');
@@ -56,6 +57,10 @@ final class HttpServerOptions
 
         if ($this->maxLeadingEmptyLines < 0) {
             throw new InvalidArgumentException('Max leading empty lines must not be negative');
+        }
+
+        if ($this->maxMultipartFieldBytes < 0) {
+            throw new InvalidArgumentException('Max multipart field bytes must not be negative');
         }
 
         if ($this->readChunkSize < 1) {

@@ -11,6 +11,8 @@ final class MigrationLoader
 {
     private const VERSION_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.-]*$/';
 
+    private const MAX_FILE_SIZE = 1_048_576;
+
     /** @var list<string> */
     private readonly array $paths;
 
@@ -45,6 +47,12 @@ final class MigrationLoader
 
         foreach ($this->paths as $path) {
             if (is_dir($path)) {
+                $directory = realpath($path);
+
+                if ($directory === false) {
+                    throw new MigrationException(sprintf("Unable to resolve migration directory '%s'", $path));
+                }
+
                 $files = glob(rtrim($path, '/\\') . '/*.php');
 
                 if ($files === false) {
@@ -54,14 +62,28 @@ final class MigrationLoader
                 sort($files, \SORT_STRING);
 
                 foreach ($files as $file) {
+                    if (is_link($file)) {
+                        throw new MigrationException(sprintf("Migration file '%s' must not be a symbolic link", $file));
+                    }
+
                     if (!is_file($file)) {
                         continue;
                     }
 
-                    $this->loadFile($file, $migrations);
+                    $real = realpath($file);
+
+                    if ($real === false || !str_starts_with($real, rtrim($directory, '/\\') . DIRECTORY_SEPARATOR)) {
+                        throw new MigrationException(sprintf("Migration file '%s' is outside the migration directory", $file));
+                    }
+
+                    $this->loadFile($real, $migrations);
                 }
 
                 continue;
+            }
+
+            if (is_link($path)) {
+                throw new MigrationException(sprintf("Migration file '%s' must not be a symbolic link", $path));
             }
 
             if (is_file($path)) {
@@ -82,6 +104,12 @@ final class MigrationLoader
      */
     private function loadFile(string $file, array &$migrations): void
     {
+        $size = self::quietIntOrFalse(fn (): int|false => filesize($file));
+
+        if ($size !== false && $size > self::MAX_FILE_SIZE) {
+            throw new MigrationException(sprintf("Migration file '%s' exceeds maximum size", $file));
+        }
+
         $version = pathinfo($file, \PATHINFO_FILENAME);
 
         if (preg_match(self::VERSION_PATTERN, $version) !== 1) {
@@ -121,5 +149,20 @@ final class MigrationLoader
         }
 
         $migrations[$version] = $result;
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_int($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

@@ -607,8 +607,43 @@ final class RequestObjectValidatorTest extends TestCase
         $this->assertInvalid(fn () => $validate($token, $store), 'Request object has already been used');
 
         $noJti = self::signedToken(['jti' => null]);
-        $paramsNoJti = $validate($noJti, $store);
+        $this->assertInvalid(fn () => $validate($noJti, $store), 'Request object is missing "jti"');
+        $paramsNoJti = $validate($noJti);
         self::assertSame('code', $paramsNoJti['response_type']);
+    }
+
+    #[Test]
+    public function enforcesRequestObjectLifetimeBoundary(): void
+    {
+        $client = self::client();
+        $within = self::signedToken(['exp' => self::NOW + 300]);
+        $tooLong = self::signedToken(['exp' => self::NOW + 301]);
+
+        $params = RequestObjectValidator::validate(
+            $within,
+            $client,
+            self::ISSUER,
+            self::ENDPOINT,
+            self::NOW,
+            0,
+            null,
+            300,
+        );
+        self::assertSame('code', $params['response_type']);
+
+        $this->assertInvalid(
+            fn () => RequestObjectValidator::validate(
+                $tooLong,
+                $client,
+                self::ISSUER,
+                self::ENDPOINT,
+                self::NOW,
+                0,
+                null,
+                300,
+            ),
+            'Request object lifetime exceeds the allowed maximum',
+        );
     }
 
     #[Test]

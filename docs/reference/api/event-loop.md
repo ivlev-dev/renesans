@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\EventLoop`, `Renesans\EventLoop\Exception`. Публичных типов: 7.
+Namespace: `Renesans\EventLoop`, `Renesans\EventLoop\Exception`. Публичных типов: 8.
 
 ## `Renesans\EventLoop\EventLoop`
 
@@ -12,7 +12,7 @@ Namespace: `Renesans\EventLoop`, `Renesans\EventLoop\Exception`. Публичн�
 
 **Methods**
 
-- `public function __construct(Io\Poll\Backend $backend = Io\Poll\Backend::Auto, ?callable $clock = null, ?callable $sleeper = null, ?Renesans\EventLoop\Internal\PollWaiter $pollWaiter = null)`
+- `public function __construct(Io\Poll\Backend $backend = Io\Poll\Backend::Auto, ?callable $clock = null, ?callable $sleeper = null, ?Renesans\EventLoop\Internal\PollWaiter $pollWaiter = null, int $maxTimers = self::DEFAULT_MAX_TIMERS, int $maxStreamWatchers = self::DEFAULT_MAX_WATCHERS, int $maxQueuedCallbacks = self::DEFAULT_MAX_QUEUED, int $timerBatchLimit = self::TICK_BATCH_LIMIT)`
 - `public function __destruct()`
 - `public function defer(callable $callback, mixed ...$args): void`
 - `public function delay(Time\Duration|int|float $delay, callable $callback, mixed ...$args): Renesans\EventLoop\Timer`
@@ -38,6 +38,15 @@ Namespace: `Renesans\EventLoop`, `Renesans\EventLoop\Exception`. Публичн�
 **class** · namespace `Renesans\EventLoop\Exception`
 
 - Наследует: `RuntimeException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\EventLoop\Exception\LimitExceededException`
+
+**final class** · namespace `Renesans\EventLoop\Exception`
+
+- Наследует: `Renesans\EventLoop\Exception\EventLoopException`
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._

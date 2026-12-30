@@ -72,6 +72,7 @@ final class DatabaseAccessTokenStore extends AbstractDatabaseStore implements Ac
                         'jti',
                         'family_id',
                         'revoked',
+                        'dpop_jkt',
                     ],
                     [
                         $token->tokenHash,
@@ -84,6 +85,7 @@ final class DatabaseAccessTokenStore extends AbstractDatabaseStore implements Ac
                         $token->jti,
                         $token->familyId,
                         self::boolToInt($token->isRevoked()),
+                        $token->dpopJkt,
                     ],
                 );
             }),
@@ -327,6 +329,10 @@ final class DatabaseAccessTokenStore extends AbstractDatabaseStore implements Ac
                 jti: self::decodeNullableString($row['jti'] ?? null, 'jti'),
                 familyId: self::decodeNullableString($row['family_id'] ?? null, 'family_id'),
                 revoked: self::decodeBool($row['revoked'] ?? null, 'revoked'),
+                dpopJkt: self::decodeNullableString(
+                    self::decodeRequiredField($row, 'dpop_jkt'),
+                    'dpop_jkt',
+                ),
             );
         } catch (InvalidArgumentException) {
             return null;

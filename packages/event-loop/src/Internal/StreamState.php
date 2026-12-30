@@ -25,6 +25,7 @@ final class StreamState
         public bool $oneShot,
         public ?StreamWatcher $publicWatcher = null,
         public bool $active = true,
+        public ?\Closure $cancelHandler = null,
     ) {
     }
 }

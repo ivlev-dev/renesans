@@ -265,7 +265,7 @@ final class TransitionBudgetTest extends StateMachineTestCase
         $machine = StateMachine::define('idle')
             ->state('idle')
             ->state('busy')
-            ->maxTransitions(2)
+            ->maxTransitions(25)
             ->transition('idle', 'busy', 'tick', null, static function () use (&$done) {
                 return async(static function () use (&$done): void {
                     delay(0.002);
@@ -304,6 +304,48 @@ final class TransitionBudgetTest extends StateMachineTestCase
         $this->assertSame([], $errors);
         $this->assertSame(20, $done);
         $this->assertSame('idle', $machine->getState());
+        $this->assertLoopIdle();
+    }
+
+    #[Test]
+    public function externalQueuedEventsAreBoundedByBudget(): void
+    {
+        $errors = 0;
+
+        $machine = StateMachine::define('a')
+            ->state('a')
+            ->state('b')
+            ->maxTransitions(1)
+            ->transition('a', 'b', 'go', null, static function () {
+                return async(static function (): void {
+                    delay(0.01);
+                });
+            })
+            ->transition('b', 'a', 'go', null, static function () {
+                return async(static function (): void {
+                    delay(0.01);
+                });
+            })
+            ->build();
+
+        $futures = [];
+        for ($i = 0; $i < 8; $i++) {
+            $futures[] = async(static function () use ($machine, &$errors): void {
+                try {
+                    $machine->fire('go');
+                } catch (TransitionLimitExceededException) {
+                    $errors++;
+                }
+            });
+        }
+
+        $this->runLoop(5.0);
+
+        foreach ($futures as $future) {
+            $future->await();
+        }
+
+        $this->assertGreaterThan(0, $errors);
         $this->assertLoopIdle();
     }
 

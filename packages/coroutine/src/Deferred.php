@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Renesans\Coroutine;
 
 use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Internal\CancellationMarker;
+use Renesans\Coroutine\Internal\WaiterQueue;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 
@@ -28,13 +30,15 @@ final class Deferred
 
     private ?\Throwable $error = null;
 
-    /** @var array<int, array{0: Coroutine, 1: ?CancellationToken, 2: ?int}> */
-    private array $waiters = [];
+    /** @var WaiterQueue */
+    private readonly WaiterQueue $waiters;
 
     private int $nextWaiterId = 0;
 
-    /** @var list<\Closure(bool, mixed): void> */
+    /** @var array<int, \Closure(bool, mixed): void> */
     private array $handlers = [];
+
+    private int $nextHandlerId = 0;
 
     /** @var list<\Closure(bool, mixed): void> */
     private array $settleListeners = [];
@@ -50,6 +54,7 @@ final class Deferred
     public function __construct(?EventLoop $loop = null)
     {
         $this->loop = $loop ?? (Coroutine::getCurrent()?->getLoop() ?? Loop::get());
+        $this->waiters = new WaiterQueue();
     }
 
     /**
@@ -87,7 +92,7 @@ final class Deferred
         $this->state = self::STATE_FULFILLED;
         $this->result = $value;
 
-        if ($this->settleListeners === [] && $this->waiters === [] && $this->handlers === []) {
+        if ($this->settleListeners === [] && $this->waiters->isEmpty() && $this->handlers === []) {
             return;
         }
 
@@ -103,7 +108,7 @@ final class Deferred
         $this->state = self::STATE_REJECTED;
         $this->error = $error;
 
-        if ($this->settleListeners !== [] || $this->waiters !== [] || $this->handlers !== []) {
+        if ($this->settleListeners !== [] || !$this->waiters->isEmpty() || $this->handlers !== []) {
             $this->settleInternal(false, $error);
         }
 
@@ -125,6 +130,14 @@ final class Deferred
     public function reportsUnhandledErrors(): bool
     {
         return $this->reportUnhandled;
+    }
+
+    /**
+     * @internal
+     */
+    public function markHandled(): void
+    {
+        $this->handled = true;
     }
 
     /**
@@ -197,13 +210,15 @@ final class Deferred
      * @internal
      * @param \Closure(bool, mixed): void $handler
      */
-    public function whenSettled(\Closure $handler): void
+    public function whenSettled(\Closure $handler): int
     {
         $this->handled = true;
 
         if ($this->state === self::STATE_PENDING) {
-            $this->handlers[] = $handler;
-            return;
+            $id = ++$this->nextHandlerId;
+            $this->handlers[$id] = $handler;
+
+            return $id;
         }
 
         $fulfilled = $this->state === self::STATE_FULFILLED;
@@ -211,6 +226,18 @@ final class Deferred
         $this->loop->queue(static function () use ($handler, $fulfilled, $payload): void {
             $handler($fulfilled, $payload);
         });
+
+        return 0;
+    }
+
+    /**
+     * @internal
+     */
+    public function unsubscribeHandler(int $id): void
+    {
+        if ($id > 0) {
+            unset($this->handlers[$id]);
+        }
     }
 
     /**
@@ -239,28 +266,26 @@ final class Deferred
 
         if ($token !== null) {
             $tokenId = $token->addListener(function () use ($id, $token): void {
-                $waiter = $this->waiters[$id] ?? null;
+                $waiter = $this->waiters->get($id);
 
                 if ($waiter === null) {
                     return;
                 }
 
-                unset($this->waiters[$id]);
+                $this->waiters->remove($id);
                 $token->removeListener($waiter[2]);
                 $waiter[0]->resumeWithError($token->getCancellationError());
             });
         }
 
-        $this->waiters[$id] = [$coroutine, $token, $tokenId];
+        $this->waiters->push($id, [$coroutine, $token, $tokenId]);
 
         $onCancel = function () use ($id): void {
-            $waiter = $this->waiters[$id] ?? null;
+            $waiter = $this->waiters->remove($id);
 
             if ($waiter === null) {
                 return;
             }
-
-            unset($this->waiters[$id]);
 
             if ($waiter[1] !== null) {
                 $waiter[1]->removeListener($waiter[2]);
@@ -270,14 +295,10 @@ final class Deferred
         try {
             return Coroutine::suspend($onCancel);
         } finally {
-            $waiter = $this->waiters[$id] ?? null;
+            $waiter = $this->waiters->remove($id);
 
-            if ($waiter !== null) {
-                unset($this->waiters[$id]);
-
-                if ($waiter[1] !== null) {
-                    $waiter[1]->removeListener($waiter[2]);
-                }
+            if ($waiter !== null && $waiter[1] !== null) {
+                $waiter[1]->removeListener($waiter[2]);
             }
         }
     }
@@ -295,7 +316,7 @@ final class Deferred
         $this->unhandledReported = true;
         $error = $this->error;
 
-        if ($error === null || $error instanceof OperationCancelledException) {
+        if ($error === null || $error instanceof OperationCancelledException || CancellationMarker::isCancellation($error)) {
             return;
         }
 
@@ -308,13 +329,17 @@ final class Deferred
     {
         $listeners = $this->settleListeners;
         $this->settleListeners = [];
+        $listenerError = null;
 
         foreach ($listeners as $listener) {
-            $listener($fulfilled, $payload);
+            try {
+                $listener($fulfilled, $payload);
+            } catch (\Throwable $error) {
+                $listenerError ??= $error;
+            }
         }
 
-        $waiters = $this->waiters;
-        $this->waiters = [];
+        $waiters = $this->waiters->drain();
         $handlers = $this->handlers;
         $this->handlers = [];
 
@@ -330,15 +355,19 @@ final class Deferred
             }
         }
 
-        if ($handlers === []) {
-            return;
+        if ($handlers !== []) {
+            $loop = $this->loop;
+
+            foreach ($handlers as $handler) {
+                $loop->queue(static function () use ($handler, $fulfilled, $payload): void {
+                    $handler($fulfilled, $payload);
+                });
+            }
         }
 
-        $loop = $this->loop;
-
-        foreach ($handlers as $handler) {
-            $loop->queue(static function () use ($handler, $fulfilled, $payload): void {
-                $handler($fulfilled, $payload);
+        if ($listenerError !== null) {
+            $this->loop->queue(static function () use ($listenerError): void {
+                throw $listenerError;
             });
         }
     }

@@ -75,14 +75,16 @@ final class StoreBatchOperations
             return $this->store->deleteMany($keys);
         }
 
-        $success = true;
+        $unique = [];
 
         foreach ($keys as $key) {
-            if (!$this->store->delete($key)) {
-                $success = false;
-            }
+            $unique[$key] = true;
         }
 
-        return $success;
+        foreach (array_keys($unique) as $key) {
+            $this->store->delete($key);
+        }
+
+        return true;
     }
 }

@@ -19,6 +19,7 @@ use Renesans\WebSocket\WebSocketOptions;
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\awaitReadable;
+use function Renesans\Coroutine\awaitWritable;
 
 final class HandshakeIntegrationTest extends WebSocketTestCase
 {
@@ -263,11 +264,16 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
             ['wss://127.0.0.1:1/ws', [], 'TLS'],
             ['http://127.0.0.1:1/ws', [], 'scheme'],
             ['not-a-url', [], 'Invalid'],
+            ['ws://127.0.0.1:1/bad path', [], 'path'],
+            ['ws://127.0.0.1:1/ws?q=bad space', [], 'path'],
+            ['ws://127.0.0.1:1/ws', ['X-Bad' => "a\0b"], 'control'],
+            ['ws://127.0.0.1:1/ws', ['X-Bad' => ' leading'], 'whitespace'],
+            ['ws://127.0.0.1:1/ws', ['X-Bad' => ['ok', 123]], 'string or list'],
         ];
 
         foreach ($cases as [$url, $headers, $messagePart]) {
             $error = $this->assertThrows(HandshakeException::class, function () use ($url, $headers): void {
-                $this->inCoroutine(static fn () => WebSocketClient::connect($url, $headers, null, 0.5));
+                $this->inCoroutine(static fn () => self::connectWithHeaders($url, $headers, 0.5));
             });
             $this->assertStringContainsString($messagePart, $error->getMessage());
         }
@@ -336,6 +342,49 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
     }
 
     #[Test]
+    public function clientRejectsUnrequestedExtensionsHttpVersionAndOversizedHeaders(): void
+    {
+        $this->runRawHandshakeServer(
+            static fn (string $request): string => self::rawUpgradeResponse(
+                $request,
+                extraHeaders: ['Sec-WebSocket-Extensions' => 'permessage-deflate'],
+            ),
+            function (string $address): void {
+                $error = $this->assertThrows(HandshakeException::class, static function () use ($address): void {
+                    WebSocketClient::connect('ws://' . $address . '/ws', [], null, 1.0);
+                });
+                $this->assertStringContainsString('extension', \strtolower($error->getMessage()));
+            },
+        );
+
+        $this->runRawHandshakeServer(
+            static fn (string $request): string => self::rawUpgradeResponse(
+                $request,
+                statusLine: 'HTTP/2.0 101 Switching Protocols',
+            ),
+            function (string $address): void {
+                $error = $this->assertThrows(HandshakeException::class, static function () use ($address): void {
+                    WebSocketClient::connect('ws://' . $address . '/ws', [], null, 1.0);
+                });
+                $this->assertStringContainsString('HTTP/1.1', $error->getMessage());
+            },
+        );
+
+        $this->runRawHandshakeServer(
+            static fn (string $request): string => self::rawUpgradeResponse(
+                $request,
+                extraHeaders: ['X-Pad' => \str_repeat('a', 65_536)],
+            ),
+            function (string $address): void {
+                $error = $this->assertThrows(HandshakeException::class, static function () use ($address): void {
+                    WebSocketClient::connect('ws://' . $address . '/ws', [], null, 1.0);
+                });
+                $this->assertStringContainsString('too large', $error->getMessage());
+            },
+        );
+    }
+
+    #[Test]
     public function clientConnectFailsQuicklyOnRefusedPort(): void
     {
         $temp = @\stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
@@ -350,6 +399,30 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
         });
         $elapsed = (\hrtime(true) - $started) / 1_000_000_000;
         $this->assertLessThan(0.8, $elapsed);
+    }
+
+    #[Test]
+    public function clientHandshakeWithExpiredDeadlineThrowsInsteadOfWaitingForever(): void
+    {
+        $server = @\stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        $this->assertIsResource($server);
+        \stream_set_blocking($server, false);
+        $address = (string) \stream_socket_get_name($server, false);
+
+        try {
+            $this->inCoroutine(function () use ($address): void {
+                $started = \hrtime(true);
+                $error = $this->assertThrows(HandshakeException::class, static function () use ($address): void {
+                    WebSocketClient::connect('ws://' . $address . '/ws', [], null, 0.000_000_001);
+                });
+                $elapsed = (\hrtime(true) - $started) / 1_000_000_000;
+
+                $this->assertStringContainsString('timed out', \strtolower($error->getMessage()));
+                $this->assertLessThan(0.5, $elapsed);
+            });
+        } finally {
+            @\fclose($server);
+        }
     }
 
     #[Test]
@@ -388,6 +461,11 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
         }
     }
 
+    private static function connectWithHeaders(string $url, mixed $headers, float $timeout): void
+    {
+        (new \ReflectionMethod(WebSocketClient::class, 'connect'))->invoke(null, $url, $headers, null, $timeout);
+    }
+
     /**
      * @template T of \Throwable
      * @param class-string<T> $exceptionClass
@@ -404,6 +482,111 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
         }
 
         $this->fail('Expected ' . $exceptionClass);
+    }
+
+    /**
+     * @param callable(string): string $responseFactory
+     * @param callable(string): void $clientCallback
+     */
+    private function runRawHandshakeServer(callable $responseFactory, callable $clientCallback): void
+    {
+        $server = @\stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        $this->assertIsResource($server);
+        \stream_set_blocking($server, false);
+        $address = (string) \stream_socket_get_name($server, false);
+
+        try {
+            $this->inCoroutine(function () use ($server, $address, $responseFactory, $clientCallback): void {
+                $task = async(static function () use ($server, $responseFactory): void {
+                    awaitReadable($server);
+                    $connection = @\stream_socket_accept($server, 0.0);
+
+                    if (!\is_resource($connection)) {
+                        return;
+                    }
+
+                    \stream_set_blocking($connection, false);
+                    $request = '';
+
+                    while (!\str_contains($request, "\r\n\r\n")) {
+                        awaitReadable($connection);
+                        $chunk = @\fread($connection, 8192);
+
+                        if ($chunk === false || $chunk === '') {
+                            if (\feof($connection)) {
+                                break;
+                            }
+
+                            continue;
+                        }
+
+                        $request .= $chunk;
+                    }
+
+                    $response = $responseFactory($request);
+                    $offset = 0;
+                    $total = \strlen($response);
+
+                    while ($offset < $total && \is_resource($connection)) {
+                        $written = @\fwrite($connection, \substr($response, $offset, 65536));
+
+                        if ($written === false) {
+                            break;
+                        }
+
+                        if ($written > 0) {
+                            $offset += $written;
+
+                            continue;
+                        }
+
+                        if (\feof($connection)) {
+                            break;
+                        }
+
+                        awaitWritable($connection);
+                    }
+
+                    if (\is_resource($connection)) {
+                        @\fclose($connection);
+                    }
+                });
+
+                try {
+                    $clientCallback($address);
+                } finally {
+                    await($task);
+                }
+            });
+        } finally {
+            @\fclose($server);
+        }
+    }
+
+    /**
+     * @param array<string, string> $extraHeaders
+     */
+    private static function rawUpgradeResponse(
+        string $request,
+        string $statusLine = 'HTTP/1.1 101 Switching Protocols',
+        array $extraHeaders = [],
+    ): string {
+        $accept = '';
+
+        if (\preg_match('/Sec-WebSocket-Key:\\s*([^\\r\\n]+)/i', $request, $matches) === 1) {
+            $accept = Handshake::acceptKey(\trim($matches[1]));
+        }
+
+        $response = $statusLine . "\r\n"
+            . "Upgrade: websocket\r\n"
+            . "Connection: Upgrade\r\n"
+            . 'Sec-WebSocket-Accept: ' . $accept . "\r\n";
+
+        foreach ($extraHeaders as $name => $value) {
+            $response .= $name . ': ' . $value . "\r\n";
+        }
+
+        return $response . "\r\n";
     }
 
     private static function closeCode(string $payload): int

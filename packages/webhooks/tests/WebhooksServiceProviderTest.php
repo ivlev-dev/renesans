@@ -158,7 +158,7 @@ final class WebhooksServiceProviderTest extends TestCase
                 'webhooks' => [
                     'http_client' => $fake,
                     'clock' => 'test.clock',
-                    'policy' => ['resolve_dns' => false],
+                    'policy' => ['resolve_dns' => false, 'allow_private' => true],
                     'endpoints' => [
                         [
                             'id' => 'ep-config',

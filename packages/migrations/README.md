@@ -1,5 +1,7 @@
 # renesans/migrations
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Миграции базы данных для Renesans: журнал применённых миграций, блокировки, откат, dry-run, сброс/пересоздание схемы, генерация миграций по diff ORM-схемы, сидеры (`Seeder`) и консольные команды.
 
 Пространство имён: `Renesans\Migrations`.
@@ -96,7 +98,7 @@ $rolledBack = $migrator->rollback();
 - [`SeederRegistry`](src/Seeder/SeederRegistry.php) — реестр сидеров (`add(instance|class-string)`, `has()`, `all()`, `resolve()`), поддерживает резолвер (в провайдере — через DI-контейнер).
 - [`SeederRunner`](src/Seeder/SeederRunner.php) — топологический запуск сидеров с учётом `dependencies()`, защитой от циклов, пропуском уже запущенных в этом запуске, логированием `Seeding: <class>` / `Seeded: <class>` и пользовательских `log()`; `run(?array $classes = null, ?callable $logger = null): list<class-string>`.
 - [`OrmSchemaDiffer`](src/OrmSchemaDiffer.php) — `diff(bool $dropExtraColumns = false): array{up: list<string>, down: list<string>, warnings: list<string>}` сравнивает метаданные ORM с БД: создаёт отсутствующие таблицы/колонки, по флагу удаляет лишние колонки, отличия типов и nullability и лишние таблицы отдаёт предупреждениями (авто-ALTER типов не генерируется).
-- [`MigrationLock`](src/MigrationLock.php) / [`MigrationLockInterface`](src/MigrationLockInterface.php) — блокировка миграций: `pg_advisory_lock` в PostgreSQL, `GET_LOCK`/`RELEASE_LOCK` в MySQL, файловая блокировка `flock` в остальных драйверах (каталог по умолчанию `sys_get_temp_dir()`).
+- [`MigrationLock`](src/MigrationLock.php) / [`MigrationLockInterface`](src/MigrationLockInterface.php) — блокировка миграций: `pg_advisory_lock` в PostgreSQL, `GET_LOCK`/`RELEASE_LOCK` в MySQL, файловая блокировка `flock` в остальных драйверах (каталог по умолчанию `sys_get_temp_dir()`). Для `ConnectionPool` сессионная блокировка удерживается на закреплённом через `pin()` соединении до `release()`, включая миграционные запросы, и освобождается при ошибке/исключении.
 
 ## Команды
 

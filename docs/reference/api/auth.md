@@ -101,6 +101,10 @@ _Публичных членов, объявленных в этом типе, �
 
 **final readonly class** · namespace `Renesans\Auth`
 
+**Cases / Constants**
+
+- `public const int DEFAULT_TTL = 2592000`
+
 **Properties**
 
 - `public readonly ?int $defaultTtl`
@@ -110,7 +114,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $prefix = 'rnsp_', ?int $defaultTtl = null, int $selectorBytes = 16, int $tokenBytes = 32)`
+- `public function __construct(string $prefix = 'rnsp_', ?int $defaultTtl = self::DEFAULT_TTL, int $selectorBytes = 16, int $tokenBytes = 32)`
 
 ## `Renesans\Auth\ApiTokenStoreInterface`
 
@@ -225,10 +229,10 @@ _Публичных членов, объявленных в этом типе, �
 - `public function gc(int $now): int`
 - `public function now(): int`
 - `public function options(): Renesans\Auth\EmailVerificationOptions`
-- `public function request(string $userId): Renesans\Auth\EmailVerificationResult`
+- `public function request(string $userId, ?string $email = null): Renesans\Auth\EmailVerificationResult`
 - `public function revokeForUser(string $userId): void`
 - `public function validateToken(string $plainToken): ?string`
-- `public function verify(string $plainToken): ?Renesans\Auth\Contracts\UserInterface`
+- `public function verify(string $plainToken, ?string $expectedEmail = null): ?Renesans\Auth\Contracts\UserInterface`
 
 ## `Renesans\Auth\EmailVerificationOptions`
 
@@ -278,6 +282,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Properties**
 
+- `public readonly ?string $email`
 - `public readonly int $createdAt`
 - `public readonly int $expiresAt`
 - `public readonly string $tokenHash`
@@ -285,7 +290,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $userId, string $tokenHash, int $expiresAt, int $createdAt = 0)`
+- `public function __construct(string $userId, string $tokenHash, int $expiresAt, int $createdAt = 0, ?string $email = null)`
 - `public function isExpired(int $now): bool`
 
 ## `Renesans\Auth\GenericUser`
@@ -483,7 +488,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Auth\PasswordResetStoreInterface $store, Renesans\Auth\UserProviderInterface $provider, Renesans\Password\PasswordHasher $hasher, ?Renesans\Password\PasswordPolicy $policy = null, Renesans\Auth\PasswordResetOptions $options = new \Renesans\Auth\PasswordResetOptions(...), ?Closure $clock = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
+- `public function __construct(Renesans\Auth\PasswordResetStoreInterface $store, Renesans\Auth\UserProviderInterface $provider, Renesans\Password\PasswordHasher $hasher, ?Renesans\Password\PasswordPolicy $policy = null, Renesans\Auth\PasswordResetOptions $options = new \Renesans\Auth\PasswordResetOptions(...), ?Closure $clock = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null, callable|array|null $revokers = null)`
+- `public function addRevoker(callable $revoker): void`
 - `public function gc(int $now): int`
 - `public function now(): int`
 - `public function options(): Renesans\Auth\PasswordResetOptions`
@@ -558,7 +564,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:auth:api-token:', ?Closure $clock = null)`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:auth:api-token:', ?Closure $clock = null, int $touchIntervalSeconds = 60)`
 - `public function count(): int`
 - `public function findById(string $id): ?Renesans\Auth\ApiToken`
 - `public function findBySelector(string $selector): ?Renesans\Auth\ApiToken`

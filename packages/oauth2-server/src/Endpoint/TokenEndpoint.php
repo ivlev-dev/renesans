@@ -51,6 +51,8 @@ final class TokenEndpoint implements RequestHandlerInterface
 
     private readonly DpopProofVerifier $dpopVerifier;
 
+    private ?DeviceAuthorizationService $deviceService = null;
+
     public function __construct(
         ClientStoreInterface $clients,
         private readonly AuthorizationCodeStoreInterface $codes,
@@ -64,7 +66,7 @@ final class TokenEndpoint implements RequestHandlerInterface
         $this->allowedScopes = $this->options->allowedScopes !== null
             ? ScopeSet::fromArray($this->options->allowedScopes)
             : null;
-        $this->authenticator = new ClientAuthenticator($clients);
+        $this->authenticator = new ClientAuthenticator($clients, $this->options->clientSecretPepper);
         $this->tokens = new TokenService($accessTokens, $refreshTokens, $this->options);
         $replay = $dpopReplay ?? new InMemoryDpopReplayStore(fn (): int => $this->options->now());
         $this->dpopVerifier = new DpopProofVerifier(
@@ -128,6 +130,8 @@ final class TokenEndpoint implements RequestHandlerInterface
         }
 
         if ($code->isUsed()) {
+            $this->tokens->revokeFamily($codeHash);
+
             throw new InvalidGrantException('Authorization code has already been used');
         }
 
@@ -172,6 +176,8 @@ final class TokenEndpoint implements RequestHandlerInterface
         $consumed = $this->codes->consume($codeHash);
 
         if ($consumed === null) {
+            $this->tokens->revokeFamily($codeHash);
+
             throw new InvalidGrantException('Invalid authorization code');
         }
 
@@ -182,7 +188,9 @@ final class TokenEndpoint implements RequestHandlerInterface
                 $client->clientId,
                 $consumed->userId,
                 $consumed->scopes,
+                familyId: $codeHash,
                 dpopJkt: $dpopJkt,
+                authTime: $consumed->authTime,
             );
         }
 
@@ -190,14 +198,14 @@ final class TokenEndpoint implements RequestHandlerInterface
             $client->clientId,
             $consumed->userId,
             $consumed->scopes,
-            $issuedRefresh?->token->familyId,
+            $codeHash,
             $dpopJkt,
         );
 
         $idToken = $this->tokens->issueIdTokenForAuthorizationCode(
             $consumed,
             $issuedAccess->value,
-            ['dpopJkt' => $dpopJkt],
+            ['dpopJkt' => $dpopJkt, 'code' => $rawCode],
         );
 
         return $this->tokenResponse($issuedAccess, $consumed->scopes, $issuedRefresh, $idToken);
@@ -270,6 +278,7 @@ final class TokenEndpoint implements RequestHandlerInterface
                 $token->familyId,
                 $token->tokenHash,
                 $boundJkt,
+                $token->authTime ?? $token->createdAt,
             );
 
             $issuedAccess = $this->tokens->issueAccessToken(
@@ -306,7 +315,7 @@ final class TokenEndpoint implements RequestHandlerInterface
         $allowed = $this->clientScopes($client);
         $scopes = array_key_exists('scope', $params)
             ? $this->parseScope($params['scope'], $client, $allowed)
-            : $allowed;
+            : $this->defaultScopes($allowed);
 
         $issuedAccess = $this->tokens->issueAccessToken($client->clientId, null, $scopes, null, $dpopJkt);
 
@@ -332,7 +341,7 @@ final class TokenEndpoint implements RequestHandlerInterface
             throw new InvalidRequestException('Missing device_code');
         }
 
-        $service = new DeviceAuthorizationService($this->deviceCodes, $this->options);
+        $service = $this->deviceService ??= new DeviceAuthorizationService($this->deviceCodes, $this->options);
         $authorization = $service->poll($client, $rawDeviceCode);
         $consumed = $service->consumeApproved($authorization);
         $userId = $consumed->userId();
@@ -350,6 +359,7 @@ final class TokenEndpoint implements RequestHandlerInterface
                 $userId,
                 $scopes,
                 dpopJkt: $dpopJkt,
+                authTime: $this->options->now(),
             );
         }
 
@@ -383,6 +393,15 @@ final class TokenEndpoint implements RequestHandlerInterface
         }
 
         return $requested;
+    }
+
+    private function defaultScopes(ScopeSet $allowed): ScopeSet
+    {
+        if ($this->options->defaultScopes === []) {
+            return new ScopeSet();
+        }
+
+        return ScopeSet::fromArray($this->options->defaultScopes)->intersect($allowed);
     }
 
     private function clientScopes(Client $client): ScopeSet

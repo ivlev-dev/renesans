@@ -13,6 +13,11 @@
         "renesans/http-message": "^0.1.0",
         "renesans/http2": "^0.1.0"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/http-server": "^0.1.0",
+        "renesans/server": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Http\\Client\\": "src/"

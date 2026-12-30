@@ -40,6 +40,7 @@ final readonly class OpenApiValidationOptions
         public int $statusCode = 400,
         ?callable $failureHandler = null,
         public ?string $compiledCacheDirectory = null,
+        public bool $allowUndocumentedRoutes = false,
     ) {
         $normalizedMode = strtolower(trim($mode));
 
@@ -98,6 +99,8 @@ final readonly class OpenApiValidationOptions
             'failure_handler' => 'failureHandler',
             'compiledCacheDirectory' => 'compiledCacheDirectory',
             'compiled_cache_directory' => 'compiledCacheDirectory',
+            'allowUndocumentedRoutes' => 'allowUndocumentedRoutes',
+            'allow_undocumented_routes' => 'allowUndocumentedRoutes',
         ];
 
         $values = [];
@@ -117,8 +120,9 @@ final readonly class OpenApiValidationOptions
         $statusCode = $values['statusCode'] ?? 400;
         $failureHandler = $values['failureHandler'] ?? null;
         $cacheDirectory = $values['compiledCacheDirectory'] ?? null;
+        $allowUndocumentedRoutes = $values['allowUndocumentedRoutes'] ?? false;
 
-        if (!is_string($mode) || !is_bool($validateResponse) || !is_int($statusCode)) {
+        if (!is_string($mode) || !is_bool($validateResponse) || !is_int($statusCode) || !is_bool($allowUndocumentedRoutes)) {
             throw new InvalidArgumentException('Invalid OpenAPI validation mode/validateResponse/statusCode option');
         }
 
@@ -150,6 +154,7 @@ final readonly class OpenApiValidationOptions
             statusCode: $statusCode,
             failureHandler: $handler,
             compiledCacheDirectory: $cacheDirectory,
+            allowUndocumentedRoutes: $allowUndocumentedRoutes,
         );
     }
 }

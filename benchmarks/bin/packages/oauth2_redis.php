@@ -77,43 +77,20 @@ $clock = static function () use (&$now): int {
     return $now;
 };
 
-$future = async(static function () use ($client, $prefix, $clock, $now, $budget, $warmup, $emit): void {
-    $runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit): void {
+$future = async(static function () use ($client, $prefix, $clock, $now, $budget, $warmup, $emit, $quick): void {
+    $runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit, $quick): void {
         try {
-            for ($i = 0; $i < $warmup; $i++) {
-                $operation($i);
-            }
-
-            $ops = 0;
-            $elapsedNs = 0;
-            $chunk = 16;
-            $index = 0;
-            $targetNs = (int) ($budget * 1_000_000_000);
-
-            while ($elapsedNs < $targetNs) {
-                $start = hrtime(true);
-
-                for ($i = 0; $i < $chunk; $i++) {
-                    $operation($index++);
-                }
-
-                $elapsedNs += hrtime(true) - $start;
-                $ops += $chunk;
-                $chunk = min($chunk * 2, 1024);
-            }
-
-            $seconds = $elapsedNs / 1_000_000_000;
             $emit([
                 'benchmark' => $name,
                 'package' => $package,
-                'ops' => $ops,
-                'seconds' => $seconds,
-                'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-                'rtt_avg_ms' => $seconds > 0.0 ? ($seconds * 1000) / $ops : null,
-                'rtt_p99_ms' => null,
-                'memory_peak_bytes' => memory_get_peak_usage(true),
                 'notes' => $notes,
-            ]);
+            ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+                'mode' => $quick ? 'quick' : 'full',
+                'budget' => $budget,
+                'warmup' => $warmup,
+                'chunk' => 16,
+                'max_chunk' => 1024,
+            ]));
         } catch (Throwable $error) {
             $emit([
                 'benchmark' => $name,
@@ -219,19 +196,20 @@ $future = async(static function () use ($client, $prefix, $clock, $now, $budget,
         $accessStore->revokeByHash($revokeAccess->tokenHash);
     });
 
-    $familyAccess = new AccessToken(
-        tokenHash: TokenGenerator::hash('bench-access-family'),
-        clientId: 'web-app',
-        userId: 'user-1',
-        scopes: $scopes,
-        expiresAt: $now + 3600,
-        createdAt: $now,
-        familyId: 'bench-family-revoke',
-    );
-
-    $runBench('redis_access_token_store_revoke_family', 'oauth2-server', 'RedisAccessTokenStore::save + revokeFamily (family index Lua)', static function () use ($accessStore, $familyAccess): void {
-        $accessStore->save($familyAccess);
-        $accessStore->revokeFamily('bench-family-revoke');
+    $runBench('redis_access_token_store_revoke_family', 'oauth2-server', 'RedisAccessTokenStore::save + revokeFamily (family index Lua)', static function () use ($accessStore, $scopes, $now): void {
+        static $sequence = 0;
+        $sequence++;
+        $familyId = 'bench-access-family-' . $sequence;
+        $accessStore->save(new AccessToken(
+            tokenHash: TokenGenerator::hash($familyId),
+            clientId: 'web-app',
+            userId: 'user-1',
+            scopes: $scopes,
+            expiresAt: $now + 3600,
+            createdAt: $now,
+            familyId: $familyId,
+        ));
+        $accessStore->revokeFamily($familyId);
     });
 
     $refreshStore = new RedisRefreshTokenStore($client, $prefixes['refresh'], $clock);
@@ -283,22 +261,23 @@ $future = async(static function () use ($client, $prefix, $clock, $now, $budget,
         $refreshStore->revokeByHash($rotateOldHash);
     });
 
-    $familyRefresh = new RefreshToken(
-        tokenHash: TokenGenerator::hash('bench-refresh-family'),
-        clientId: 'web-app',
-        userId: 'user-1',
-        scopes: $scopes,
-        expiresAt: $now + 3600,
-        createdAt: $now,
-        familyId: 'bench-refresh-family-revoke',
-    );
-
-    $runBench('redis_refresh_token_store_revoke_family', 'oauth2-server', 'RedisRefreshTokenStore::save + revokeFamily (family index Lua)', static function () use ($refreshStore, $familyRefresh): void {
-        $refreshStore->save($familyRefresh);
-        $refreshStore->revokeFamily('bench-refresh-family-revoke');
+    $runBench('redis_refresh_token_store_revoke_family', 'oauth2-server', 'RedisRefreshTokenStore::save + revokeFamily (family index Lua)', static function () use ($refreshStore, $scopes, $now): void {
+        static $sequence = 0;
+        $sequence++;
+        $familyId = 'bench-refresh-family-' . $sequence;
+        $refreshStore->save(new RefreshToken(
+            tokenHash: TokenGenerator::hash($familyId),
+            clientId: 'web-app',
+            userId: 'user-1',
+            scopes: $scopes,
+            expiresAt: $now + 3600,
+            createdAt: $now,
+            familyId: $familyId,
+        ));
+        $refreshStore->revokeFamily($familyId);
     });
 
-    $stateStore = new RedisAuthorizationStateStore($client, $prefixes['client_state'], $clock);
+    $stateStore = new RedisAuthorizationStateStore($client, $prefixes['client_state'], $clock, allowPlaintext: true);
     $authorizationState = new AuthorizationState(
         'bench-state',
         'verifier-1',
@@ -318,7 +297,7 @@ $future = async(static function () use ($client, $prefix, $clock, $now, $budget,
         $stateStore->consume('bench-state', $now + 1);
     });
 
-    $tokenStore = new RedisTokenStore($client, $prefixes['client_token'], $clock);
+    $tokenStore = new RedisTokenStore($client, $prefixes['client_token'], $clock, allowPlaintext: true);
     $clientToken = new OAuth2Token(
         'access-1',
         'Bearer',
@@ -333,7 +312,7 @@ $future = async(static function () use ($client, $prefix, $clock, $now, $budget,
         $tokenStore->get();
     });
 
-    $oidcStateStore = new RedisOidcAuthorizationStateStore($client, $prefixes['oidc_state'], $clock);
+    $oidcStateStore = new RedisOidcAuthorizationStateStore($client, $prefixes['oidc_state'], $clock, allowPlaintext: true);
     $oidcState = new OidcAuthorizationState(
         state: 'bench-oidc-state',
         codeVerifier: 'verifier-1',

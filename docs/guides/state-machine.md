@@ -1,6 +1,6 @@
 # Машина состояний
 
-Пакет: [`renesans/state-machine`](../../packages/state-machine/README.md). Пространство имён
+Пакет: [`renesans/state-machine`](https://github.com/ivlev-dev/renesans/blob/main/packages/state-machine/README.md). Пространство имён
 `Renesans\StateMachine`. Графовая событийная машина с корутиновыми guard/action/onEnter/onExit,
 приоритетами переходов, очередью событий и экспортом в Mermaid/DOT.
 

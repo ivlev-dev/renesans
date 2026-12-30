@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Observability\AccessLog`, `Renesans\Observability\Dev`, `Renesans\Observability\Exception`, `Renesans\Observability\Health`, `Renesans\Observability\Instrumentation`, `Renesans\Observability\Metrics`, `Renesans\Observability\Otlp`, `Renesans\Observability\Tracing`. Публичных типов: 55.
+Namespace: `Renesans\Observability\AccessLog`, `Renesans\Observability\Dev`, `Renesans\Observability\Exception`, `Renesans\Observability\Health`, `Renesans\Observability\Instrumentation`, `Renesans\Observability\Metrics`, `Renesans\Observability\Otlp`, `Renesans\Observability\Security`, `Renesans\Observability\Tracing`. Публичных типов: 58.
 
 ## `Renesans\Observability\AccessLog\AccessLogFormat`
 
@@ -270,11 +270,16 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Observability\Health`
 
+**Cases / Constants**
+
+- `public const float DEFAULT_TIMEOUT_SECONDS = 5.0`
+
 **Methods**
 
+- `public function __construct(?float $defaultTimeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS)`
 - `public function checks(): array`
 - `public function register(Renesans\Observability\Health\HealthCheckInterface $check): Renesans\Observability\Health\HealthRegistry`
-- `public function runAll(): Renesans\Observability\Health\HealthReport`
+- `public function runAll(?float $timeoutSeconds = null): Renesans\Observability\Health\HealthReport`
 
 ## `Renesans\Observability\Health\HealthReport`
 
@@ -318,6 +323,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function __construct(?Renesans\Observability\Security\EndpointAccessPolicy $accessPolicy = null)`
 - `public function __invoke(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
@@ -329,7 +335,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Observability\Health\HealthRegistry $registry, bool $includeMessages = false, bool $includeDetails = false)`
+- `public function __construct(Renesans\Observability\Health\HealthRegistry $registry, bool $includeMessages = false, bool $includeDetails = false, ?Renesans\Observability\Security\EndpointAccessPolicy $accessPolicy = null)`
 - `public function __invoke(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
@@ -370,7 +376,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Observability\Instrumentation`
 
-- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`
+- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`, `Renesans\Queue\QueueLeaseRenewalInterface`
 
 **Methods**
 
@@ -383,6 +389,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function purgeFailed(string $queue): int`
 - `public function push(Renesans\Queue\QueueMessage $message): string`
 - `public function release(Renesans\Queue\QueueMessage $message, int $delaySeconds, int $now): void`
+- `public function renew(Renesans\Queue\QueueMessage $message, int $now, int $visibilityTimeout): int`
 - `public function reserve(string $queue, int $now, int $visibilityTimeout): ?Renesans\Queue\ReservedJob`
 - `public function retryFailed(string $queue, ?string $id = null): int`
 - `public function size(string $queue): int`
@@ -479,7 +486,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Observability\Metrics\MetricsRegistry $registry)`
+- `public function __construct(Renesans\Observability\Metrics\MetricsRegistry $registry, ?Renesans\Observability\Security\EndpointAccessPolicy $accessPolicy = null)`
 - `public function __invoke(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
@@ -544,7 +551,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Observability\Metrics\MetricsRegistry $registry)`
+- `public function __construct(Renesans\Observability\Metrics\MetricsRegistry $registry, ?Renesans\Observability\Security\EndpointAccessPolicy $accessPolicy = null)`
 - `public function __invoke(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
@@ -571,6 +578,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?string $scopeVersion`
 - `public readonly array $headers`
 - `public readonly array $resourceAttributes`
+- `public readonly bool $allowInsecureHttp`
 - `public readonly float $timeout`
 - `public readonly string $endpoint`
 - `public readonly string $scopeName`
@@ -578,7 +586,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $endpoint = 'http://localhost:4318', array $headers = [], float $timeout = 5.0, string $serviceName = 'renesans', array $resourceAttributes = [], string $scopeName = 'renesans', ?string $scopeVersion = null)`
+- `public function __construct(string $endpoint = 'http://localhost:4318', array $headers = [], float $timeout = 5.0, string $serviceName = 'renesans', array $resourceAttributes = [], string $scopeName = 'renesans', ?string $scopeVersion = null, bool $allowInsecureHttp = false)`
+- `public function __debugInfo(): array`
 - `public function tracesEndpoint(): string`
 
 ## `Renesans\Observability\Otlp\OtlpSpanExporter`
@@ -589,7 +598,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Observability\Otlp\OtlpExporter $exporter, int $batchSize = 64, int $maxQueueSize = 2048)`
+- `public function __construct(Renesans\Observability\Otlp\OtlpExporter $exporter, int $batchSize = 64, int $maxQueueSize = 2048, int $maxRetries = 3, float $retryBaseDelaySeconds = 0.05)`
 - `public function flush(): bool`
 - `public function forceFlush(): bool`
 - `public function getBatchSize(): int`
@@ -598,6 +607,56 @@ _Публичных членов, объявленных в этом типе, �
 - `public function getExporter(): Renesans\Observability\Otlp\OtlpExporter`
 - `public function onEnd(Renesans\Observability\Tracing\Span $span): void`
 - `public function shutdown(): void`
+
+## `Renesans\Observability\Security\EndpointAccessMiddleware`
+
+**final class** · namespace `Renesans\Observability\Security`
+
+- Реализует: `Psr\Http\Server\MiddlewareInterface`
+
+**Methods**
+
+- `public function __construct(Renesans\Observability\Security\EndpointAccessPolicy $policy)`
+- `public function getPolicy(): Renesans\Observability\Security\EndpointAccessPolicy`
+- `public function process(Psr\Http\Message\ServerRequestInterface $request, Psr\Http\Server\RequestHandlerInterface $handler): Psr\Http\Message\ResponseInterface`
+
+## `Renesans\Observability\Security\EndpointAccessOptions`
+
+**final readonly class** · namespace `Renesans\Observability\Security`
+
+**Cases / Constants**
+
+- `public const array DEFAULT_PROTECTED_PATHS = [0 => '/metrics', 1 => '/health', 2 => '/health/live', 3 => '/health/ready']`
+
+**Properties**
+
+- `public readonly ?string $basicPassword`
+- `public readonly ?string $basicUsername`
+- `public readonly ?string $bearerToken`
+- `public readonly array $ipAllowlist`
+- `public readonly array $protectedPaths`
+- `public readonly array $publicPaths`
+- `public readonly array $trustedProxies`
+- `public readonly bool $public`
+
+**Methods**
+
+- `public function __construct(bool $public = false, array $publicPaths = [], array $protectedPaths = self::DEFAULT_PROTECTED_PATHS, ?string $bearerToken = null, ?string $basicUsername = null, ?string $basicPassword = null, array $ipAllowlist = [], array $trustedProxies = [])`
+- `public function __debugInfo(): array`
+- `public function hasCredentials(): bool`
+- `public function hasIpAllowlist(): bool`
+
+## `Renesans\Observability\Security\EndpointAccessPolicy`
+
+**final class** · namespace `Renesans\Observability\Security`
+
+**Methods**
+
+- `public function __construct(Renesans\Observability\Security\EndpointAccessOptions $options)`
+- `public function allows(Psr\Http\Message\ServerRequestInterface $request, bool $pathAware = true): bool`
+- `public function enforce(Psr\Http\Message\ServerRequestInterface $request, bool $pathAware = true): ?Psr\Http\Message\ResponseInterface`
+- `public function isProtectedPath(string $path): bool`
+- `public function options(): Renesans\Observability\Security\EndpointAccessOptions`
 
 ## `Renesans\Observability\Tracing\AlwaysOffSampler`
 

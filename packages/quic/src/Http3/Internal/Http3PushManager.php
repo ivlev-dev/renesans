@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Http3\Internal;
 
+use Renesans\Quic\Http3\Http3ErrorCode;
 use Renesans\Quic\Http3\Http3Exception;
 use Renesans\Quic\Http3\Http3Priority;
 use Renesans\Quic\Http3\Http3Push;
@@ -15,6 +16,9 @@ use Renesans\Quic\Http3\Http3Push;
  */
 final class Http3PushManager
 {
+    private const int MAX_PENDING_PUSH_STREAMS = 256;
+    private const int MAX_PENDING_PUSH_BYTES = 1_048_576;
+
     /** @var array<int, Http3Push> Push ID => push state. */
     private array $pushes = [];
 
@@ -245,27 +249,9 @@ final class Http3PushManager
             throw new Http3Exception('Duplicate HTTP/3 push ID');
         }
 
-        $pseudo = [];
-        $regular = [];
-
-        foreach ($headers as $pair) {
-            if (\str_starts_with($pair[0], ':')) {
-                $pseudo[$pair[0]] = $pair[1];
-            } else {
-                $regular[] = $pair;
-            }
-        }
-
-        if (isset($pseudo[':status'])) {
-            throw new Http3Exception('HTTP/3 PUSH_PROMISE must not contain :status');
-        }
-
-        foreach ([':method', ':scheme', ':authority', ':path'] as $required) {
-            if (!isset($pseudo[$required])) {
-                throw new Http3Exception('Missing HTTP/3 PUSH_PROMISE pseudo-header: ' . $required);
-            }
-        }
-
+        $validated = Http3HeaderValidator::validatePushPromiseHeaders($headers, $requestStreamId);
+        $pseudo = $validated['pseudo'];
+        $regular = $validated['regular'];
         $priority = Http3HeaderSupport::priorityFromPairs($regular) ?? Http3Priority::default();
 
         if ($this->nextPushId <= $pushId) {
@@ -306,16 +292,27 @@ final class Http3PushManager
 
     public function bufferPendingPushStream(int $streamId, int $pushId, string $data, bool $fin): void
     {
-        $pending = $this->pendingPushStreams[$pushId] ?? [
+        $existing = $this->pendingPushStreams[$pushId] ?? null;
+
+        if ($existing !== null && $existing['streamId'] !== $streamId) {
+            throw new Http3Exception('Push ID used by multiple HTTP/3 push streams', 0, null, Http3ErrorCode::H3_ID_ERROR);
+        }
+
+        if ($existing === null && \count($this->pendingPushStreams) >= self::MAX_PENDING_PUSH_STREAMS) {
+            throw new Http3Exception('Too many pending HTTP/3 push streams', 0, null, Http3ErrorCode::H3_EXCESSIVE_LOAD);
+        }
+
+        $currentBytes = $existing === null ? 0 : \strlen($existing['data']);
+
+        if ($currentBytes + \strlen($data) > self::MAX_PENDING_PUSH_BYTES) {
+            throw new Http3Exception('Pending HTTP/3 push stream buffer limit exceeded', 0, null, Http3ErrorCode::H3_EXCESSIVE_LOAD);
+        }
+
+        $pending = $existing ?? [
             'streamId' => $streamId,
             'data' => '',
             'fin' => false,
         ];
-
-        if ($pending['streamId'] !== $streamId) {
-            throw new Http3Exception('Push ID used by multiple HTTP/3 push streams');
-        }
-
         $pending['data'] .= $data;
         $pending['fin'] = $pending['fin'] || $fin;
         $this->pendingPushStreams[$pushId] = $pending;
@@ -352,25 +349,28 @@ final class Http3PushManager
             return;
         }
 
-        $pseudo = [];
-        $regular = [];
+        $streamId = $push->streamId ?? $push->requestStreamId;
 
-        foreach ($headers as $pair) {
-            if (\str_starts_with($pair[0], ':')) {
-                $pseudo[$pair[0]] = $pair[1];
-            } else {
-                $regular[] = $pair;
-            }
+        if ($push->headersReceived) {
+            Http3HeaderValidator::validateTrailers($headers, $streamId);
+            $push->trailers = $headers;
+
+            return;
         }
 
-        $status = isset($pseudo[':status']) ? (int) $pseudo[':status'] : 0;
+        $validated = Http3HeaderValidator::validateResponseHeaders($headers, $streamId);
+        $status = (int) ($validated['pseudo'][':status'] ?? '0');
 
-        if ($status < 100) {
-            throw new Http3Exception('HTTP/3 push response has no valid :status');
+        if ($status < 200) {
+            if ($status < 100 || $status === 101) {
+                throw new Http3Exception('HTTP/3 push response has no valid :status', 0, null, Http3ErrorCode::H3_MESSAGE_ERROR, $streamId);
+            }
+
+            return;
         }
 
         $push->status = $status;
-        $push->responseHeaders = $regular;
+        $push->responseHeaders = $validated['regular'];
         $push->headersReceived = true;
 
         foreach ($this->pushCallbacks as $callback) {

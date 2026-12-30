@@ -18,6 +18,8 @@ use WeakReference;
  */
 final class CollectionLoader
 {
+    private const QUERY_CHUNK_SIZE = 500;
+
     /** @var array<string, array{metadata: ClassMetadata, association: AssociationMetadata, owners: array<string, array{owner: WeakReference<object>, collection: WeakReference<PersistentCollection>}>}> */
     private array $pendingCollections = [];
 
@@ -268,37 +270,29 @@ final class CollectionLoader
         }
 
         if ($uniqueParams !== []) {
-            $placeholders = implode(', ', array_fill(0, count($uniqueParams), '?'));
-            $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
-                . ' WHERE ' . SqlHelper::quoteColumn($owningAssociation->columnName, $driver)
-                . ' IN (' . $placeholders . ')';
+            $softColumn = $targetMetadata->getSoftDeleteColumnName();
+            $orderSql = $this->buildOrderBySql($metadata, $association, $targetMetadata, $driver, '');
 
-            if ($association->orderBy !== []) {
-                $orderParts = [];
+            foreach (array_chunk($uniqueParams, self::QUERY_CHUNK_SIZE, true) as $chunk) {
+                $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+                $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
+                    . ' WHERE ' . SqlHelper::quoteColumn($owningAssociation->columnName, $driver)
+                    . ' IN (' . $placeholders . ')';
 
-                foreach ($association->orderBy as $field => $direction) {
-                    $column = $targetMetadata->getColumnName($field);
-
-                    if ($column === null) {
-                        throw new OrmException(
-                            "Unknown orderBy field '{$field}' on association '{$metadata->className}::{$association->propertyName}'",
-                        );
-                    }
-
-                    $orderParts[] = SqlHelper::quoteColumn($column, $driver) . ' ' . $direction;
+                if ($softColumn !== null) {
+                    $sql .= ' AND ' . SqlHelper::quoteColumn($softColumn, $driver) . ' IS NULL';
                 }
 
-                $sql .= ' ORDER BY ' . implode(', ', $orderParts);
-            }
+                $sql .= $orderSql;
+                $rows = $this->entityManager->getConnection()->query($sql, array_values($chunk))->rows();
 
-            $rows = $this->entityManager->getConnection()->query($sql, array_values($uniqueParams))->rows();
+                foreach ($rows as $row) {
+                    $fkRaw = $row[$owningAssociation->columnName] ?? null;
+                    $fkKey = AssociationKey::associationParameterKey($fkRaw);
 
-            foreach ($rows as $row) {
-                $fkRaw = $row[$owningAssociation->columnName] ?? null;
-                $fkKey = AssociationKey::associationParameterKey($fkRaw);
-
-                foreach ($ownerKeysByParam[$fkKey] ?? [] as $ownerKey) {
-                    $rowsByOwner[$ownerKey][] = $row;
+                    foreach ($ownerKeysByParam[$fkKey] ?? [] as $ownerKey) {
+                        $rowsByOwner[$ownerKey][] = $row;
+                    }
                 }
             }
         }
@@ -371,22 +365,33 @@ final class CollectionLoader
 
             $driver = $this->entityManager->driverName();
             $ownerKeyAlias = '__renesans_owner_key__';
-            $placeholders = implode(', ', array_fill(0, count($uniqueParams), '?'));
-            $sql = 'SELECT t.*, jt.' . SqlHelper::quoteColumn($ownerJoinColumn, $driver)
-                . ' AS ' . SqlHelper::quoteColumn($ownerKeyAlias, $driver)
-                . ' FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver) . ' t'
-                . ' INNER JOIN ' . SqlHelper::quoteTable($association->joinTable, $driver) . ' jt'
-                . ' ON jt.' . SqlHelper::quoteColumn($targetJoinColumn, $driver) . ' = t.' . SqlHelper::quoteColumn($targetIdColumn, $driver)
-                . ' WHERE jt.' . SqlHelper::quoteColumn($ownerJoinColumn, $driver) . ' IN (' . $placeholders . ')';
-            $rows = $this->entityManager->getConnection()->query($sql, array_values($uniqueParams))->rows();
+            $softColumn = $targetMetadata->getSoftDeleteColumnName();
+            $orderSql = $this->buildOrderBySql($metadata, $association, $targetMetadata, $driver, 't.');
 
-            foreach ($rows as $row) {
-                $ownerRaw = $row[$ownerKeyAlias] ?? null;
-                unset($row[$ownerKeyAlias]);
-                $paramKey = AssociationKey::associationParameterKey($ownerRaw);
+            foreach (array_chunk($uniqueParams, self::QUERY_CHUNK_SIZE, true) as $chunk) {
+                $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+                $sql = 'SELECT t.*, jt.' . SqlHelper::quoteColumn($ownerJoinColumn, $driver)
+                    . ' AS ' . SqlHelper::quoteColumn($ownerKeyAlias, $driver)
+                    . ' FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver) . ' t'
+                    . ' INNER JOIN ' . SqlHelper::quoteTable($association->joinTable, $driver) . ' jt'
+                    . ' ON jt.' . SqlHelper::quoteColumn($targetJoinColumn, $driver) . ' = t.' . SqlHelper::quoteColumn($targetIdColumn, $driver)
+                    . ' WHERE jt.' . SqlHelper::quoteColumn($ownerJoinColumn, $driver) . ' IN (' . $placeholders . ')';
 
-                foreach ($ownerKeysByParam[$paramKey] ?? [] as $ownerKey) {
-                    $rowsByOwner[$ownerKey][] = $row;
+                if ($softColumn !== null) {
+                    $sql .= ' AND t.' . SqlHelper::quoteColumn($softColumn, $driver) . ' IS NULL';
+                }
+
+                $sql .= $orderSql;
+                $rows = $this->entityManager->getConnection()->query($sql, array_values($chunk))->rows();
+
+                foreach ($rows as $row) {
+                    $ownerRaw = $row[$ownerKeyAlias] ?? null;
+                    unset($row[$ownerKeyAlias]);
+                    $paramKey = AssociationKey::associationParameterKey($ownerRaw);
+
+                    foreach ($ownerKeysByParam[$paramKey] ?? [] as $ownerKey) {
+                        $rowsByOwner[$ownerKey][] = $row;
+                    }
                 }
             }
         }
@@ -400,6 +405,34 @@ final class CollectionLoader
 
             $entry['collection']->initializeWith($items);
         }
+    }
+
+    private function buildOrderBySql(
+        ClassMetadata $metadata,
+        AssociationMetadata $association,
+        ClassMetadata $targetMetadata,
+        string $driver,
+        string $tablePrefix,
+    ): string {
+        if ($association->orderBy === []) {
+            return '';
+        }
+
+        $orderParts = [];
+
+        foreach ($association->orderBy as $field => $direction) {
+            $column = $targetMetadata->getColumnName($field);
+
+            if ($column === null) {
+                throw new OrmException(
+                    "Unknown orderBy field '{$field}' on association '{$metadata->className}::{$association->propertyName}'",
+                );
+            }
+
+            $orderParts[] = $tablePrefix . SqlHelper::quoteColumn($column, $driver) . ' ' . $direction;
+        }
+
+        return ' ORDER BY ' . implode(', ', $orderParts);
     }
 
     public function createCollection(

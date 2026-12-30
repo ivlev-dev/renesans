@@ -1,6 +1,6 @@
 # Переводы, каталоги и локализация
 
-Пакет: [`renesans/translation`](../../packages/translation/README.md). Пространство имён
+Пакет: [`renesans/translation`](https://github.com/ivlev-dev/renesans/blob/main/packages/translation/README.md). Пространство имён
 `Renesans\Translation`.
 
 ## Быстрый старт

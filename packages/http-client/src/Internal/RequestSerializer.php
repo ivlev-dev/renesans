@@ -11,8 +11,6 @@ use Renesans\Http\Message\Request;
 
 final class RequestSerializer
 {
-    private const string TOKEN_CHARS = "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
     private const array BODY_METHODS = ['POST' => true, 'PUT' => true, 'PATCH' => true];
 
     public static function readBody(RequestInterface $request): string
@@ -42,6 +40,9 @@ final class RequestSerializer
         return new SerializedRequest($serialized->data . $body, $serialized->closeRequested);
     }
 
+    /**
+     * @param list<string> $suppressedHeaders
+     */
     public static function buildHead(
         RequestInterface $request,
         HttpClientOptions $options,
@@ -51,10 +52,11 @@ final class RequestSerializer
         ?string $upgradeHeader = null,
         ?string $http2Settings = null,
         ?Origin $origin = null,
+        array $suppressedHeaders = [],
     ): SerializedRequest {
         $method = $request->getMethod();
 
-        if ($method === '' || strspn($method, self::TOKEN_CHARS) !== strlen($method)) {
+        if (!HeaderValidator::isToken($method)) {
             throw new RequestException('Invalid HTTP method', $request);
         }
 
@@ -64,7 +66,7 @@ final class RequestSerializer
             $target = '/';
         }
 
-        if (strcspn($target, " \t\r\n") !== strlen($target)) {
+        if (!HeaderValidator::isValidRequestTarget($target)) {
             throw new RequestException('Invalid request target', $request);
         }
 
@@ -78,25 +80,36 @@ final class RequestSerializer
         $hostHeader = $origin->getHostHeader();
         self::validateHeaderValue($hostHeader, 'Host', $request);
 
-        $merged = $options->getNormalizedDefaultHeaderMap();
+        $suppressed = [];
+
+        foreach ($suppressedHeaders as $suppressedName) {
+            $suppressed[\strtolower($suppressedName)] = true;
+        }
+
+        if ($suppressedHeaders === []) {
+            $merged = $options->getNormalizedDefaultHeaderMap();
+        } else {
+            $merged = [];
+
+            foreach ($options->getNormalizedDefaultHeaderMap() as $lower => $header) {
+                if (!isset($suppressed[$lower])) {
+                    $merged[$lower] = $header;
+                }
+            }
+        }
 
         if ($request instanceof Request && $request::class === Request::class) {
-            foreach ($request->getHeaderMap() as $header) {
-                $name = $header['name'];
-                self::validateHeaderName($name, $request);
-                $values = $header['values'];
-
-                foreach ($values as $value) {
-                    self::validateHeaderValue($value, $name, $request);
-                }
-
-                $lower = strtolower($name);
-
-                if ($lower === 'host' || $lower === 'content-length' || $lower === 'transfer-encoding') {
+            foreach ($request->getHeaderMap() as $lower => $header) {
+                if (
+                    $lower === 'host'
+                    || $lower === 'content-length'
+                    || $lower === 'transfer-encoding'
+                    || isset($suppressed[$lower])
+                ) {
                     continue;
                 }
 
-                $merged[$lower] = ['name' => $name, 'values' => $values];
+                $merged[$lower] = $header;
             }
         } else {
             foreach ($request->getHeaders() as $name => $values) {
@@ -106,9 +119,14 @@ final class RequestSerializer
                     self::validateHeaderValue($value, $name, $request);
                 }
 
-                $lower = strtolower($name);
+                $lower = \strtolower($name);
 
-                if ($lower === 'host' || $lower === 'content-length' || $lower === 'transfer-encoding') {
+                if (
+                    $lower === 'host'
+                    || $lower === 'content-length'
+                    || $lower === 'transfer-encoding'
+                    || isset($suppressed[$lower])
+                ) {
                     continue;
                 }
 
@@ -176,14 +194,14 @@ final class RequestSerializer
 
     private static function validateHeaderName(mixed $name, RequestInterface $request): void
     {
-        if (!is_string($name) || $name === '' || strspn($name, self::TOKEN_CHARS) !== strlen($name)) {
+        if (!is_string($name) || !HeaderValidator::isToken($name)) {
             throw new RequestException('Invalid header name', $request);
         }
     }
 
     private static function validateHeaderValue(string $value, string $name, RequestInterface $request): void
     {
-        if (strcspn($value, "\r\n") !== strlen($value)) {
+        if (!HeaderValidator::isValidValue($value)) {
             throw new RequestException('Invalid header value for: ' . $name, $request);
         }
     }

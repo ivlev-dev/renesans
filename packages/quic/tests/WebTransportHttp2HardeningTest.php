@@ -1316,7 +1316,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertSame(200, $connection->ackedLocalSetting(WebTransportHttp2Settings::WT_INITIAL_MAX_DATA));
 
         $firstSession = $adapter->acceptSession(1);
-        self::assertSame(100, $firstSession->receiveMaxData());
+        self::assertSame(200, $firstSession->receiveMaxData());
         self::assertSame(10, $firstSession->receiveMaxStreams(true));
 
         $transport->inbound .= FrameCodec::encode(Frame::headers(
@@ -1480,6 +1480,218 @@ final class WebTransportHttp2HardeningTest extends TestCase
         } while (\hrtime(true) < $deadline);
 
         self::fail('Timed out waiting for HTTP/2 hardening condition');
+    }
+
+    #[Test]
+    public function standardSettingsUpdatesReconfigureFrameParserAndHpackDecoder(): void
+    {
+        $transport = new TestByteTransport();
+        $connection = new Http2Connection($transport, true, new Settings(
+            headerTableSize: 4096,
+            enablePush: false,
+            maxConcurrentStreams: 64,
+            initialWindowSize: 65535,
+            maxFrameSize: 16384,
+            maxHeaderListSize: 65536,
+        ));
+        $this->handshakeRawServer($connection, $transport);
+        $transport->outbound = '';
+        $transport->inbound .= FrameCodec::encode(Frame::settings('', true));
+        $connection->pump();
+
+        $connection->updateLocalSettings([
+            Settings::MAX_FRAME_SIZE => 32768,
+            Settings::HEADER_TABLE_SIZE => 8192,
+        ]);
+        $transport->inbound .= FrameCodec::encode(Frame::settings('', true));
+        $connection->pump();
+        self::assertSame(32768, $connection->ackedLocalSetting(Settings::MAX_FRAME_SIZE));
+        self::assertSame(8192, $connection->ackedLocalSetting(Settings::HEADER_TABLE_SIZE));
+
+        $payload = \str_repeat("\0", 20000);
+        $raw = \chr(0) . \chr(0x4E) . \chr(0x20) . \chr(0xFA) . \chr(0) . \pack('N', 0) . $payload;
+        $before = $connection->stats()['frames_received'];
+        $transport->inbound .= $raw;
+        $connection->pump();
+        $failureCode = $connection->failureCode();
+        self::assertFalse($connection->isFailed(), (string) $connection->failureMessage() . ' ' . ($failureCode === null ? 'none' : $failureCode->name));
+        self::assertSame($before + 1, $connection->stats()['frames_received']);
+
+        $encoder = new HpackEncoder(8192);
+        $block = $encoder->encode([[':method', 'GET'], [':scheme', 'https'], [':authority', 'a'], [':path', '/'], ['x-dynamic', 'value']]);
+        $received = null;
+        $connection->onHeaders(static function (int $streamId, array $headers) use (&$received): void {
+            $received = $headers;
+        });
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $block,
+            Flags::END_HEADERS | Flags::END_STREAM,
+        ));
+        $connection->pump();
+        self::assertFalse($connection->isFailed());
+        self::assertNotNull($received);
+        self::assertContains(['x-dynamic', 'value'], $received);
+    }
+
+    #[Test]
+    public function priorityUpdateFrameIsValidatedAndStoredForServerOnly(): void
+    {
+        $transport = new TestByteTransport();
+        $connection = new Http2Connection($transport, true, new Settings(maxConcurrentStreams: 64));
+        $this->handshakeRawServer($connection, $transport);
+        $transport->outbound = '';
+
+        $transport->inbound .= FrameCodec::encode(new Frame(0x10, 0, 0, \pack('N', 1) . 'u=1, i'));
+        $connection->pump();
+        self::assertFalse($connection->isFailed());
+        $updates = $connection->priorityUpdates();
+        self::assertArrayHasKey(1, $updates);
+        self::assertSame(1, $updates[1]->urgency);
+        self::assertTrue($updates[1]->incremental);
+
+        $transport->inbound .= FrameCodec::encode(new Frame(0x10, 0, 0, \pack('N', 0) . 'u=1'));
+        $connection->pump();
+        self::assertTrue($connection->isFailed());
+        self::assertSame(ErrorCode::PROTOCOL_ERROR, $connection->failureCode());
+
+        $clientTransport = new TestByteTransport();
+        $client = new Http2Connection($clientTransport, false);
+        $clientTransport->outbound = '';
+        $clientTransport->inbound .= FrameCodec::encode((new Settings())->toFrame());
+        $client->pump();
+        $clientTransport->inbound .= FrameCodec::encode(new Frame(0x10, 0, 0, \pack('N', 1) . 'u=1'));
+        $client->pump();
+        self::assertTrue($client->isFailed());
+        self::assertSame(ErrorCode::PROTOCOL_ERROR, $client->failureCode());
+    }
+
+    #[Test]
+    public function incompleteCapsuleOnEndStreamClosesSessionWithError(): void
+    {
+        $transport = new TestByteTransport();
+        $connection = new Http2Connection($transport, true, new Settings(maxConcurrentStreams: 64));
+        $adapter = new Http2WebTransportAdapter($connection);
+        $this->handshakeRawServer($connection, $transport);
+        $transport->outbound = '';
+        $encoder = new HpackEncoder();
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $encoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/wt')),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+        $session = $adapter->acceptSession(1);
+        self::assertTrue($session->isEstablished());
+
+        $capsule = CapsuleCodec::encode(new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(100)));
+        $transport->inbound .= FrameCodec::encode(Frame::data(1, \substr($capsule, 0, -2), true));
+        $adapter->pump();
+
+        self::assertTrue($session->isClosed());
+        self::assertSame(WebTransportHttp2Settings::WT_ERROR, $session->closeErrorCode());
+        self::assertFalse($connection->isFailed());
+    }
+
+    #[Test]
+    public function responseHeaderValidationLocalSupportAndSessionLimitRejections(): void
+    {
+        $transport = new TestByteTransport();
+        $connection = new Http2Connection($transport, true, new Settings(maxConcurrentStreams: 64));
+        $adapter = new Http2WebTransportAdapter($connection);
+        $this->handshakeRawServer($connection, $transport);
+        $transport->outbound = '';
+        $encoder = new HpackEncoder();
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $encoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/wt')),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+        $transport->outbound = '';
+
+        foreach ([101, 200] as $invalidStatus) {
+            try {
+                $adapter->rejectSession(1, $invalidStatus);
+                self::fail('Invalid rejection status must fail');
+            } catch (Http3Exception) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        try {
+            $adapter->rejectSession(1, 403, ['connection' => 'close']);
+            self::fail('Forbidden rejection response header must fail');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            3,
+            $encoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/second')),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+        $transport->outbound = '';
+
+        try {
+            $adapter->acceptSession(3, ['connection' => 'close']);
+            self::fail('Forbidden response header must fail');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            $adapter->acceptSession(3, [':status' => '200']);
+            self::fail('Duplicate status pseudo-header must fail');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        $adapter->rejectSession(3, 403, ['x-reason' => 'no']);
+        $rejected = $this->findFrame($transport->outbound, FrameType::HEADERS, 3);
+        self::assertNotNull($rejected);
+        $transport->outbound = '';
+
+        $connection->updateLocalSettings([WebTransportHttp2Settings::WT_ENABLED => 0]);
+        $transport->outbound = '';
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            5,
+            $encoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/disabled')),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+        $disabledRejection = $this->findFrame($transport->outbound, FrameType::HEADERS, 5);
+        self::assertNotNull($disabledRejection);
+        self::assertTrue($disabledRejection->hasFlag(Flags::END_STREAM));
+
+        $limitTransport = new TestByteTransport();
+        $limitConnection = new Http2Connection($limitTransport, true, new Settings(maxConcurrentStreams: 64));
+        $limitAdapter = new Http2WebTransportAdapter($limitConnection, 1);
+        $this->handshakeRawServer($limitConnection, $limitTransport);
+        $limitTransport->outbound = '';
+        $limitEncoder = new HpackEncoder();
+        $limitTransport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $limitEncoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/first')),
+            Flags::END_HEADERS,
+        ));
+        $limitAdapter->pump();
+        $firstSession = $limitAdapter->acceptSession(1);
+        self::assertTrue($firstSession->isEstablished());
+        $limitTransport->outbound = '';
+        $limitTransport->inbound .= FrameCodec::encode(Frame::headers(
+            3,
+            $limitEncoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/over-limit')),
+            Flags::END_HEADERS,
+        ));
+        $limitAdapter->pump();
+        $overLimit = $this->findFrame($limitTransport->outbound, FrameType::HEADERS, 3);
+        self::assertNotNull($overLimit);
+        self::assertTrue($overLimit->hasFlag(Flags::END_STREAM));
+        self::assertCount(1, $limitAdapter->sessions());
     }
 
     private function handshakeRawServer(Http2Connection $connection, TestByteTransport $transport): void

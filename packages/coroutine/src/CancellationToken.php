@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Coroutine;
 
 use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Internal\CancellationMarker;
 use Renesans\Coroutine\Internal\CancellationState;
 
 final class CancellationToken
@@ -87,6 +88,9 @@ final class CancellationToken
      */
     public function getCancellationError(): \Throwable
     {
-        return $this->state->reason ?? new OperationCancelledException('Operation cancelled');
+        $error = $this->state->reason ?? new OperationCancelledException('Operation cancelled');
+        CancellationMarker::mark($error);
+
+        return $error;
     }
 }

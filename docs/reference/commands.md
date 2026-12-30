@@ -112,14 +112,16 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 с `require`/`suggest` манифестов, проверяет `ext-*` для критичных расширений, ищет циклы в графе
 `require` и не пропускает новые зависимости на `renesans/application`/`renesans/console`.
 Baseline слоёв пуст: единственный интеграционный пакет с такими зависимостями —
-`renesans/application-bindings`; `renesans/redis` подключён через `suggest` в 15 пакетах.
-Тот же скрипт выполняется в CI job `composer-validate`.
+`renesans/application-bindings`; `renesans/redis` подключён через `suggest` в 16 пакетах; тестовые
+импорты пакетов Renesans должны быть объявлены в `require`/`require-dev` (у пакетов с тестами
+также `phpunit/phpunit` в `require-dev` и `autoload-dev`). Тот же скрипт выполняется в CI job
+`composer-validate`.
 
 Проверка API reference и покрытия:
 
 ```bash
 php scripts/generate-api-reference.php      # или make docs-api; CI проверяет отсутствие drift
-php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70
+php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1
 php scripts/check-package-dependencies.php
 php scripts/check-code-hygiene.php          # пустой catch/@ с обоснованием, eval allowlist, unserialize
 ```
@@ -131,10 +133,11 @@ php scripts/check-code-hygiene.php          # пустой catch/@ с обосн
 `allowed_classes => true`; временных allowlist для `catch`/`@` нет (только `eval` в
 `ProxyGenerator.php`), возвращает `0` при отсутствии нарушений и `1` при их наличии.
 
-CI `docs` собирает MkDocs в strict-режиме (`mkdocs build --strict --config-file docs/mkdocs.yml`),
-`static-analysis` запускает PHPStan level 8 (включая `packages/*/tests`, 0 ошибок), проверку
-гигиены кода, API-drift и PHP-CS-Fixer для всего проекта, `tests` — PHPUnit + coverage-гейт +
-skeleton-тесты.
+CI `docs` собирает MkDocs в strict-режиме (`mkdocs build --strict --config-file docs/mkdocs.yml`)
+с проверкой ссылок (`validation.links.not_found: warn`), `static-analysis` запускает PHPStan
+level 8 без baseline (включая `packages/*/tests`), проверку гигиены кода, API-drift и
+PHP-CS-Fixer для всего проекта, `tests` — PHPUnit + coverage-гейт (строки и ветвления) +
+skeleton-тесты, `security` — `composer audit`, CodeQL/Trivy secret/vuln-сканирование.
 
 ## Бенчмарки и пороги
 
@@ -152,7 +155,7 @@ php benchmarks/bin/check-thresholds.php --quick
 php benchmarks/bin/check-thresholds.php --json
 ```
 
-Полный синтаксис чекера — в [`benchmarks/THRESHOLDS.md`](../../benchmarks/THRESHOLDS.md).
+Полный синтаксис чекера — в [`benchmarks/THRESHOLDS.md`](https://github.com/ivlev-dev/renesans/blob/main/benchmarks/THRESHOLDS.md).
 В CI `.github/workflows/ci.yml` job `thresholds-check` выполняет quick-прогоны всех групп
 бенчмарков (включая HTTP-клиент с `--h2c`) и проверяет свежие отчёты
 `benchmarks/results/*-latest.json` через `check-thresholds.php --quick`; `run-packages.php --only=...`

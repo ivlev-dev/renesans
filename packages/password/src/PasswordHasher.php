@@ -33,6 +33,10 @@ final class PasswordHasher
 
     public function hash(string $password): string
     {
+        if ($this->options->algorithm === PasswordAlgorithm::Bcrypt && strlen($password) > PasswordPolicy::BCRYPT_MAX_BYTES) {
+            throw new PasswordException('Bcrypt passwords must not exceed 72 bytes.');
+        }
+
         try {
             return password_hash(
                 $password,
@@ -46,10 +50,17 @@ final class PasswordHasher
 
     public function verify(string $password, string $hash): bool
     {
-        if (PasswordHashInfo::tryFromHash($hash) === null) {
+        $info = PasswordHashInfo::tryFromHash($hash);
+
+        if ($info === null) {
             return false;
         }
 
+        return $this->verifyWithInfo($password, $hash, $info);
+    }
+
+    public function verifyWithInfo(string $password, string $hash, PasswordHashInfo $info): bool
+    {
         return $this->verifyHash($password, $hash);
     }
 
@@ -64,15 +75,20 @@ final class PasswordHasher
         return $this->needsRehashWithInfo($hash, $info);
     }
 
+    public function needsRehashWithInfo(string $hash, PasswordHashInfo $info): bool
+    {
+        return $this->needsRehashWithInfoInternal($hash, $info);
+    }
+
     public function verifyAndRehash(string $password, string $hash): ?string
     {
         $info = PasswordHashInfo::tryFromHash($hash);
 
-        if ($info === null || !$this->verifyHash($password, $hash)) {
+        if ($info === null || !$this->verifyWithInfo($password, $hash, $info)) {
             return null;
         }
 
-        if (!$this->needsRehashWithInfo($hash, $info)) {
+        if (!$this->needsRehashWithInfoInternal($hash, $info)) {
             return null;
         }
 
@@ -134,7 +150,7 @@ final class PasswordHasher
         }
     }
 
-    private function needsRehashWithInfo(string $hash, PasswordHashInfo $info): bool
+    private function needsRehashWithInfoInternal(string $hash, PasswordHashInfo $info): bool
     {
         if ($this->options->algorithm === PasswordAlgorithm::Bcrypt) {
             return $info->algorithm !== PasswordAlgorithm::Bcrypt

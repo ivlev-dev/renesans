@@ -163,4 +163,13 @@ final class Tls13KeySchedule
             Hkdf::expandLabelEmpty($trafficSecret, 'quic hp', 16),
         );
     }
+
+    public static function updatedPacketKeys(string $trafficSecret, string $hpKey): PacketKeys
+    {
+        return new PacketKeys(
+            Hkdf::expandLabelEmpty($trafficSecret, 'quic key', 16),
+            Hkdf::expandLabelEmpty($trafficSecret, 'quic iv', 12),
+            $hpKey,
+        );
+    }
 }

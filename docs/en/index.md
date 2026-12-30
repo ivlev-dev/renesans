@@ -9,18 +9,18 @@ an OpenAPI 3.1 generator, observability, a dev supervisor and a production proce
 
 ## Project properties
 
-- **License:** [MIT](../../LICENSE).
+- **License:** [MIT](https://github.com/ivlev-dev/renesans/blob/main/LICENSE).
 - **Architecture:** **API-only** — there is no template engine.
-- **Runtime:** only the built-in [`renesans/runtime`](../../packages/runtime/README.md) is supported
+- **Runtime:** only the built-in [`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md) is supported
   for production deployment; PHP-FPM/RoadRunner adapters are intentionally not provided.
 - **Versioning:** [Semantic Versioning](https://semver.org/); current package line is `0.1.0`,
-  unreleased changes are in `[Unreleased]` (see [CHANGELOG.md](../../CHANGELOG.md)). Package
+  unreleased changes are in `[Unreleased]` (see [CHANGELOG.md](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)). Package
   manifests omit `version`; versions are resolved by Composer. There are **76 packages** including
   `renesans/application-bindings`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`,
   `auth-storage-*` adapters, `http-core`/`http-server`, `testing-phpunit` and `network-policy`
   (shared SSRF `IpAddressPolicy`).
 - **Requirements:** PHP 8.6 CLI NTS with `openssl`, `sodium`, `sqlite3`, `inotify` and other
-  extensions listed in [`docker/php/Dockerfile`](../../docker/php/Dockerfile); Docker and Docker
+  extensions listed in [`docker/php/Dockerfile`](https://github.com/ivlev-dev/renesans/blob/main/docker/php/Dockerfile); Docker and Docker
   Compose v2 for the bundled development environment. `pcntl` is optional (`suggest`) for
   `application`/`console`/`event-loop` (signal handlers/`onSignal()` need it; `Runtime`,
   `queue:work`, `schedule:work` require it for graceful signals).
@@ -50,6 +50,6 @@ reference and detailed architecture live in the Russian set):
 - [Packages reference (namespace and purpose)](../reference/packages.md)
 - [Generated API reference](../reference/api/index.md) — public classes, interfaces, enums, traits,
   methods, properties, constants and PHPDoc summaries extracted from `packages/*/src`
-- [Skeleton application](../../skeleton/README.md) — working JSON auth API example with SQLite,
+- [Skeleton application](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) — working JSON auth API example with SQLite,
   ORM, migrations, security headers, `/health`, `/health/live`, `/health/ready`
-- Package READMEs in [`packages/*/README.md`](../../packages) (Russian)
+- Package READMEs in [`packages/*/README.md`](https://github.com/ivlev-dev/renesans/tree/main/packages) (Russian)

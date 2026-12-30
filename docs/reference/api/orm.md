@@ -68,12 +68,13 @@ Namespace: `Renesans\Orm`, `Renesans\Orm\Attribute`, `Renesans\Orm\Collection`, 
 - `public readonly array $cascade`
 - `public readonly array $inverseJoinColumns`
 - `public readonly array $joinColumns`
+- `public readonly array $orderBy`
 - `public readonly string $fetch`
 - `public readonly string $targetEntity`
 
 **Methods**
 
-- `public function __construct(string $targetEntity, ?string $mappedBy = null, ?string $inversedBy = null, ?string $joinTable = null, array $joinColumns = [], array $inverseJoinColumns = [], array $cascade = [], string $fetch = 'lazy')`
+- `public function __construct(string $targetEntity, ?string $mappedBy = null, ?string $inversedBy = null, ?string $joinTable = null, array $joinColumns = [], array $inverseJoinColumns = [], array $cascade = [], string $fetch = 'lazy', array $orderBy = [])`
 
 ## `Renesans\Orm\Attribute\ManyToOne`
 
@@ -708,6 +709,7 @@ Base repository for entity-specific repositories that receive entity metadata fr
 - `public function detach(object $entity): void`
 - `public function findByIdentity(Renesans\Orm\Metadata\ClassMetadata $metadata, array $values): ?object`
 - `public function findByIdentityKey(string $key): ?object`
+- `public function forgetProxy(object $proxy, string $identityKey): void`
 - `public function getKnownEntities(): array`
 - `public function getLastAffectedEntities(): array`
 - `public function getManagedEntities(): array`

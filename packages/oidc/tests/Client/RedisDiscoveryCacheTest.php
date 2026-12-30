@@ -139,6 +139,28 @@ final class RedisDiscoveryCacheTest extends RedisOidcTestCase
     }
 
     #[Test]
+    public function reusesValidatedMetadataObjectForSamePolicy(): void
+    {
+        $client = $this->createClient();
+        $prefix = $this->redisPrefix . 'discovery:';
+        $cache = new RedisDiscoveryCache($client, $prefix, $this->clock(), 60);
+        $metadata = $this->providerMetadata();
+
+        $result = $this->runInCoroutine(function () use ($cache, $metadata): array {
+            $cache->set('https://op.example.com', $metadata);
+            $first = $cache->get('https://op.example.com', $this->now + 1);
+            $second = $cache->get('https://op.example.com', $this->now + 1);
+            $otherPolicy = $cache->getForPolicy('https://op.example.com', [], true, $this->now + 1);
+
+            return [$first, $second, $otherPolicy];
+        });
+
+        self::assertInstanceOf(ProviderMetadata::class, $result[0]);
+        self::assertSame($result[0], $result[1]);
+        self::assertNotSame($result[0], $result[2]);
+    }
+
+    #[Test]
     public function rejectsInvalidConfiguration(): void
     {
         $client = $this->createClient();

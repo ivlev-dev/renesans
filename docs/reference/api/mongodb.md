@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Exception`. Публичных типов: 18.
+Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Exception`. Публичных типов: 24.
 
 ## `Renesans\MongoDb\Bson\Binary`
 
@@ -19,6 +19,31 @@ Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Except
 
 - `public function __construct(string $data, int $subtype = 0)`
 
+## `Renesans\MongoDb\Bson\DBPointer`
+
+**final class** · namespace `Renesans\MongoDb\Bson`
+
+**Properties**
+
+- `public readonly Renesans\MongoDb\Bson\ObjectId $id`
+- `public readonly string $namespace`
+
+**Methods**
+
+- `public function __construct(string $namespace, Renesans\MongoDb\Bson\ObjectId $id)`
+
+## `Renesans\MongoDb\Bson\Decimal128`
+
+**final class** · namespace `Renesans\MongoDb\Bson`
+
+**Properties**
+
+- `public readonly string $value`
+
+**Methods**
+
+- `public function __construct(string $value)`
+
 ## `Renesans\MongoDb\Bson\Decoder`
 
 **final class** · namespace `Renesans\MongoDb\Bson`
@@ -26,11 +51,16 @@ Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Except
 **Methods**
 
 - `public static function decodeDocument(string $bytes): array`
-- `public static function decodeDocumentAt(string $bytes, int $offset, int $length): array`
+- `public static function decodeDocumentAt(string $bytes, int $offset, int $length, int $depth = 0): array`
 
 ## `Renesans\MongoDb\Bson\Encoder`
 
 **final class** · namespace `Renesans\MongoDb\Bson`
+
+**Cases / Constants**
+
+- `public const MAX_DEPTH = 100`
+- `public const MAX_DOCUMENT_SIZE = 16777216`
 
 **Methods**
 
@@ -48,6 +78,31 @@ Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Except
 **Methods**
 
 - `public function __construct(int $value)`
+
+## `Renesans\MongoDb\Bson\JavaScript`
+
+**final class** · namespace `Renesans\MongoDb\Bson`
+
+**Properties**
+
+- `public readonly ?array $scope`
+- `public readonly string $code`
+
+**Methods**
+
+- `public function __construct(string $code, ?array $scope = null)`
+
+## `Renesans\MongoDb\Bson\MaxKey`
+
+**final class** · namespace `Renesans\MongoDb\Bson`
+
+_Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\MongoDb\Bson\MinKey`
+
+**final class** · namespace `Renesans\MongoDb\Bson`
+
+_Публичных членов, объявленных в этом типе, нет._
 
 ## `Renesans\MongoDb\Bson\ObjectId`
 
@@ -78,6 +133,18 @@ Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Except
 **Methods**
 
 - `public function __construct(string $pattern, string $options = '')`
+
+## `Renesans\MongoDb\Bson\Symbol`
+
+**final class** · namespace `Renesans\MongoDb\Bson`
+
+**Properties**
+
+- `public readonly string $value`
+
+**Methods**
+
+- `public function __construct(string $value)`
 
 ## `Renesans\MongoDb\Bson\Timestamp`
 
@@ -122,6 +189,7 @@ Namespace: `Renesans\MongoDb`, `Renesans\MongoDb\Bson`, `Renesans\MongoDb\Except
 **Methods**
 
 - `public function __construct(Renesans\MongoDb\MongoClient $client, string $database, string $collection, array $firstBatch, int $cursorId, ?int $batchSize = null)`
+- `public function __destruct()`
 - `public function close(): void`
 - `public function current(): mixed`
 - `public function getId(): int`
@@ -225,9 +293,14 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly bool $tlsDisableOCSPEndpointCheck`
 - `public readonly bool $tlsDisableOcspEndpointCheck`
 - `public readonly bool $tlsInsecure`
+- `public readonly float $acquireTimeout`
 - `public readonly float $connectTimeout`
+- `public readonly float $idleTimeout`
+- `public readonly float $maxLifetime`
 - `public readonly float $requestTimeout`
 - `public readonly float $serverSelectionTimeout`
+- `public readonly int $maxConnections`
+- `public readonly int $maxIdle`
 - `public readonly int $port`
 - `public readonly string $appName`
 - `public readonly string $authSource`
@@ -238,7 +311,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $host = '127.0.0.1', int $port = 27017, string $username = '', string $password = '', string $authSource = 'admin', string $defaultDatabase = 'test', float $connectTimeout = 5.0, float $requestTimeout = 30.0, string $appName = 'renesans-mongodb', ?bool $tls = null, ?string $tlsCaFile = null, ?string $tlsCertificateKeyFile = null, ?string $tlsCertificateKeyFilePassword = null, bool $tlsAllowInvalidCertificates = false, bool $tlsInsecure = false, ?bool $tlsDisableOcspEndpointCheck = null, ?bool $tlsDisableOCSPEndpointCheck = null, float $serverSelectionTimeout = 30.0)`
+- `public function __construct(string $host = '127.0.0.1', int $port = 27017, string $username = '', string $password = '', string $authSource = 'admin', string $defaultDatabase = 'test', float $connectTimeout = 5.0, float $requestTimeout = 30.0, string $appName = 'renesans-mongodb', ?bool $tls = null, ?string $tlsCaFile = null, ?string $tlsCertificateKeyFile = null, ?string $tlsCertificateKeyFilePassword = null, bool $tlsAllowInvalidCertificates = false, bool $tlsInsecure = false, ?bool $tlsDisableOcspEndpointCheck = null, ?bool $tlsDisableOCSPEndpointCheck = null, float $serverSelectionTimeout = 30.0, int $maxConnections = 100, int $maxIdle = 10, float $idleTimeout = 60.0, float $maxLifetime = 0.0, float $acquireTimeout = 5.0)`
 - `public function __debugInfo(): array`
 - `public static function fromDsn(string $dsn): Renesans\MongoDb\MongoClientOptions`
 - `public static function fromUri(string $uri): Renesans\MongoDb\MongoClientOptions`

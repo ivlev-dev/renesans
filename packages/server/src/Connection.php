@@ -14,6 +14,7 @@ use Renesans\EventLoop\Timer;
 use Renesans\Server\Exception\ConnectionClosedException;
 use Renesans\Server\Exception\LimitExceededException;
 use Renesans\Server\Exception\TimeoutException;
+use Renesans\Server\Internal\BufferBudget;
 
 final class Connection
 {
@@ -27,6 +28,8 @@ final class Connection
     private bool $readEof = false;
 
     private string $readBuffer = '';
+
+    private int $readOffset = 0;
 
     private readonly CancellationSource $closeSource;
 
@@ -60,6 +63,8 @@ final class Connection
 
     private bool $skipNextSocketRead = false;
 
+    private bool $readBusy = false;
+
     /**
      * @internal
      * @param resource $stream
@@ -75,6 +80,7 @@ final class Connection
         private readonly ?string $tlsProtocol = null,
         private readonly ?string $tlsAlpnProtocol = null,
         private readonly ?string $tlsCipher = null,
+        private readonly ?BufferBudget $bufferBudget = null,
     ) {
         if (!\is_resource($stream)) {
             throw new \InvalidArgumentException('Stream must be a valid resource');
@@ -127,6 +133,10 @@ final class Connection
 
     public function isReadEof(): bool
     {
+        if (!$this->closed && !$this->readEof && !$this->readBusy && $this->stream !== null) {
+            $this->tryReadSocket();
+        }
+
         return $this->readEof;
     }
 
@@ -159,40 +169,45 @@ final class Connection
         $limit = $maxLength === 0 ? $this->readChunkSize : $maxLength;
 
         $this->throwIfClosedForRead();
+        $this->beginRead();
 
-        if ($this->readBuffer !== '') {
+        try {
+            if ($this->bufferedLength() > 0) {
+                return $this->takeFromBuffer($limit);
+            }
+
+            if ($this->readEof) {
+                return '';
+            }
+
+            $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
+
+            while ($this->bufferedLength() === 0 && !$this->readEof) {
+                $this->throwIfClosedForRead();
+
+                if ($this->skipNextSocketRead) {
+                    $this->skipNextSocketRead = false;
+                } else {
+                    $this->tryReadSocket();
+                }
+
+                $this->throwIfClosedForRead();
+
+                if ($this->bufferedLength() > 0 || $this->readEof) {
+                    break;
+                }
+
+                $this->waitForData($deadline, 'Read timed out');
+            }
+
+            if ($this->bufferedLength() === 0) {
+                return '';
+            }
+
             return $this->takeFromBuffer($limit);
+        } finally {
+            $this->endRead();
         }
-
-        if ($this->readEof) {
-            return '';
-        }
-
-        $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
-
-        while ($this->readBuffer === '' && !$this->readEof) {
-            $this->throwIfClosedForRead();
-
-            if ($this->skipNextSocketRead) {
-                $this->skipNextSocketRead = false;
-            } else {
-                $this->tryReadSocket();
-            }
-
-            $this->throwIfClosedForRead();
-
-            if ($this->readBuffer !== '' || $this->readEof) {
-                break;
-            }
-
-            $this->waitForData($deadline, 'Read timed out');
-        }
-
-        if ($this->readBuffer === '') {
-            return '';
-        }
-
-        return $this->takeFromBuffer($limit);
     }
 
     public function readExactly(int $length, ?float $timeout = null): string
@@ -207,28 +222,31 @@ final class Connection
             return '';
         }
 
-        $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
+        $this->beginRead();
 
-        while (\strlen($this->readBuffer) < $length) {
-            $this->throwIfClosedForRead();
-            $this->loadData();
-            $this->throwIfClosedForRead();
+        try {
+            $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
 
-            if (\strlen($this->readBuffer) >= $length) {
-                break;
+            while ($this->bufferedLength() < $length) {
+                $this->throwIfClosedForRead();
+                $this->loadData();
+                $this->throwIfClosedForRead();
+
+                if ($this->bufferedLength() >= $length) {
+                    break;
+                }
+
+                if ($this->readEof) {
+                    throw new ConnectionClosedException('Connection closed before reading requested length');
+                }
+
+                $this->waitForData($deadline, 'Read timed out');
             }
 
-            if ($this->readEof) {
-                throw new ConnectionClosedException('Connection closed before reading requested length');
-            }
-
-            $this->waitForData($deadline, 'Read timed out');
+            return $this->takeFromBuffer($length);
+        } finally {
+            $this->endRead();
         }
-
-        $result = \substr($this->readBuffer, 0, $length);
-        $this->readBuffer = \substr($this->readBuffer, $length);
-
-        return $result;
     }
 
     public function readLine(int $maxLength = 8192, ?float $timeout = null): ?string
@@ -238,52 +256,52 @@ final class Connection
         }
 
         $this->throwIfClosedForRead();
-        $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
-        $searchFrom = 0;
+        $this->beginRead();
 
-        while (true) {
-            $this->throwIfClosedForRead();
-            $position = \strpos($this->readBuffer, "\n", $searchFrom);
+        try {
+            $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
+            $searchFrom = 0;
 
-            if ($position !== false) {
-                $lineLength = $position + 1;
+            while (true) {
+                $this->throwIfClosedForRead();
+                $position = \strpos($this->readBuffer, "\n", $this->readOffset + $searchFrom);
 
-                if ($lineLength > $maxLength) {
+                if ($position !== false) {
+                    $lineLength = $position - $this->readOffset + 1;
+
+                    if ($lineLength > $maxLength) {
+                        throw new LimitExceededException('Line length limit exceeded');
+                    }
+
+                    return $this->takeFromBuffer($lineLength);
+                }
+
+                $bufferLength = $this->bufferedLength();
+
+                if ($bufferLength > $maxLength) {
                     throw new LimitExceededException('Line length limit exceeded');
                 }
 
-                $line = \substr($this->readBuffer, 0, $lineLength);
-                $this->readBuffer = \substr($this->readBuffer, $lineLength);
+                if ($this->readEof) {
+                    if ($bufferLength === 0) {
+                        return null;
+                    }
 
-                return $line;
-            }
-
-            $bufferLength = \strlen($this->readBuffer);
-
-            if ($bufferLength > $maxLength) {
-                throw new LimitExceededException('Line length limit exceeded');
-            }
-
-            if ($this->readEof) {
-                if ($this->readBuffer === '') {
-                    return null;
+                    return $this->takeFromBuffer($bufferLength);
                 }
 
-                $line = $this->readBuffer;
-                $this->readBuffer = '';
+                $searchFrom = $bufferLength;
+                $this->loadData();
+                $this->throwIfClosedForRead();
 
-                return $line;
+                if ($this->bufferedLength() > $bufferLength || $this->readEof) {
+                    continue;
+                }
+
+                $this->waitForData($deadline, 'Read timed out');
             }
-
-            $searchFrom = $bufferLength;
-            $this->loadData();
-            $this->throwIfClosedForRead();
-
-            if (\strlen($this->readBuffer) > $bufferLength || $this->readEof) {
-                continue;
-            }
-
-            $this->waitForData($deadline, 'Read timed out');
+        } finally {
+            $this->endRead();
         }
     }
 
@@ -385,8 +403,8 @@ final class Connection
         } finally {
             try {
                 $mutex->unlock();
-            } catch (\LogicException) {
-                // Best-effort mutex unlock; the mutex may already be released.
+            } catch (\LogicException $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
             }
         }
     }
@@ -398,7 +416,7 @@ final class Connection
         }
 
         $this->closed = true;
-        $this->readBuffer = '';
+        $this->clearBuffer();
         $stream = $this->stream;
         $this->stream = null;
         $readWaiter = $this->readWaiter;
@@ -437,16 +455,94 @@ final class Connection
         }
     }
 
+    private function beginRead(): void
+    {
+        if ($this->readBusy) {
+            throw new \LogicException('Concurrent reads are not supported');
+        }
+
+        $this->readBusy = true;
+    }
+
+    private function endRead(): void
+    {
+        $this->readBusy = false;
+    }
+
+    private function bufferedLength(): int
+    {
+        return \strlen($this->readBuffer) - $this->readOffset;
+    }
+
+    private function appendBuffer(string $chunk): void
+    {
+        $length = \strlen($chunk);
+        if ($length === 0) {
+            return;
+        }
+
+        if ($this->bufferBudget !== null && !$this->bufferBudget->reserve($length)) {
+            $this->failRead(new LimitExceededException('Global read buffer limit exceeded'));
+
+            return;
+        }
+
+        if ($this->readOffset > 0 && ($this->readOffset >= 4096 || $this->readOffset * 2 >= \strlen($this->readBuffer))) {
+            $this->compactBuffer();
+        }
+
+        $this->readBuffer .= $chunk;
+    }
+
+    private function compactBuffer(): void
+    {
+        if ($this->readOffset === 0) {
+            return;
+        }
+
+        if ($this->readOffset >= \strlen($this->readBuffer)) {
+            $this->readBuffer = '';
+            $this->readOffset = 0;
+
+            return;
+        }
+
+        $this->readBuffer = \substr($this->readBuffer, $this->readOffset);
+        $this->readOffset = 0;
+    }
+
+    private function clearBuffer(): void
+    {
+        $buffered = $this->bufferedLength();
+        if ($buffered > 0 && $this->bufferBudget !== null) {
+            $this->bufferBudget->release($buffered);
+        }
+
+        $this->readBuffer = '';
+        $this->readOffset = 0;
+    }
+
     private function takeFromBuffer(int $limit): string
     {
-        $length = \strlen($this->readBuffer);
+        $length = $this->bufferedLength();
 
-        if ($length <= $limit) {
-            $data = $this->readBuffer;
+        if ($length <= 0) {
+            return '';
+        }
+
+        $take = $limit < $length ? $limit : $length;
+        $data = \substr($this->readBuffer, $this->readOffset, $take);
+        $this->readOffset += $take;
+
+        if ($this->bufferBudget !== null) {
+            $this->bufferBudget->release($take);
+        }
+
+        if ($this->readOffset >= \strlen($this->readBuffer)) {
             $this->readBuffer = '';
-        } else {
-            $data = \substr($this->readBuffer, 0, $limit);
-            $this->readBuffer = \substr($this->readBuffer, $limit);
+            $this->readOffset = 0;
+        } elseif ($this->readOffset >= 4096 && $this->readOffset * 2 >= \strlen($this->readBuffer)) {
+            $this->compactBuffer();
         }
 
         return $data;
@@ -525,9 +621,13 @@ final class Connection
         }
 
         if ($chunk !== '') {
-            $this->readBuffer .= $chunk;
+            $this->appendBuffer($chunk);
 
-            if (\strlen($this->readBuffer) > $this->readBufferLimit) {
+            if ($this->closed) {
+                return;
+            }
+
+            if ($this->bufferedLength() > $this->readBufferLimit) {
                 $this->failRead(new LimitExceededException('Read buffer limit exceeded'));
             }
 
@@ -580,12 +680,14 @@ final class Connection
                     $timer->cancel();
                 }
 
+                $this->refreshWatcher();
                 $current->resumeWithError(new TimeoutException($timeoutMessage));
             });
         }
 
         $this->readWaiter = $current;
         $this->readTimer = $timer;
+        $this->refreshWatcher();
 
         try {
             Coroutine::suspend($this->readCancelCallback);
@@ -600,6 +702,8 @@ final class Connection
             if ($timer !== null) {
                 $timer->cancel();
             }
+
+            $this->refreshWatcher();
         }
 
         if ($this->closedWithEmptyBuffer()) {
@@ -609,7 +713,7 @@ final class Connection
 
     private function closedWithEmptyBuffer(): bool
     {
-        return $this->closed && $this->readBuffer === '' && !$this->readEof;
+        return $this->closed && $this->bufferedLength() === 0 && !$this->readEof;
     }
 
     private function resumeReadWaiter(): void
@@ -629,6 +733,8 @@ final class Connection
             $timer->cancel();
         }
 
+        $this->refreshWatcher();
+
         if (Coroutine::getCurrent() === null) {
             $waiter->resumeDirect(null);
         } else {
@@ -645,6 +751,8 @@ final class Connection
         if ($timer !== null) {
             $timer->cancel();
         }
+
+        $this->refreshWatcher();
     }
 
     private function cancelWriteWait(): void
@@ -662,7 +770,7 @@ final class Connection
 
     private function refreshWatcher(): void
     {
-        $needsRead = !$this->closed && !$this->readEof && $this->stream !== null;
+        $needsRead = !$this->closed && !$this->readEof && $this->readWaiter !== null && $this->stream !== null;
         $needsWrite = !$this->closed && $this->writeWaiter !== null && $this->stream !== null;
         $mode = ($needsRead ? 'r' : '') . ($needsWrite ? 'w' : '');
 
@@ -777,20 +885,16 @@ final class Connection
 
     private function effectiveReadTimeout(): float
     {
-        return self::smallestPositive($this->options->readTimeout, $this->options->idleTimeout);
+        return self::effectiveTimeout($this->options->readTimeout, $this->options->idleTimeout);
     }
 
     private function effectiveWriteTimeout(): float
     {
-        return self::smallestPositive($this->options->writeTimeout, $this->options->idleTimeout);
+        return self::effectiveTimeout($this->options->writeTimeout, $this->options->idleTimeout);
     }
 
-    private static function smallestPositive(float $primary, float $fallback): float
+    private static function effectiveTimeout(float $primary, float $fallback): float
     {
-        if ($primary > 0.0 && $fallback > 0.0) {
-            return \min($primary, $fallback);
-        }
-
         return $primary > 0.0 ? $primary : $fallback;
     }
 

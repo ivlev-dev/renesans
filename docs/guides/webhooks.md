@@ -1,6 +1,6 @@
 # Webhooks: подписи, SSRF-политика, ретраи и DLQ
 
-Пакет: [`renesans/webhooks`](../../packages/webhooks/README.md). Пространство имён
+Пакет: [`renesans/webhooks`](https://github.com/ivlev-dev/renesans/blob/main/packages/webhooks/README.md). Пространство имён
 `Renesans\Webhooks`. Исходящие доставки основаны на PSR-18 (`renesans/http-client`),
 интеграции с `renesans/application`, `renesans/events` и `renesans/queue` опциональны.
 

@@ -1,5 +1,7 @@
 # renesans/queue
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Очереди задач для Renesans: безопасная JSON-сериализация сообщений, драйверы InMemory / Redis / Database, воркеры с повторами, экспоненциальным backoff, visibility timeout и dead-letter хранилищем.
 
 Пространство имён: `Renesans\Queue`.
@@ -48,7 +50,7 @@ $queue->work('default', 1);
 2. `JobInterface` — объект с `payload(): array` и `handle(): mixed`; `dispatch($job, ?string $queue = null)` берёт payload из объекта.
 3. Зарегистрированный callable — `push($closure, $payload, ...)`. Замыкание не сериализуется: в очередь записывается идентификатор, под которым оно было зарегистрировано в `HandlerRegistry`.
 
-Сообщение `QueueMessage` — readonly value object: `id` (UUID v4), `queue`, `jobClass`, `payload`, `attempts`, `maxAttempts`, `availableAt`, `createdAt`, `timeout`, `uniqueId`, `reservationToken`. Payload и сообщение кодируются только через JSON (`DefaultJobSerializer` / `JobSerializerInterface`); `unserialize()` не используется, object injection исключён.
+Сообщение `QueueMessage` — readonly value object: `id` (UUID v4), `queue`, `jobClass`, `payload`, `attempts`, `maxAttempts`, `availableAt`, `createdAt`, `timeout`, `uniqueId`, `reservationToken`, `metadata` (строковые служебные поля, например `traceparent`/`tracestate`). `Queue::push(..., ?float $timeout = null, ?string $uniqueId = null)` принимает таймаут обработки и ключ дедупликации: уникальный `uniqueId` не ставит дубликат, пока задача находится в очереди/в работе (InMemory/Redis/Database), и освобождается после ack/fail/delete. `payloadTtlSeconds` в Redis при истечении тела перемещает задачу в dead-letter (`ExpiredJobException`), а не теряет её молча; повреждённый JSON также перемещается в dead-letter (`CorruptJobException`) и не блокирует воркер. Payload и сообщение кодируются только через JSON (`DefaultJobSerializer` / `JobSerializerInterface`); `unserialize()` не используется, object injection исключён.
 
 Обработчики реализуют `JobHandlerInterface`:
 
@@ -72,7 +74,7 @@ $registry = new HandlerRegistry();
 $registry->register('mail.send', new SendMailHandler(), 'Отправка письма');
 ```
 
-Также можно регистрировать замыкания и любые callable. `HandlerRegistry` хранит обработчики, метки (`register($name, $handler, $label, $isolated = false)`, `label()`, `labels()`), умеет находить имя зарегистрированного callable (`nameFor()`). При `new HandlerRegistry(true)` разрешено автоматически создавать класс, реализующий `JobHandlerInterface`, если у него нет обязательных аргументов конструктора. При отсутствии обработчика бросается `JobHandlerNotFoundException`.
+Также можно регистрировать замыкания и любые callable. `HandlerRegistry` хранит обработчики, метки (`register($name, $handler, $label, $isolated = false)`, `label()`, `labels()`), умеет находить имя зарегистрированного callable (`nameFor()`). По умолчанию автоматическое инстанцирование классов по имени из сообщения отключено (безопасность); включается явно `new HandlerRegistry(true)` и создаёт класс, реализующий `JobHandlerInterface`, если у него нет обязательных аргументов конструктора. При отсутствии обработчика бросается `JobHandlerNotFoundException`.
 
 Блокирующий обработчик (CPU-цикл, `usleep`, синхронный I/O), который не отдаёт управление event loop, можно пометить как изолируемый: зарегистрировать с `isolated: true` или реализовать маркерный интерфейс `IsolatedJobHandlerInterface` (расширяет `JobHandlerInterface`). Такой обработчик выполняется в отдельном процессе через `pcntl_fork`, а родительский воркер продолжает крутить event loop и продлевать lease (см. раздел ниже).
 
@@ -129,7 +131,7 @@ $queue->dispatch(new GenerateReport(42), 'reports');
 
 Встроенные драйверы также реализуют `FailedJobRetryInterface::retryFailed(string $queue, ?string $id = null): int`: переносят одну failed-задачу по id или все failed-задачи очереди обратно в исходную очередь с `attempts = 0` и сохранённым `maxAttempts`. Метод доступен через `Queue::retryFailed()` / `QueueManager::retryFailed()` и CLI `queue:retry`; сторонние драйверы могут реализовать интерфейс опционально.
 
-Опциональная возможность `QueueLeaseRenewalInterface::renew(QueueMessage $message, int $now, int $visibilityTimeout): int` продлевает `reservedUntil` активной задачи с проверкой reservation token; её реализуют InMemory/Redis/Database драйверы. Воркер автоматически вызывает продление в корутине, пока выполняется долгая задача, и останавливает его перед `ack`/`release`/`fail`. Сторонние драйверы и декораторы могут реализовать интерфейс или пробросить его к внутреннему драйверу.
+Опциональная возможность `QueueLeaseRenewalInterface::renew(QueueMessage $message, int $now, int $visibilityTimeout): int` продлевает `reservedUntil` активной задачи с проверкой reservation token; её реализуют InMemory/Redis/Database драйверы. Воркер автоматически вызывает продление в корутине, пока выполняется долгая задача, и останавливает его перед `ack`/`release`/`fail`. Вне корутины используется централизованный планировщик `LeaseRenewer`: один общий обработчик `SIGUSR2` (с сохранением/восстановлением предыдущего handler'а и async-настройки, refcount для нескольких renewer'ов) лишь выставляет флаг, без сетевого/файлового I/O; I/O продления выполняется в основном цикле через `LeaseRenewer::dispatchPending()` (воркер вызывает его в цикле). Таймерный дочерний процесс отправляет сигнал с точностью до 10 мс; интервал продления строго меньше visibility timeout (`max(0.05, min(timeout/5, 5))`, для timeout=1с — 0.2с). Полностью блокирующий синхронный обработчик без корутин/изоляции не уступает управление, поэтому для него lease не продлевается внутри handler'а — используйте корутину или `IsolatedJobHandlerInterface`/`isolated: true`; в синхронном режиме без pcntl продление выполняется только на точках `dispatchPending()`. Сторонние драйверы и декораторы могут реализовать интерфейс или пробросить его к внутреннему драйверу (включая `InstrumentedQueueDriver`). Ошибки `reserve()` логируются, воркер делает backoff и продолжает цикл; `reserveTimeout` ограничивает ожидание reserve в корутине. `QueueMessage::timeout` ограничивает выполнение `Future`-обработчика (для синхронного обработчика превышение фиксируется после возврата как `TimeoutException`).
 
 ### InMemoryQueueDriver
 
@@ -182,11 +184,23 @@ $driver = new DatabaseQueueDriver(
 );
 ```
 
-`QueueSchema` также умеет отдавать SQL для миграций: `toSql('sqlite'|'pgsql'|'mysql')` / `statements()`, `dropSql($driver)`. Имена таблиц по умолчанию — `queue_jobs` и `queue_failed_jobs`; можно передать свои: `new QueueSchema('app_', 'jobs_custom', 'jobs_failed')`. Правила префикса: пустая строка либо `[A-Za-z_][A-Za-z0-9_]*`, не длиннее 16 символов. Схема идемпотентна (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`; для MySQL индексы объявляются в `CREATE TABLE`).
+`QueueSchema` также умеет отдавать SQL для миграций: `toSql('sqlite'|'pgsql'|'mysql')` / `statements()`, `dropSql($driver)`. Имена таблиц по умолчанию — `queue_jobs` и `queue_failed_jobs`; можно передать свои: `new QueueSchema('app_', 'jobs_custom', 'jobs_failed')`. Правила префикса: пустая строка либо `[A-Za-z_][A-Za-z0-9_]*`, не длиннее 16 символов. Схема идемпотентна (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`; для MySQL индексы объявляются в `CREATE TABLE`). `create()` дополнительно вызывает `upgrade()`.
 
-Поля `queue_jobs`: `id`, `queue`, `job_class`, `payload` (JSON), `attempts`, `max_attempts`, `available_at`, `reserved_at`, `reserved_until`, `reservation_token`, `timeout`, `unique_id`, `created_at`, `failed_at`. Поля failed-таблицы: `id`, `queue`, `job_class`, `payload`, `attempts`, `max_attempts`, `available_at`, `created_at`, `failed_at`, `exception_class`, `exception_message`.
+**Обновление существующей БД:** колонка `metadata` и уникальный индекс `(queue, unique_id)` добавлены в схему; `QueueSchema::upgrade(ConnectionInterface $connection, ?Closure $onWarning = null)` (SQLite/PostgreSQL/MySQL, вызывается из `create()`) идемпотентно добавляет `metadata` (`ALTER TABLE ... ADD COLUMN metadata`), создаёт отсутствующие обычные индексы/уникальный индекс и при отсутствии таблиц создаёт их. Без `upgrade()`/повторного `create()` старые таблицы падают на `INSERT` при `push()`. Если в legacy-таблице есть дубли `(queue, unique_id)` с непустым `unique_id`, уникальный индекс не создаётся (данные не удаляются), а сообщение уходит в `$onWarning` или `error_log`; устраните дубли и повторите `upgrade()`. Старые строки после миграции читаются с `metadata = []`.
 
-Резервирование атомарно: транзакция выбирает доступную задачу и условным `UPDATE ... WHERE reserved_until IS NULL OR reserved_until <= ?` помечает её; при гонке/блокировке операция повторяется. Для нескольких конкурентных воркеров передайте `ConnectionPool` или соединение с пулом.
+Поля `queue_jobs`: `id`, `queue`, `job_class`, `payload` (JSON), `attempts`, `max_attempts`, `available_at`, `reserved_at`, `reserved_until`, `reservation_token`, `timeout`, `unique_id`, `metadata` (JSON), `created_at`, `failed_at`; уникальный индекс по `(queue, unique_id)`. Поля failed-таблицы: `id`, `queue`, `job_class`, `payload`, `attempts`, `max_attempts`, `available_at`, `created_at`, `failed_at`, `exception_class`, `exception_message`.
+
+```php
+use Renesans\Queue\QueueSchema;
+
+$schema = new QueueSchema('app_');
+$schema->upgrade($connection, static function (string $message): void {
+    error_log($message);
+});
+// или $schema->create($connection) — также идемпотентно создаст/обновит схему
+```
+
+Резервирование атомарно: транзакция выбирает доступную задачу (PostgreSQL/MySQL — `FOR UPDATE SKIP LOCKED`) и условным `UPDATE ... WHERE reserved_until IS NULL OR reserved_until <= ?` помечает её; при гонке/блокировке операция повторяется. Повреждённый payload после резервирования помечается failed и удаляется из jobs, не блокируя очередь. Для нескольких конкурентных воркеров передайте `ConnectionPool` или соединение с пулом.
 
 Пример миграции:
 
@@ -212,6 +226,7 @@ final class QueueTablesMigration extends AbstractMigration
     public function up(ConnectionInterface $connection): void
     {
         $this->schema->create($connection);
+        $this->schema->upgrade($connection);
     }
 
     public function down(ConnectionInterface $connection): void
@@ -421,7 +436,7 @@ return [
 `OrmServiceProvider`). `queue.worker` парсится в `WorkerOptions::fromArray()`.
 
 Обработчики регистрируйте в `HandlerRegistry` из контейнера (провайдер создаёт его с
-`new HandlerRegistry(true)`), например в своём `AppServiceProvider::register()`/`boot()`.
+`new HandlerRegistry()`, автоинстанцирование по имени отключено), например в своём `AppServiceProvider::register()`/`boot()`. Опции конкретного connection переопределяют глобальные и передаются в `Queue`/`Worker`; при необходимости можно явно создать `new HandlerRegistry(true)`.
 
 ## CLI-команды
 

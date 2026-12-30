@@ -8,6 +8,12 @@ final class SensitiveDataMasker
 {
     public const string REDACTED = '[REDACTED]';
 
+    private const int MAX_STRING_LENGTH = 4096;
+
+    private const string CONTROL_CHARS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F";
+
+    private const string SENSITIVE_PARAM_PATTERN = '~([?&;](?:[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|pwd|api[_-]?key|credential|authorization|cookie|session(?:[_-]?id)?|otp|totp|recovery[_-]?code|passcode|signature|sig|code)))=([^&#\s]*)~i';
+
     /**
      * @var list<string>
      */
@@ -42,13 +48,15 @@ final class SensitiveDataMasker
         $masked = [];
 
         foreach ($metadata as $key => $value) {
-            if (self::isSensitiveKey($key)) {
-                $masked[$key] = self::REDACTED;
+            $safeKey = self::sanitizeText($key, 255);
+
+            if (self::isSensitiveKey($safeKey)) {
+                $masked[$safeKey] = self::REDACTED;
 
                 continue;
             }
 
-            $masked[$key] = self::maskValue($value);
+            $masked[$safeKey] = self::maskValue($value);
         }
 
         return $masked;
@@ -56,15 +64,58 @@ final class SensitiveDataMasker
 
     public static function maskString(string $value): string
     {
+        $hasAuthScheme = stripos($value, 'bearer') !== false || stripos($value, 'basic') !== false;
+        $hasJwt = str_contains($value, 'eyJ');
+
+        if (!$hasAuthScheme && !$hasJwt && !str_contains($value, '?') && !str_contains($value, '&') && !str_contains($value, ';')) {
+            return self::sanitizeText($value, self::MAX_STRING_LENGTH);
+        }
+
         if (preg_match('/^(?:bearer|basic)\s+\S+/i', $value) === 1) {
             return self::REDACTED;
         }
 
-        if (preg_match('/\AeyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\z/', $value) === 1) {
+        if ($hasJwt && preg_match('/\AeyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\z/', $value) === 1) {
             return self::REDACTED;
         }
 
-        return $value;
+        if (str_contains($value, '?') || str_contains($value, '&') || str_contains($value, ';')) {
+            $masked = preg_replace(
+                self::SENSITIVE_PARAM_PATTERN,
+                '$1=' . self::REDACTED,
+                $value,
+            );
+
+            if (is_string($masked)) {
+                $value = $masked;
+            }
+        }
+
+        if ($hasAuthScheme) {
+            $masked = preg_replace(
+                '/(?:bearer|basic)\s+[A-Za-z0-9._~+\/=-]+/i',
+                self::REDACTED,
+                $value,
+            );
+
+            if (is_string($masked)) {
+                $value = $masked;
+            }
+        }
+
+        if ($hasJwt) {
+            $masked = preg_replace(
+                '/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b/',
+                self::REDACTED,
+                $value,
+            );
+
+            if (is_string($masked)) {
+                $value = $masked;
+            }
+        }
+
+        return self::sanitizeText($value, self::MAX_STRING_LENGTH);
     }
 
     private static function isSensitiveKey(string $key): bool
@@ -99,13 +150,15 @@ final class SensitiveDataMasker
             $masked = [];
 
             foreach ($value as $key => $item) {
-                if (is_string($key) && self::isSensitiveKey($key)) {
-                    $masked[$key] = self::REDACTED;
+                $safeKey = is_string($key) ? self::sanitizeText($key, 255) : $key;
+
+                if (is_string($safeKey) && self::isSensitiveKey($safeKey)) {
+                    $masked[$safeKey] = self::REDACTED;
 
                     continue;
                 }
 
-                $masked[$key] = self::maskValue($item);
+                $masked[$safeKey] = self::maskValue($item);
             }
 
             return $masked;
@@ -121,6 +174,30 @@ final class SensitiveDataMasker
 
         if (is_resource($value)) {
             return '[resource ' . get_resource_type($value) . ']';
+        }
+
+        return $value;
+    }
+
+    private static function sanitizeText(string $value, int $maxLength): string
+    {
+        $length = strlen($value);
+
+        if (strcspn($value, self::CONTROL_CHARS) !== $length) {
+            $sanitized = preg_replace_callback(
+                '/[\x00-\x1F\x7F]/',
+                static fn (array $match): string => sprintf('\\x%02X', ord($match[0])),
+                $value,
+            );
+
+            if (is_string($sanitized)) {
+                $value = $sanitized;
+                $length = strlen($value);
+            }
+        }
+
+        if ($length > $maxLength) {
+            return substr($value, 0, $maxLength) . '...[truncated]';
         }
 
         return $value;

@@ -21,6 +21,9 @@ final class Http3Push
     /** @var list<array{0: string, 1: string}> */
     public array $responseHeaders = [];
 
+    /** @var list<array{0: string, 1: string}> */
+    public array $trailers = [];
+
     public string $body = '';
 
     public bool $finished = false;

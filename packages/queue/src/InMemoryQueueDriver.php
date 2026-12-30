@@ -37,6 +37,14 @@ final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryI
             throw new QueueDriverException(sprintf('Job "%s" already exists in queue "%s"', $message->id, $queue));
         }
 
+        if ($message->uniqueId !== null && isset($this->queues[$queue])) {
+            foreach ($this->queues[$queue] as $existingId => [$existing]) {
+                if ($existing->uniqueId === $message->uniqueId) {
+                    return (string) $existingId;
+                }
+            }
+        }
+
         $stored = $message->reservationToken === null ? $message : $message->withReservationToken(null);
         $this->queues[$queue][$message->id] = [$stored, 0];
 
@@ -81,6 +89,7 @@ final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryI
                 timeout: $message->timeout,
                 uniqueId: $message->uniqueId,
                 reservationToken: $token,
+                metadata: $message->metadata,
             );
             $entries[$id] = [$updated, $reservedUntil];
 
@@ -129,6 +138,7 @@ final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryI
             timeout: $stored->timeout,
             uniqueId: $stored->uniqueId,
             reservationToken: null,
+            metadata: $stored->metadata,
         );
         $this->queues[$message->queue][$message->id] = [$updated, 0];
     }

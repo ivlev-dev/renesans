@@ -16,10 +16,14 @@ use Renesans\Database\Exception\UniqueConstraintViolationException;
 use Renesans\Database\Mysql\Internal\Protocol;
 use Renesans\Database\Mysql\MysqlDriver;
 use Renesans\Database\Mysql\Tests\Support\FakeMysqlServer;
+use Renesans\Coroutine\Future;
 use Renesans\Database\PoolOptions;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
+
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
 
 require_once __DIR__ . '/Support/FakeMysqlServer.php';
 
@@ -309,6 +313,161 @@ final class MysqlConnectionProtocolTest extends TestCase
             ),
             $this->loop,
         );
+    }
+
+    #[Test]
+    public function requestTimeoutClosesDirectConnectionAndPreventsDesync(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+        $server->responseDelay = 0.1;
+
+        try {
+            $connection = $this->connect($server, ['request_timeout' => 0.02]);
+
+            try {
+                $this->runCoroutine(static fn () => $connection->query('SELECT 1'));
+                self::fail('Expected timeout');
+            } catch (ConnectionException $error) {
+                self::assertStringContainsString('timed out', $error->getMessage());
+            }
+
+            self::assertTrue($connection->isClosed());
+
+            try {
+                $this->runCoroutine(static fn () => $connection->query('SELECT 2'));
+                self::fail('Expected closed connection');
+            } catch (ConnectionException) {
+                $this->addToAssertionCount(1);
+            }
+        } finally {
+            $server->close();
+        }
+    }
+
+    #[Test]
+    public function rejectsInvalidTimeoutOptions(): void
+    {
+        foreach ([
+            ['connect_timeout' => 'abc'],
+            ['connect_timeout' => 0],
+            ['connect_timeout' => -1],
+            ['request_timeout' => 'slow'],
+            ['request_timeout' => 0],
+            ['request_timeout' => INF],
+        ] as $bad) {
+            try {
+                (new MysqlDriver())->connect(
+                    new ConnectionOptions(
+                        'mysql',
+                        host: '127.0.0.1',
+                        port: 1,
+                        options: $bad,
+                    ),
+                    $this->loop,
+                );
+                self::fail('Expected timeout validation error for ' . \json_encode($bad));
+            } catch (ConnectionException $error) {
+                self::assertStringContainsString('timeout', $error->getMessage());
+            }
+        }
+    }
+
+    #[Test]
+    public function rejectsSequenceMismatchAndClosesConnection(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+        $server->overrideResponseSequence = 5;
+
+        try {
+            $connection = $this->connect($server);
+
+            try {
+                $this->runCoroutine(static fn () => $connection->query('SELECT 1'));
+                self::fail('Expected sequence mismatch');
+            } catch (QueryException $error) {
+                self::assertStringContainsString('sequence mismatch', $error->getMessage());
+            }
+
+            self::assertTrue($connection->isClosed());
+        } finally {
+            $server->close();
+        }
+    }
+
+    #[Test]
+    public function rejectsFullAuthenticationOverPlaintextWithoutOptIn(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+        $server->authPlugin = 'caching_sha2_password';
+        $server->fullAuthRequired = true;
+
+        try {
+            try {
+                $this->connect($server);
+                self::fail('Expected plaintext full auth rejection');
+            } catch (ConnectionException $error) {
+                self::assertStringContainsString('requires TLS or allow_public_key_retrieval', $error->getMessage());
+            }
+        } finally {
+            $server->close();
+        }
+    }
+
+    #[Test]
+    public function doesNotTreatLargeFieldStartingWithFeAsTerminatorUnderDeprecateEof(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+        $server->deprecateEof = true;
+
+        try {
+            $connection = $this->connect($server);
+            $method = new \ReflectionMethod($connection, 'isResultTerminator');
+            $rowLike = "\xFE" . str_repeat("\x01", 20);
+
+            self::assertFalse($method->invoke($connection, $rowLike));
+            self::assertTrue($method->invoke($connection, "\xFE\x00\x00" . pack('vv', 2, 0)));
+        } finally {
+            $server->close();
+        }
+    }
+
+    #[Test]
+    public function isolatesDirectTransactionBetweenCoroutines(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+
+        try {
+            $connection = $this->connect($server);
+            $first = async(static function () use ($connection): void {
+                $connection->beginTransaction();
+                delay(0.05);
+                $connection->commit();
+            });
+            $second = async(static function () use ($connection): mixed {
+                delay(0.01);
+
+                return $connection->query('SELECT 1');
+            });
+            $deadline = \hrtime(true) + 2_000_000_000;
+
+            while (!$first->isSettled() || !$second->isSettled()) {
+                if (\hrtime(true) >= $deadline) {
+                    self::fail('Coroutines did not finish in time');
+                }
+
+                $this->loop->runOnce(Duration::fromMilliseconds(2));
+            }
+
+            $first->await();
+            self::assertInstanceOf(\Renesans\Database\Result::class, $second->await());
+            $sqls = \array_map(
+                static fn (string $payload): string => \substr($payload, 1),
+                $server->commands,
+            );
+            self::assertSame(['BEGIN', 'COMMIT', 'SELECT 1'], $sqls);
+        } finally {
+            $server->close();
+        }
     }
 
     /**

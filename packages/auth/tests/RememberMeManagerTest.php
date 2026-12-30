@@ -235,6 +235,7 @@ final class RememberMeManagerTest extends TestCase
         self::assertSame('u-1', $first->token->getUserId());
         self::assertNull($store->find('s1'));
 
+        self::assertFalse($store->consume('s1', hash('sha256', 'wrong'), 1001)->isReuse());
         $second = $store->consume('s1', hash('sha256', 'v1'), 1001);
         self::assertFalse($second->isConsumed());
         self::assertTrue($second->isReuse());
@@ -263,6 +264,14 @@ final class RememberMeManagerTest extends TestCase
         self::assertTrue($firstAuth->isAuthenticated());
         self::assertNotNull($firstAuth->cookie);
         [$newSelector] = explode(':', $firstAuth->cookie->value);
+        self::assertNotNull($store->find($newSelector));
+
+        [$oldSelector] = explode(':', $firstCookie->value);
+        $forgedReplay = $manager->authenticate($this->requestWithCookie(
+            'renesans_remember',
+            $oldSelector . ':' . $this->base64Url32(),
+        ));
+        self::assertFalse($forgedReplay->isAuthenticated());
         self::assertNotNull($store->find($newSelector));
 
         $replay = $manager->authenticate($this->requestWithCookie('renesans_remember', $firstCookie->value));

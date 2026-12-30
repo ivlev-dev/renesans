@@ -56,13 +56,13 @@ final class PersistentCollection implements Collection
             return;
         }
 
-        $this->initialized = true;
-
         if ($this->loader !== null) {
             $loaded = ($this->loader)();
             $this->elements = is_array($loaded) ? array_values($loaded) : [];
             $this->index->rebuild($this->elements);
         }
+
+        $this->initialized = true;
     }
 
     public function isInitialized(): bool

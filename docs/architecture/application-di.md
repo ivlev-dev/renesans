@@ -1,10 +1,10 @@
 # Application, DI и конфигурация
 
-Пакеты: [`renesans/application`](../../packages/application/README.md),
-[`renesans/di`](../../packages/di/README.md),
-[`renesans/config`](../../packages/config/README.md),
-[`renesans/console`](../../packages/console/README.md),
-[`renesans/application-bindings`](../../packages/application-bindings/README.md).
+Пакеты: [`renesans/application`](https://github.com/ivlev-dev/renesans/blob/main/packages/application/README.md),
+[`renesans/di`](https://github.com/ivlev-dev/renesans/blob/main/packages/di/README.md),
+[`renesans/config`](https://github.com/ivlev-dev/renesans/blob/main/packages/config/README.md),
+[`renesans/console`](https://github.com/ivlev-dev/renesans/blob/main/packages/console/README.md),
+[`renesans/application-bindings`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/README.md).
 
 ## Загрузка приложения
 
@@ -120,7 +120,7 @@ scope DI к каждому HTTP-запросу и HTTP/2-потоку через
 
 ## Провайдеры и инструментация
 
-ServiceProvider'ы живут в [`renesans/application-bindings`](../../packages/application-bindings/README.md)
+ServiceProvider'ы живут в [`renesans/application-bindings`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/README.md)
 (пространство имён `Renesans\Bindings\<Domain>`): `Cache`, `Logger`, `Migrations`, `Orm`
 (алиас `Bindings\Orm\Provider\OrmServiceProvider`), `Queue`, `Scheduler`, `Csrf`, `Events`,
 `Features`, `Filesystem`, `Mailer`, `Observability`, `RateLimit`, `Security`, `Session`,

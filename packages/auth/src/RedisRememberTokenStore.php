@@ -60,11 +60,26 @@ return 1
 LUA;
 
     private const string CONSUME_SCRIPT = <<<'LUA'
+local function ct_eq(a, b)
+    if type(a) ~= 'string' or type(b) ~= 'string' or #a ~= #b then
+        return false
+    end
+    local diff = 0
+    for i = 1, #a do
+        if string.byte(a, i) ~= string.byte(b, i) then
+            diff = diff + 1
+        end
+    end
+    return diff == 0
+end
 local raw = redis.call('GET', KEYS[1])
 if not raw then
     local consumed = redis.call('GET', KEYS[2])
     if consumed then
-        return {'reuse', consumed}
+        local okc, consumedData = pcall(cjson.decode, consumed)
+        if okc and type(consumedData) == 'table' and type(consumedData.userId) == 'string' and consumedData.userId ~= '' and ct_eq(consumedData.validatorHash, ARGV[1]) then
+            return {'reuse', consumedData.userId}
+        end
     end
     return {'rejected'}
 end
@@ -88,7 +103,7 @@ if expiresAt <= now then
     end
     return {'rejected'}
 end
-if validatorHash ~= ARGV[1] then
+if not ct_eq(validatorHash, ARGV[1]) then
     return {'rejected'}
 end
 redis.call('DEL', KEYS[1])
@@ -97,7 +112,8 @@ if type(data.uk) == 'string' then
 end
 local ttl = expiresAt - now
 if ttl > 0 then
-    redis.call('SETEX', KEYS[2], ttl, userId)
+    local tomb = cjson.encode({userId = userId, validatorHash = validatorHash})
+    redis.call('SETEX', KEYS[2], ttl, tomb)
 end
 return {'consumed', raw}
 LUA;

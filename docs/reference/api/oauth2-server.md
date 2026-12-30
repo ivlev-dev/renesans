@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Renesans\OAuth2\Server\Device`, `Renesans\OAuth2\Server\Dpop`, `Renesans\OAuth2\Server\Endpoint`, `Renesans\OAuth2\Server\Exception`, `Renesans\OAuth2\Server\Middleware`, `Renesans\OAuth2\Server\Model`, `Renesans\OAuth2\Server\Security`, `Renesans\OAuth2\Server\Store`, `Renesans\OAuth2\Server\Store\Redis`, `Renesans\OAuth2\Server\Support`, `Renesans\OAuth2\Server\Token`. Публичных типов: 91.
+Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Renesans\OAuth2\Server\Device`, `Renesans\OAuth2\Server\Dpop`, `Renesans\OAuth2\Server\Endpoint`, `Renesans\OAuth2\Server\Exception`, `Renesans\OAuth2\Server\Middleware`, `Renesans\OAuth2\Server\Model`, `Renesans\OAuth2\Server\Security`, `Renesans\OAuth2\Server\Store`, `Renesans\OAuth2\Server\Store\Redis`, `Renesans\OAuth2\Server\Support`, `Renesans\OAuth2\Server\Token`. Публичных типов: 94.
 
 ## `Renesans\OAuth2\Server\AccessTokenContext`
 
@@ -151,7 +151,7 @@ Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Re
 **Methods**
 
 - `public function __construct(Renesans\OAuth2\Server\ServerOptions $options)`
-- `public function respond(string $redirectUri, string $responseMode, array $params, string $clientId): Renesans\OAuth2\Server\Authorization\AuthorizationResponse`
+- `public function respond(string $redirectUri, string $responseMode, array $params, string $clientId, ?string $responseType = null): Renesans\OAuth2\Server\Authorization\AuthorizationResponse`
 - `public function supportsJwtMode(string $responseMode): bool`
 
 ## `Renesans\OAuth2\Server\Authorization\RequestObjectValidator`
@@ -160,7 +160,7 @@ Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Re
 
 **Methods**
 
-- `public static function validate(string $requestObject, Renesans\OAuth2\Server\Model\Client $client, ?string $issuer, string $authorizationEndpoint, int $now, int $leeway = 300, ?Renesans\OAuth2\Server\Dpop\DpopReplayStoreInterface $replayStore = null): array`
+- `public static function validate(string $requestObject, Renesans\OAuth2\Server\Model\Client $client, ?string $issuer, string $authorizationEndpoint, int $now, int $leeway = 0, ?Renesans\OAuth2\Server\Dpop\DpopReplayStoreInterface $replayStore = null, ?int $lifetime = null): array`
 
 ## `Renesans\OAuth2\Server\Device\DeviceAuthorizationService`
 
@@ -311,7 +311,7 @@ Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Re
 
 **Methods**
 
-- `public function __construct(Renesans\OAuth2\Server\Store\ClientStoreInterface $clients, Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface $store, Renesans\OAuth2\Server\ServerOptions $options = new \Renesans\OAuth2\Server\ServerOptions(...), ?Renesans\OAuth2\Server\Device\DeviceAuthorizationService $service = null)`
+- `public function __construct(Renesans\OAuth2\Server\Store\ClientStoreInterface $clients, Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface $store, Renesans\OAuth2\Server\ServerOptions $options = new \Renesans\OAuth2\Server\ServerOptions(...), ?Renesans\OAuth2\Server\Device\DeviceAuthorizationService $service = null, ?Renesans\OAuth2\Server\Security\RateLimiterInterface $rateLimiter = null)`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
 ## `Renesans\OAuth2\Server\Endpoint\DeviceVerificationEndpoint`
@@ -322,7 +322,7 @@ Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Re
 
 **Methods**
 
-- `public function __construct(Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface|Renesans\OAuth2\Server\Device\DeviceAuthorizationService $storeOrService, ?Renesans\OAuth2\Server\ServerOptions $options = null, ?Renesans\OAuth2\Server\Device\DeviceUserCodeRateLimiterInterface $rateLimiter = null)`
+- `public function __construct(Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface|Renesans\OAuth2\Server\Device\DeviceAuthorizationService $storeOrService, ?Renesans\OAuth2\Server\ServerOptions $options = null, ?Renesans\OAuth2\Server\Device\DeviceUserCodeRateLimiterInterface $rateLimiter = null, ?Closure $csrfValidator = null, ?string $csrfSecret = null, bool $allowOriginlessBrowserRequests = false)`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
 ## `Renesans\OAuth2\Server\Endpoint\IntrospectionEndpoint`
@@ -349,7 +349,7 @@ Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Re
 
 **Methods**
 
-- `public function __construct(Renesans\OAuth2\Server\Store\ClientStoreInterface $clients, Renesans\OAuth2\Server\Store\PushedAuthorizationRequestStoreInterface $requests, Renesans\OAuth2\Server\ServerOptions $options = new \Renesans\OAuth2\Server\ServerOptions(...))`
+- `public function __construct(Renesans\OAuth2\Server\Store\ClientStoreInterface $clients, Renesans\OAuth2\Server\Store\PushedAuthorizationRequestStoreInterface $requests, Renesans\OAuth2\Server\ServerOptions $options = new \Renesans\OAuth2\Server\ServerOptions(...), ?Renesans\OAuth2\Server\Security\RateLimiterInterface $rateLimiter = null)`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 
 ## `Renesans\OAuth2\Server\Endpoint\RevocationEndpoint`
@@ -635,10 +635,10 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(string $clientId, string $name = '', ?string $secretHash = null, array $redirectUris = [], array $allowedGrantTypes = [0 => 'authorization_code', 1 => 'refresh_token'], array $scopes = [], bool $confidential = false, string $tokenEndpointAuthMethod = 'client_secret_basic', bool $requirePushedAuthorizationRequests = false, array $jwks = [])`
-- `public function checkSecret(string $secret): bool`
-- `public static function confidential(string $clientId, string $secret, array $redirectUris = [], array $scopes = [], array $allowedGrantTypes = [0 => 'authorization_code', 1 => 'refresh_token'], string $name = '', string $tokenEndpointAuthMethod = 'client_secret_basic', bool $requirePushedAuthorizationRequests = false, array $jwks = []): Renesans\OAuth2\Server\Model\Client`
+- `public function checkSecret(string $secret, ?string $pepper = null): bool`
+- `public static function confidential(string $clientId, string $secret, array $redirectUris = [], array $scopes = [], array $allowedGrantTypes = [0 => 'authorization_code', 1 => 'refresh_token'], string $name = '', string $tokenEndpointAuthMethod = 'client_secret_basic', bool $requirePushedAuthorizationRequests = false, array $jwks = [], ?string $secretPepper = null): Renesans\OAuth2\Server\Model\Client`
 - `public function hasJwks(): bool`
-- `public static function hashSecret(string $secret): string`
+- `public static function hashSecret(string $secret, ?string $pepper = null): string`
 - `public function isAllowedRedirectUri(string $redirectUri): bool`
 - `public function isConfidential(): bool`
 - `public function isPublic(): bool`
@@ -646,6 +646,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public function requiresPushedAuthorizationRequests(): bool`
 - `public function scopeSet(): Renesans\OAuth2\Server\Model\ScopeSet`
 - `public function supportsGrant(string $grantType): bool`
+
+## `Renesans\OAuth2\Server\Model\ClientSecretHasher`
+
+**final class** · namespace `Renesans\OAuth2\Server\Model`
+
+**Methods**
+
+- `public static function hash(string $secret): string`
+- `public static function verify(string $hash, string $secret): bool`
 
 ## `Renesans\OAuth2\Server\Model\DeviceAuthorization`
 
@@ -728,6 +737,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Properties**
 
+- `public readonly ?int $authTime`
 - `public readonly ?string $dpopJkt`
 - `public readonly ?string $parentTokenHash`
 - `public readonly ?string $userId`
@@ -740,7 +750,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $tokenHash, string $clientId, ?string $userId, Renesans\OAuth2\Server\Model\ScopeSet $scopes, int $expiresAt, int $createdAt, string $familyId, ?string $parentTokenHash = null, bool $revoked = false, ?string $dpopJkt = null)`
+- `public function __construct(string $tokenHash, string $clientId, ?string $userId, Renesans\OAuth2\Server\Model\ScopeSet $scopes, int $expiresAt, int $createdAt, string $familyId, ?string $parentTokenHash = null, bool $revoked = false, ?string $dpopJkt = null, ?int $authTime = null)`
 - `public function isDpopBound(): bool`
 - `public function isExpired(int $now): bool`
 - `public function isRevoked(): bool`
@@ -796,12 +806,16 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?array $allowedScopes`
 - `public readonly ?array $introspectionClients`
 - `public readonly ?string $authorizationResponseSigningAlgorithm`
+- `public readonly ?string $clientSecretPepper`
+- `public readonly ?string $deviceVerificationCsrfSecret`
 - `public readonly ?string $deviceVerificationUri`
 - `public readonly ?string $issuer`
 - `public readonly ?string $jwtAlgorithm`
+- `public readonly array $defaultScopes`
 - `public readonly array $requiredScopes`
 - `public readonly bool $allowPlainPkce`
 - `public readonly bool $enableRefreshRotation`
+- `public readonly bool $introspectionAllowCrossClient`
 - `public readonly bool $requirePushedAuthorizationRequests`
 - `public readonly int $accessTokenTtl`
 - `public readonly int $authorizationCodeTtl`
@@ -811,11 +825,12 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly int $dpopProofLifetime`
 - `public readonly int $pushedAuthorizationRequestTtl`
 - `public readonly int $refreshTokenTtl`
+- `public readonly int $requestObjectLeeway`
 - `public readonly int $requestObjectLifetime`
 
 **Methods**
 
-- `public function __construct(?string $issuer = null, int $accessTokenTtl = 3600, int $refreshTokenTtl = 2592000, int $authorizationCodeTtl = 600, bool $enableRefreshRotation = true, ?array $allowedScopes = null, ?Closure $clock = null, bool $allowPlainPkce = false, ?Renesans\Jwt\JwtManager $jwtManager = null, ?string $jwtAlgorithm = null, ?array $introspectionClients = null, array $requiredScopes = [], ?Renesans\OAuth2\Server\Token\IdTokenProviderInterface $idTokenProvider = null, int $deviceCodeTtl = 600, int $devicePollingInterval = 5, ?string $deviceVerificationUri = null, int $pushedAuthorizationRequestTtl = 90, bool $requirePushedAuthorizationRequests = false, int $dpopProofLifetime = 300, ?Renesans\Jwt\JwtManager $authorizationResponseJwtManager = null, ?string $authorizationResponseSigningAlgorithm = null, int $authorizationResponseTtl = 600, int $requestObjectLifetime = 300)`
+- `public function __construct(?string $issuer = null, int $accessTokenTtl = 3600, int $refreshTokenTtl = 2592000, int $authorizationCodeTtl = 600, bool $enableRefreshRotation = true, ?array $allowedScopes = null, ?Closure $clock = null, bool $allowPlainPkce = false, ?Renesans\Jwt\JwtManager $jwtManager = null, ?string $jwtAlgorithm = null, ?array $introspectionClients = null, array $requiredScopes = [], ?Renesans\OAuth2\Server\Token\IdTokenProviderInterface $idTokenProvider = null, int $deviceCodeTtl = 600, int $devicePollingInterval = 5, ?string $deviceVerificationUri = null, int $pushedAuthorizationRequestTtl = 90, bool $requirePushedAuthorizationRequests = false, int $dpopProofLifetime = 300, ?Renesans\Jwt\JwtManager $authorizationResponseJwtManager = null, ?string $authorizationResponseSigningAlgorithm = null, int $authorizationResponseTtl = 600, int $requestObjectLifetime = 300, int $requestObjectLeeway = 0, ?string $clientSecretPepper = null, bool $introspectionAllowCrossClient = false, array $defaultScopes = [], ?string $deviceVerificationCsrfSecret = null)`
 - `public function now(): int`
 - `public function usesJwtAccessTokens(): bool`
 - `public function withIdTokenProvider(?Renesans\OAuth2\Server\Token\IdTokenProviderInterface $provider): Renesans\OAuth2\Server\OAuth2Options`
@@ -834,16 +849,16 @@ _Публичных членов, объявленных в этом типе, �
 - `public function authorizationService(): Renesans\OAuth2\Server\Authorization\AuthorizationService`
 - `public function bearerMiddleware(Renesans\OAuth2\Server\Model\ScopeSet|array $requiredScopes = []): Renesans\OAuth2\Server\Middleware\BearerTokenMiddleware`
 - `public function clients(): Renesans\OAuth2\Server\Store\ClientStoreInterface`
-- `public function deviceAuthorizationEndpoint(): Renesans\OAuth2\Server\Endpoint\DeviceAuthorizationEndpoint`
+- `public function deviceAuthorizationEndpoint(?Renesans\OAuth2\Server\Security\RateLimiterInterface $rateLimiter = null): Renesans\OAuth2\Server\Endpoint\DeviceAuthorizationEndpoint`
 - `public function deviceAuthorizationService(): Renesans\OAuth2\Server\Device\DeviceAuthorizationService`
 - `public function deviceCodes(): Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface`
-- `public function deviceVerificationEndpoint(?Renesans\OAuth2\Server\Device\DeviceUserCodeRateLimiterInterface $rateLimiter = null): Renesans\OAuth2\Server\Endpoint\DeviceVerificationEndpoint`
+- `public function deviceVerificationEndpoint(?Renesans\OAuth2\Server\Device\DeviceUserCodeRateLimiterInterface $rateLimiter = null, ?Closure $csrfValidator = null, ?string $csrfSecret = null, bool $allowOriginlessBrowserRequests = false): Renesans\OAuth2\Server\Endpoint\DeviceVerificationEndpoint`
 - `public function dpopMiddleware(Renesans\OAuth2\Server\Model\ScopeSet|array $requiredScopes = []): Renesans\OAuth2\Server\Middleware\DpopTokenMiddleware`
 - `public function dpopReplayStore(): Renesans\OAuth2\Server\Dpop\DpopReplayStoreInterface`
 - `public function introspectionEndpoint(): Renesans\OAuth2\Server\Endpoint\IntrospectionEndpoint`
-- `public function metadata(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $jwksUri = null, ?array $scopesSupported = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, ?array $grantTypes = null, ?array $responseModes = null, bool $requirePushedAuthorizationRequests = false, ?array $authorizationSigningAlgValues = null): Renesans\OAuth2\Server\Support\ServerMetadata`
+- `public function metadata(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $jwksUri = null, ?array $scopesSupported = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, ?array $grantTypes = null, ?array $responseModes = null, bool $requirePushedAuthorizationRequests = false, ?array $authorizationSigningAlgValues = null, ?array $codeChallengeMethods = null, ?bool $requestParameterSupported = null, ?bool $requestUriParameterSupported = null): Renesans\OAuth2\Server\Support\ServerMetadata`
 - `public function options(): Renesans\OAuth2\Server\ServerOptions`
-- `public function pushedAuthorizationEndpoint(): Renesans\OAuth2\Server\Endpoint\PushedAuthorizationEndpoint`
+- `public function pushedAuthorizationEndpoint(?Renesans\OAuth2\Server\Security\RateLimiterInterface $rateLimiter = null): Renesans\OAuth2\Server\Endpoint\PushedAuthorizationEndpoint`
 - `public function pushedAuthorizationRequests(): Renesans\OAuth2\Server\Store\PushedAuthorizationRequestStoreInterface`
 - `public function refreshTokens(): Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface`
 - `public function revocationEndpoint(): Renesans\OAuth2\Server\Endpoint\RevocationEndpoint`
@@ -856,8 +871,19 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\OAuth2\Server\Store\ClientStoreInterface $clients)`
+- `public function __construct(Renesans\OAuth2\Server\Store\ClientStoreInterface $clients, ?string $clientSecretPepper = null)`
 - `public function authenticate(Psr\Http\Message\ServerRequestInterface $request, array $params): Renesans\OAuth2\Server\Model\Client`
+
+## `Renesans\OAuth2\Server\Security\InMemoryRateLimiter`
+
+**final class** · namespace `Renesans\OAuth2\Server\Security`
+
+- Реализует: `Renesans\OAuth2\Server\Security\RateLimiterInterface`
+
+**Methods**
+
+- `public function __construct(int $maxRequests = 60, int $windowSeconds = 60, ?Closure $clock = null)`
+- `public function allow(string $key): bool`
 
 ## `Renesans\OAuth2\Server\Security\Pkce`
 
@@ -875,6 +901,14 @@ _Публичных членов, объявленных в этом типе, �
 - `public static function isValidMethod(string $method): bool`
 - `public static function isValidVerifier(string $verifier): bool`
 - `public static function verify(string $verifier, string $challenge, string $method = self::METHOD_S256): bool`
+
+## `Renesans\OAuth2\Server\Security\RateLimiterInterface`
+
+**interface** · namespace `Renesans\OAuth2\Server\Security`
+
+**Methods**
+
+- `public function allow(string $key): bool`
 
 ## `Renesans\OAuth2\Server\Security\TokenGenerator`
 
@@ -895,6 +929,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function withDeviceVerificationUri(?string $deviceVerificationUri): Renesans\OAuth2\Server\ServerOptions`
 - `public function withIdTokenProvider(?Renesans\OAuth2\Server\Token\IdTokenProviderInterface $provider): Renesans\OAuth2\Server\ServerOptions`
 
 ## `Renesans\OAuth2\Server\Store\AccessTokenStoreInterface`
@@ -1104,7 +1139,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:', ?Closure $clock = null)`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:', ?Closure $clock = null, int $tombstoneTtl = 2592000)`
 - `public function count(): int`
 - `public function deleteByHash(string $tokenHash): void`
 - `public function findByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\AccessToken`
@@ -1193,7 +1228,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:', ?Closure $clock = null)`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:', ?Closure $clock = null, int $tombstoneTtl = 2592000)`
 - `public function consumeByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
 - `public function count(): int`
 - `public function deleteByHash(string $tokenHash): void`
@@ -1288,7 +1323,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $jwksUri = null, array $responseTypes = [0 => 'code'], array $grantTypes = [0 => 'authorization_code', 1 => 'refresh_token', 2 => 'client_credentials', 3 => 'urn:ietf:params:oauth:grant-type:device_code'], array $tokenEndpointAuthMethods = [0 => 'client_secret_basic', 1 => 'client_secret_post', 2 => 'none'], array $codeChallengeMethods = [0 => 'S256', 1 => 'plain'], ?array $scopesSupported = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, array $responseModes = [0 => 'query', 1 => 'fragment', 2 => 'form_post', 3 => 'query.jwt', 4 => 'fragment.jwt', 5 => 'form_post.jwt', 6 => 'jwt'], bool $requestParameterSupported = true, bool $requestUriParameterSupported = true, array $authorizationSigningAlgValues = [], array $dpopSigningAlgValues = [0 => 'ES256', 1 => 'ES384', 2 => 'ES512', 3 => 'RS256', 4 => 'RS384', 5 => 'RS512', 6 => 'EdDSA'], bool $requirePushedAuthorizationRequests = false)`
+- `public function __construct(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $jwksUri = null, array $responseTypes = [0 => 'code'], array $grantTypes = [0 => 'authorization_code', 1 => 'refresh_token', 2 => 'client_credentials', 3 => 'urn:ietf:params:oauth:grant-type:device_code'], array $tokenEndpointAuthMethods = [0 => 'client_secret_basic', 1 => 'client_secret_post', 2 => 'none'], array $codeChallengeMethods = [0 => 'S256'], ?array $scopesSupported = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, array $responseModes = [0 => 'query', 1 => 'fragment', 2 => 'form_post', 3 => 'query.jwt', 4 => 'fragment.jwt', 5 => 'form_post.jwt', 6 => 'jwt'], bool $requestParameterSupported = false, bool $requestUriParameterSupported = false, array $authorizationSigningAlgValues = [], array $dpopSigningAlgValues = [0 => 'ES256', 1 => 'ES384', 2 => 'ES512', 3 => 'RS256', 4 => 'RS384', 5 => 'RS512', 6 => 'EdDSA'], bool $requirePushedAuthorizationRequests = false)`
 - `public function toArray(): array`
 - `public function toJson(): string`
 - `public function toResponse(): Psr\Http\Message\ResponseInterface`
@@ -1349,7 +1384,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function issueAccessToken(string $clientId, ?string $userId, Renesans\OAuth2\Server\Model\ScopeSet $scopes, ?string $familyId = null, ?string $dpopJkt = null): Renesans\OAuth2\Server\Token\IssuedAccessToken`
 - `public function issueIdTokenForAuthorizationCode(Renesans\OAuth2\Server\Model\AuthorizationCode $code, string $accessToken, array $context = []): ?string`
 - `public function issueIdTokenForRefresh(Renesans\OAuth2\Server\Model\RefreshToken $refreshToken, string $accessToken, array $context = []): ?string`
-- `public function issueRefreshToken(string $clientId, ?string $userId, Renesans\OAuth2\Server\Model\ScopeSet $scopes, ?string $familyId = null, ?string $parentTokenHash = null, ?string $dpopJkt = null): Renesans\OAuth2\Server\Token\IssuedRefreshToken`
+- `public function issueRefreshToken(string $clientId, ?string $userId, Renesans\OAuth2\Server\Model\ScopeSet $scopes, ?string $familyId = null, ?string $parentTokenHash = null, ?string $dpopJkt = null, ?int $authTime = null): Renesans\OAuth2\Server\Token\IssuedRefreshToken`
 - `public function options(): Renesans\OAuth2\Server\ServerOptions`
 - `public function resolveAccessToken(string $rawToken): ?Renesans\OAuth2\Server\Model\AccessToken`
 - `public function revokeAccessToken(string $rawToken): void`

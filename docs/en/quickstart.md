@@ -17,7 +17,7 @@ Service ports are not published to the host; containers communicate inside the `
 
 ## 2. Run the skeleton API
 
-[`skeleton/`](../../skeleton/README.md) is a complete API-only example: SQLite + ORM + migrations,
+[`skeleton/`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) is a complete API-only example: SQLite + ORM + migrations,
 PSR-3 logging, JSON auth API (sessions, CSRF, 2FA, passkeys, API tokens), security headers and
 health endpoints.
 

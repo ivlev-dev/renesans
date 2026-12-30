@@ -25,6 +25,7 @@ final class RuntimeOptionsTest extends TestCase
         $this->assertNull($options->memoryLimitMb);
         $this->assertSame(30.0, $options->reloadTimeout);
         $this->assertSame(3, $options->maxReloadAttempts);
+        $this->assertNull($options->commandReadyFallback);
     }
 
     #[Test]
@@ -42,6 +43,7 @@ final class RuntimeOptionsTest extends TestCase
             startupTimeout: 5.0,
             reloadTimeout: 15.0,
             maxReloadAttempts: 7,
+            commandReadyFallback: 0.25,
         );
 
         $this->assertSame(4, $options->workers);
@@ -50,6 +52,7 @@ final class RuntimeOptionsTest extends TestCase
         $this->assertSame(256, $options->memoryLimitMb);
         $this->assertSame(15.0, $options->reloadTimeout);
         $this->assertSame(7, $options->maxReloadAttempts);
+        $this->assertSame(0.25, $options->commandReadyFallback);
     }
 
     #[Test]
@@ -69,6 +72,10 @@ final class RuntimeOptionsTest extends TestCase
             static fn () => new RuntimeOptions(reloadTimeout: 0.0),
             static fn () => new RuntimeOptions(reloadTimeout: \INF),
             static fn () => new RuntimeOptions(maxReloadAttempts: -1),
+            static fn () => new RuntimeOptions(commandReadyFallback: 0.0),
+            static fn () => new RuntimeOptions(commandReadyFallback: -0.1),
+            static fn () => new RuntimeOptions(commandReadyFallback: \INF),
+            static fn () => new RuntimeOptions(commandReadyFallback: \NAN),
         ];
 
         foreach ($cases as $case) {

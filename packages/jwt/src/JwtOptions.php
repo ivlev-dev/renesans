@@ -24,9 +24,14 @@ final readonly class JwtOptions
         public ?string $typ = 'JWT',
         private ?Closure $clock = null,
         public bool $requireExpiration = true,
+        public int $maxTokenLength = 262144,
     ) {
         if ($this->leeway < 0) {
             throw new InvalidArgumentException('Leeway must not be negative');
+        }
+
+        if ($this->maxTokenLength < 1) {
+            throw new InvalidArgumentException('Max token length must be positive');
         }
     }
 

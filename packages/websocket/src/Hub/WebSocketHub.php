@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\WebSocket\Hub;
 
 use JsonException;
+use Renesans\WebSocket\Broadcast\ActiveSubscriptionBridgeInterface;
 use Renesans\WebSocket\Broadcast\PubSubBroadcastBridgeInterface;
 use Renesans\WebSocket\Exception\HubException;
 use Renesans\WebSocket\Message;
@@ -304,7 +305,13 @@ final class WebSocketHub
             throw new HubException('Cannot listen without a pub/sub broadcast bridge');
         }
 
-        if ($this->listening) {
+        if (
+            $this->listening
+            && (
+                !$this->bridge instanceof ActiveSubscriptionBridgeInterface
+                || $this->bridge->hasActiveSubscription($this->getBroadcastChannel())
+            )
+        ) {
             return;
         }
 
@@ -323,11 +330,26 @@ final class WebSocketHub
 
             throw new HubException('Failed to subscribe to broadcast channel: ' . $error->getMessage(), 0, $error);
         }
+
+        if (
+            !$this->bridge instanceof ActiveSubscriptionBridgeInterface
+            || !$this->bridge->hasActiveSubscription($channel)
+        ) {
+            $this->listening = false;
+        }
     }
 
     public function isListening(): bool
     {
-        return $this->listening;
+        if (!$this->listening || $this->bridge === null) {
+            return false;
+        }
+
+        if ($this->bridge instanceof ActiveSubscriptionBridgeInterface) {
+            return $this->bridge->hasActiveSubscription($this->getBroadcastChannel());
+        }
+
+        return true;
     }
 
     /**

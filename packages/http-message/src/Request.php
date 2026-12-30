@@ -97,9 +97,19 @@ class Request implements RequestInterface
 
         $new = clone $this;
         $new->uri = $uri;
+
         if (!$preserveHost) {
-            unset($new->headers['host']);
+            if ($uri->getHost() !== '') {
+                unset($new->headers['host']);
+            } elseif (!isset($this->headers['host'])) {
+                $previousHost = $this->deriveHostHeader();
+
+                if ($previousHost !== null) {
+                    $new->headers['host'] = ['name' => 'Host', 'values' => [$previousHost]];
+                }
+            }
         }
+
         return $new;
     }
 

@@ -211,6 +211,10 @@ make composer ARGS="install"
 make test
 ```
 
+Пакеты `renesans/*` не публикуются отдельно в Packagist: они доступны через path-репозиторий
+`packages/*` этого монорепозитория (или git-тег `v0.1.0`); у каждого пакета есть `LICENSE` (MIT)
+и `CHANGELOG.md` со ссылкой на корневой [`CHANGELOG.md`](CHANGELOG.md).
+
 Проверить конфигурацию без запуска: `docker compose config -q`. Полезные цели:
 
 ```bash
@@ -403,7 +407,7 @@ request-id, tracing. Middleware может отклонить handshake обыч
   `ConsoleKernel` алиасов не имеют. Провайдеры ленивы, читают конфиг и не
   перезаписывают явно зарегистрированные сервисы. Baseline слоёв в
   `scripts/check-package-dependencies.php` пуст: `application-bindings` — единственный
-  интеграционный пакет, которому разрешено зависеть от `application`/`console`, а `redis` в 13
+  интеграционный пакет, которому разрешено зависеть от `application`/`console`, а `redis` в 16
   пакетах объявлен через `suggest` (Redis-адаптеры опциональны).
 - **События:** `renesans/events` совместим с PSR-14 (`EventDispatcherInterface`,
   `ListenerProviderInterface`, `StoppableEventInterface`), поддерживает подписчиков, приоритеты,
@@ -411,10 +415,11 @@ request-id, tracing. Middleware может отклонить handshake обыч
   `events.listeners/subscribers`. `Application` публикует `ApplicationBooting`,
   `ApplicationBooted`, `ApplicationShuttingDown`, `ApplicationShutdown`.
 - **Конфигурация:** `Config` (dot-нотация), `Env`/`Dotenv`; `ConfigCache` компилирует итоговый
-  конфиг в JSON-файл данных (`format: 2`, `0700`/`0600`, атомарно, `allowed_classes=false`, отказ
-  на замыканиях/ресурсах/объектах). Кэш никогда не подключается через `include`/`require`,
-  отклоняется при symlink/чужом владельце/широких правах, старые PHP-кэши игнорируются и требуют
-  пересборки; свежесть проверяется по `config/*.php` и `.env`/`.env.local`. Проверка владельца
+  конфиг в JSON-файл данных `storage/cache/config.json` (`format: 2`, `0700`/`0600`, атомарно,
+  `allowed_classes=false`, отказ на замыканиях/ресурсах/объектах). Кэш никогда не подключается
+  через `include`/`require`, отклоняется при symlink/чужом владельце/широких правах, старые
+  PHP-кэши (`storage/cache/config.php`) игнорируются и требуют пересборки (старый файл удалите
+  вручную); свежесть проверяется по `config/*.php` и `.env`/`.env.local`. Проверка владельца
   требует `ext-posix` (`posix_geteuid()`); без расширения кэш отключён fail-closed (`store()`/
   `compile()`/`load()` бросают `ConfigException`, `isFresh()` — `false`, `loadIfFresh()` — `null`),
   явный небезопасный opt-in — `ConfigCache::allowInsecureMissingPosixFallback(true)`
@@ -614,6 +619,11 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   конфиге). Повреждённые/недопустимые записи удаляются. Каталоги файлового кэша `0700`, файлы
   `0600`. `ReflectionCache` читает файлы с `allowed_classes=false`, никогда не исполняет кэш как
   PHP, пишет `0700`/`0600`; OpenAPI-кэш документа — JSON (`openapi-<sha1>.json`, `0700`/`0600`).
+  `RedisStore` хранит ключи в namespace `prefix . 'store:' . substr(sha256(prefix), 0, 16) . ':' . sha256(key)`
+  (пустой `prefix` запрещён); дефолт `cache.prefix` — `renesans:cache:` (ранее `renesans:`).
+  **BC/миграция:** старые ключи/файлы прежнего формата не читаются и не удаляются `clear()` —
+  выполните одноразовый `SCAN MATCH` + `DEL` (или временно задайте прежний prefix) и очистите старый
+  namespace файлов.
 - **Батчи:** `BatchStoreInterface` (`getMany/setMany/deleteMany`); `MemoryStore`, `FileStore`,
   `RedisStore` (MGET-чанки, MSET, pipeline для TTL, DEL-чанки); legacy-сторы работают через
   последовательный fallback.
@@ -645,16 +655,21 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
 ### Пароли, сессии, cookie, CSRF
 
 - `PasswordHasher` (Argon2id по умолчанию, bcrypt/Argon2i legacy, `verifyAndRehash`,
-  `verifyDummy` для выравнивания времени), `PasswordPolicy`.
+  `verifyDummy` для выравнивания времени; для bcrypt пароль >72 байт — `PasswordException`),
+  `PasswordPolicy` (`forHasher`/`fromHasherOptions`; bcrypt-политика `maxBytes: 72`,
+  `bcryptCompatible()`; `PasswordResetManager` по умолчанию `forHasher`).
 - Сессии: `SessionManager`/`Session`, TTL/idle/absolute, flash, ротация ID, подписанные cookie;
   хранилища `InMemorySessionStore`, `FileSessionStore`, `RedisSessionStore`. Запись выполняется
   только при изменении payload; при неизменённых данных обновляется TTL/activity через
   `SessionStoreTouchInterface` (in-place 46-байтный заголовок для файла, Lua `SETRANGE`+`EXPIRE`
   для Redis) с fallback на полную запись.
-- Cookie: `Cookie`/`CookieJar`/`CookieMiddleware`, HMAC-SHA256 `CookieSigner` с ротацией ключей,
-  `Secure`/`HttpOnly`/`SameSite`, сохранение атрибутов при удалении.
+- Cookie: `Cookie`/`CookieJar`/`CookieMiddleware`, HMAC-SHA256 `CookieSigner` с ротацией ключей;
+  `Cookie::$secure` по умолчанию `true` (для HTTP-dev `secure: false` явно), `partitioned` требует
+  `secure`; `signCookie()` выпускает v2-токен с контекстом, `verifyCookie()` читает v2 и fallback
+  v1, raw `sign()`/`verify()` без context остаются v1 (rolling: старые ноды не проверят v2).
 - CSRF: `CsrfMiddleware` на сессионном токене, сравнение `hash_equals`, исключения/`skipWhen`,
-  кастомный обработчик 403.
+  кастомный обработчик 403; `SessionGuard::login()`/`logout()` автоматически ротируют CSRF-токен
+  (клиенту нужен новый токен).
 
 ### Guards, RBAC и аудит
 
@@ -674,7 +689,9 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
 - **API-токены:** хранятся хеши, plain-токен показывается один раз; пустой список permissions
   означает **deny-all**, а не wildcard; выпуск/управление API-токенами разрешены только из
   интерактивной сессии (не по API-токену и не по remember-me); permissions нового токена
-  пересекаются с permissions текущего.
+  пересекаются с permissions текущего. `ApiTokenOptions::$defaultTtl` по умолчанию 30 дней
+  (`2592000`; явный `null` — без TTL). `Gate`: ability callback/политика авторитетны, permissions
+  — fallback; `AuthContext::hasRole()` для API-токена требует `role:<role>` или `*`.
 - **Audit log:** пакет `renesans/auth-audit` (`Renesans\Auth\Audit`): `AuditEvent`,
   `AuditAction`, `AuditOutcome`, `AuditTrail`, `AuditLogInterface` (`InMemoryAuditLog`,
   `PsrAuditLogger`, `CallableAuditLog`, `NullAuditLog`), рекурсивное маскирование секретов.
@@ -702,22 +719,31 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   endpoint-ов — хост issuer или `allowedEndpointHosts`; SQL-реализации — в
   `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc` (старые
   `Database*Store` — BC-алиасы).
-- **2FA/WebAuthn:** TOTP/HOTP, replay-защита, recovery-коды (Argon2, атомарное расходование),
-  лимит попыток; WebAuthn/passkeys (CBOR/COSE, challenge, origin/rpIdHash, signCount, clone
-  detection, attestation `none`/`packed`). `TwoFactorManager::create()` без явного
+- **2FA/WebAuthn:** TOTP/HOTP, replay-защита, recovery-коды (HMAC-SHA256 `r1$` с pepper;
+  legacy Argon2 читается через `PasswordHasher`, атомарное расходование), throttle
+  `verify*()`/`confirmEnrollment()` (`TooManyAttemptsException`, 10/60с по умолчанию);
+  WebAuthn/passkeys (CBOR/COSE, challenge, origin/rpIdHash, signCount, clone detection,
+  attestation `none`/`packed`, `x5c` без validator — fail-closed/opt-in `allowUnverifiedX5c`).
+  `TwoFactorManager::create()` без явного
   `TimeStepStoreInterface` fail-closed (`InsecureTimeStepStoreException`; in-memory replay — только
   `TwoFactorOptions(allowInMemoryReplayProtection: true)` для тестов/одного процесса). В `DatabaseTwoFactorStore`/`RedisTwoFactorStore`
   активный и pending TOTP-секреты шифруются at rest callbacks `encrypt`/`decrypt` (AAD = userId +
   поле); без callbacks операции с секретами fail-closed (`TwoFactorException`), старые
-  base64/plaintext-секреты не читаются (нужен re-enrollment). В `skeleton` callbacks построены на
-  `Encrypter` из `APP_KEY` (≥32 символа; без `APP_KEY` 2FA fail-closed).
+  base64/plaintext-секреты не читаются (нужен re-enrollment или одноразовая миграция с известным
+  старым ключом; `APP_KEY`/callbacks стабильны). В `skeleton` callbacks построены на
+  `Encrypter` из `APP_KEY` (≥32 символа; без `APP_KEY` 2FA fail-closed), `APP_KEY` также служит
+  `recoveryPepper`.
 - **Password reset/email verification:** одноразовые токены (SHA-256), атомарный consume,
   anti-enumeration — известный и неизвестный пользователь проходят одинаковую последовательность
   `save()` + один `deleteByTokenHash()` (для неизвестного удаляется временный токен, для
   известного — несовпадающий probe-hash) и получают результат той же формы (timing-выравнивание).
+  `EmailVerificationManager::request($userId, ?$email)` сохраняет email, `verify($token, ?$expectedEmail)`
+  сверяет его case-insensitive (несовпадение → `null` + audit `email_mismatch`); legacy-токены с
+  `email=null` после `AuthSchema::upgrade()` читаются без проверки. `PasswordResetManager` принимает
+  опциональные `$revokers`/`addRevoker()` (вызываются после смены пароля).
 - **Remember-me:** атомарный consume с tombstone-таблицей `auth_remember_token_consumed`
   (Redis/in-memory — consumed-ключ) и reuse detection: повторный selector отзывает все токены
-  пользователя; для существующих БД перезапустите миграцию/`AuthSchema`.
+  пользователя; для существующих БД выполните идемпотентный `AuthSchema::upgrade()`.
 - **SQL-хранилища auth:** ядро `renesans/auth-storage` (`AuthSchema`, `TableNames`, `Dialect`,
   `AbstractDatabaseStore`) + адаптеры `auth-storage-auth`, `-oauth2-server`, `-oauth2-client`,
   `-oidc`, `-webauthn`, `-two-factor`, `-rate-limit` (namespace
@@ -744,7 +770,10 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   COOP/CORP, удаление `Server`/`X-Powered-By`; в `skeleton` включён по умолчанию со строгим CSP.
 - `TrustedProxies`/`ClientIpResolver`: разбор `Forwarded`/`X-Forwarded-For` справа налево,
   корректное определение HTTPS-схемы по TLS-состоянию соединения (HSTS работает и за TLS-
-  терминацией фреймворка).
+  терминацией фреймворка). По умолчанию `HEADER_STRICT`: при нескольких семействах заголовков
+  (`Forwarded`/`X-Forwarded-*`/`X-Real-IP`) заголовки не доверяются и используется `REMOTE_ADDR`
+  (fallback `X-Real-IP` убран); для прокси с несколькими семействами задайте явный
+  `ClientIpResolver::HEADER_X_FORWARDED`/`HEADER_FORWARDED`/`HEADER_X_REAL_IP`.
 - HTTP-парсеры защищены от CL/TE smuggling, дублей `Content-Length`, невалидных заголовков,
   CRLF в reason-phrase/заголовках, path traversal, XXE (`LIBXML_NONET`, запрет DOCTYPE),
   переполнения multipart; webhooks — `SafeWebhookUrlPolicy` против SSRF.
@@ -829,6 +858,10 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
 
 - Драйверы: `InMemoryQueueDriver`, `RedisQueueDriver` (Lua-атомарность), `DatabaseQueueDriver`
   (SQLite/PostgreSQL/MySQL, `QueueSchema`), JSON-сериализация без `unserialize`.
+  `QueueSchema::upgrade()`/`create()` идемпотентно добавляют `metadata` и индексы в существующую
+  БД (дубли `(queue, unique_id)` сохраняются с warning). `HandlerRegistry` по умолчанию не
+  инстанцирует классы обработчиков по имени — регистрируйте обработчики или явно
+  `new HandlerRegistry(true)` (провайдер создаёт `new HandlerRegistry()`).
 - `Worker`: повторы, экспоненциальный backoff, visibility timeout, dead-letter queue,
   продление lease долгих задач через `QueueLeaseRenewalInterface`, `stopWhenEmpty`,
   `maxJobs`/`maxTime`/`maxMemory`, graceful `requestStop()`.
@@ -975,6 +1008,12 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   payload; Manticore HTTP API). Автоматической индексации/синхронизации с ORM нет.
 - **Шифрование:** `Encrypter` (XChaCha20-Poly1305 AEAD, случайный nonce, AAD), `KeyRing` с
   ротацией по `kid`/перешифровкой, секреты `EnvSecrets`/`JsonFileSecrets`/`CompositeSecrets`.
+  HKDF выводит `Key::derive($secret, $salt, KeyDerivation $derivation = KeyDerivation::V2)` (соль в
+  параметре `salt`); **BC:** старые данные `KeyRing::fromSecrets()` (любой salt, включая `''`) и
+  `Encrypter::fromSecret()`/`Key::derive()` с непустой солью требуют миграции через
+  `KeyRingMigrator`/`Key::deriveLegacy()`/`KeyDerivation::V1Legacy` (см. `packages/encryption/README.md`).
+  `JsonFileSecrets` оборачивает ошибки чтения/расшифровки в `SecretsException` (`previous`) и
+  отклоняет symlink.
 - **State machine:** `StateMachine`/`StateMachineBuilder` — графовое событийное FSM с
   корутиновыми guard/action/onEnter/onExit, очередью событий, лимитом вложенных переходов
   `maxTransitions` (по умолчанию 100, превышение — `TransitionLimitExceededException`),
@@ -1062,23 +1101,30 @@ php scripts/check-code-hygiene.php             # catch/@/eval/unserialize пра
   `failOnRisky`. Тесты Redis/PostgreSQL/MySQL/MongoDB корректно помечаются skipped, если сервис
   недоступен (в CI — fail при `RENESANS_TEST_REQUIRE_SERVICES=1`).
 - CI (`.github/workflows/ci.yml`): `composer validate --strict` по root/skeleton/всем пакетам/
-  benchmarks, `deps:check`, `composer audit --locked`, `php -l`; PHPUnit с PCOV и coverage-гейтом
-  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70`
-  (критичные пакеты `http-core`, `http-server`, `http2`, `quic`, `jwt`, `auth`, `security`,
-  `application-bindings`, `auth-audit`, `auth-storage`/`auth-storage-*`, `testing-phpunit`), затем skeleton; PHPStan level 8
-  по всем путям `phpstan.neon` — `src`, `packages` (включая `packages/*/tests` всех пакетов),
-  `skeleton/src`, корневые `tests` и `benchmarks/src` (0 ошибок), проверка drift API reference
+  benchmarks, `deps:check` (включая тестовые импорты/`require-dev`), `composer audit --locked`
+  (root/benchmarks/skeleton), `php -l`; PHPUnit с PCOV и coverage-гейтом
+  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70
+  --min-branch=40 --min-file-line=1 --min-class-line=1` (критичные пакеты `http-core`, `http-server`, `http2`, `quic`, `jwt`, `auth`,
+  `security`, `oauth2-server`, `oidc`, `webauthn`, `two-factor`, `redis`, `database`/`database-*`,
+  `websocket`, `webhooks`, `application-bindings`, `auth-audit`, `auth-storage`/`auth-storage-*`,
+  `testing-phpunit`), затем skeleton; PHPStan level 8 без baseline по всем путям `phpstan.neon` —
+  `src`, `packages` (включая `packages/*/tests` всех пакетов), `skeleton/src`, корневые `tests`
+  и `benchmarks/src`, проверка drift API reference
   (`generate-api-reference.php`), проверка гигиены кода
   (`scripts/check-code-hygiene.php`: обоснование пустых `catch`/`@`, `eval` только по allowlist
   `ProxyGenerator`, `unserialize` с `allowed_classes`; временных allowlist для `catch`/`@` нет),
   PHP-CS-Fixer `--dry-run` по всему проекту;
-  job `docs` собирает MkDocs `build --strict`; job `thresholds-check` выполняет quick-прогоны всех
-  групп (включая `run-http-client.php --h2c --quick`) и проверяет пороги `check-thresholds.php
-  --quick`. В CI создаётся `.env` с `openssl rand -hex 32` для обязательных паролей.
+  job `docs` собирает MkDocs `build --strict` с проверкой ссылок; job `thresholds-check` выполняет
+  quick-прогоны всех групп (включая `run-http-client.php --h2c --quick`) и проверяет пороги
+  `check-thresholds.php --quick`; job `security` запускает `composer audit`, CodeQL, gitleaks и
+  Trivy; job `release` (workflow `release.yml`) проверяет SemVer-тег и публикует GitHub Release
+  (пакеты не публикуются отдельно в Packagist — только path/git-тег монорепозитория). В CI
+  создаётся `.env` с `openssl rand -hex 32` для обязательных паролей.
 - `.github/dependabot.yml` обновляет Composer, GitHub Actions и Docker-образы.
 - `scripts/check-package-dependencies.php`: **baseline слоёв пуст** — `application-bindings`
-  единственный интеграционный пакет с зависимостью от `application`/`console`; `redis` в 13
-  пакетах через `suggest`; проверяются импорты `Renesans\...`, `ext-*`, циклы и allowlist.
+  единственный интеграционный пакет с зависимостью от `application`/`console`; `redis` в 16
+  пакетах через `suggest`; проверяются импорты `Renesans\...` в `src` и `tests`, `ext-*`, циклы и
+  allowlist.
 - `scripts/check-code-hygiene.php`: проверяет `packages/*/src` — пустой `catch` только с
   комментарием-обоснованием, `@`-подавление только с комментарием на той же/предыдущей строке,
   языковой `eval()` запрещён вне allowlist (`packages/orm/src/Internal/ProxyGenerator.php`),
@@ -1107,7 +1153,12 @@ make bench-packages / make bench-packages-quick
 php benchmarks/bin/check-thresholds.php --quick
 ```
 
-Пороги заданы в `benchmarks/thresholds.json`, методика — в `benchmarks/THRESHOLDS.md`.
+Пороги заданы в `benchmarks/thresholds.json` (формат `version: 2`: обязательны `min_ops_per_sec` и
+`quick_min_ops_per_sec`, добавлены `max_memory_peak_bytes`/алиасы), методика — в
+`benchmarks/THRESHOLDS.md`. `check-thresholds.php --quick` — legacy-override и игнорируется для
+отчётов с `config.quick`/`config.mode` (режим берётся из метаданных отчёта), новые
+`--require-services`/`CI_REQUIRE_BENCH_SERVICES=1` превращают skipped/missing в FAIL; старые
+timestamp-отчёты и внешние скрипты под `*-run-<run_id>.json`/`*.manifest.json` требуют миграции.
 
 Горячий путь оптимизирован без изменения API: ограниченный кэш и нативная таблица HPACK Huffman
 (повторные декодирования 81.9→0.43 µs, уникальные 576B 82.3→44.9 µs), индекс динамических
@@ -1139,10 +1190,13 @@ php benchmarks/bin/check-thresholds.php --quick
   `allowedEndpointHosts`, non-redirecting/IP-pinning клиент с `AddressFilteringHttpClientInterface`
   и policy-aware discovery-кешем (без `allowUnsafeRedirectingClient`), JWKS cooldown 30 с;
   `ConfigCache` требует `ext-posix` (без него fail-closed, небезопасный opt-in
-  `allowInsecureMissingPosixFallback` только для dev); 2FA — `APP_KEY` ≥32 символа и общий
-  `TimeStepStoreInterface` (`TwoFactorManager::create()` fail-closed); после обновления схемы
-  перезапущена миграция `AuthSchema` (`auth_remember_token_consumed`); SMTP без TLS не использует
-  `AUTH` (без `allowInsecureAuth`); CORS без wildcard+credentials.
+  `allowInsecureMissingPosixFallback` только для dev); 2FA — `APP_KEY` ≥32 символа (также
+  `recoveryPepper`; recovery-коды HMAC `r1$`, throttle `TooManyAttemptsException`), общий
+  `TimeStepStoreInterface` и `ThrottleStoreInterface` (`TwoFactorManager::create()` fail-closed);
+  после обновления выполнены идемпотентные `AuthSchema::upgrade()` (таблица
+  `auth_remember_token_consumed`, новые колонки/индексы) и `QueueSchema::upgrade()` (`metadata`);
+  старые TOTP-секреты требуют re-enrollment/миграции; SMTP без TLS не использует `AUTH` (без
+  `allowInsecureAuth`); CORS без wildcard+credentials.
 - [ ] Healthchecks/readiness (`/health/live`, `/health/ready`) подключены к оркестратору;
   queue/scheduler-воркеры запущены под systemd/supervisor с graceful stop.
 - [ ] Включены audit log, structured JSON-логи с маскированием секретов, метрики/трейсинг
@@ -1193,8 +1247,11 @@ php benchmarks/bin/check-thresholds.php --quick
 - **Пакетные границы:** baseline слоёв `scripts/check-package-dependencies.php` пуст;
   провайдеры/команды/`ConsoleKernel` вынесены в `renesans/application-bindings` — единственный
   интеграционный пакет, которому разрешено зависеть от `application`/`console`. `renesans/redis`
-  подключён через `suggest` в 15 пакетах; `renesans/console` и `application` не требуют
-  `ext-pcntl`, `event-loop` использует его опционально. Внутренние декомпозиции
+  подключён через `suggest` в 16 пакетах; `renesans/console` и `application` не требуют
+  `ext-pcntl`, `event-loop` использует его опционально. Пакеты не публикуются отдельно в
+  Packagist: подключение — через path-репозиторий `packages/*` или git-тег монорепозитория.
+  Пакеты с тестами объявляют `phpunit/phpunit` и тестовые зависимости в `require-dev`.
+  Внутренние декомпозиции
   (`QuicConnection` 3581→1785, `Http3Connection` 2236→1777, `Http2WebTransportSession` 2075→1134,
   `HttpServer` 1169→290, DI `Container` 1920→551, `HttpKernel` 1190→185, `EntityManager`
   2349→1108, `UnitOfWork` 1935→708, `AppServiceProvider` 700→163, `S3Filesystem` 1107→377,

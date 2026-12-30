@@ -163,8 +163,8 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeyResolverInterface $keys, Renesans\Jwt\JwtOptions $options = new \Renesans\Jwt\JwtOptions(...), ?Renesans\Jwt\JwtRevocationInterface $revocation = null)`
 - `public function decodeUnverified(string $token): Renesans\Jwt\Jwt` — Parses a token without verifying its signature or claims. _(deprecated)_
-- `public function encode(array $claims, ?string $kid = null, ?string $algorithm = null): string`
-- `public function issue(array $claims, ?string $kid = null, ?string $algorithm = null): string`
+- `public function encode(array $claims, ?string $kid = null, ?string $algorithm = null, ?string $typ = null): string`
+- `public function issue(array $claims, ?string $kid = null, ?string $algorithm = null, ?string $typ = null): string`
 - `public function revoke(Renesans\Jwt\Jwt $jwt, ?int $ttl = null): void`
 - `public function validate(string $token, ?Renesans\Jwt\JwtValidationOptions $options = null): Renesans\Jwt\Jwt`
 
@@ -181,10 +181,11 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly array|string|null $issuer`
 - `public readonly bool $requireExpiration`
 - `public readonly int $leeway`
+- `public readonly int $maxTokenLength`
 
 **Methods**
 
-- `public function __construct(int $leeway = 0, array|string|null $issuer = null, array|string|null $audience = null, array $requiredClaims = [], ?Renesans\Jwt\Algorithm $algorithm = null, ?string $typ = 'JWT', ?Closure $clock = null, bool $requireExpiration = true)`
+- `public function __construct(int $leeway = 0, array|string|null $issuer = null, array|string|null $audience = null, array $requiredClaims = [], ?Renesans\Jwt\Algorithm $algorithm = null, ?string $typ = 'JWT', ?Closure $clock = null, bool $requireExpiration = true, int $maxTokenLength = 262144)`
 - `public function now(): int`
 - `public static function withClock(callable $clock, int $leeway = 0, array|string|null $issuer = null, array|string|null $audience = null, bool $requireExpiration = true): Renesans\Jwt\JwtOptions`
 

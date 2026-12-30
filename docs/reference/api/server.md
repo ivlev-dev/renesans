@@ -88,11 +88,12 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly float $writeTimeout`
 - `public readonly int $backlog`
 - `public readonly int $maxConnections`
+- `public readonly int $maxTotalReadBufferBytes`
 - `public readonly int $readChunkSize`
 
 **Methods**
 
-- `public function __construct(int $backlog = 511, int $maxConnections = 10000, float $readTimeout = 15.0, float $writeTimeout = 30.0, int $readChunkSize = 65536, bool $reusePort = false, ?Renesans\Server\TlsOptions $tls = null, float $idleTimeout = 60.0, bool $allowInfiniteTimeouts = false)`
+- `public function __construct(int $backlog = 511, int $maxConnections = 10000, float $readTimeout = 15.0, float $writeTimeout = 30.0, int $readChunkSize = 65536, bool $reusePort = false, ?Renesans\Server\TlsOptions $tls = null, float $idleTimeout = 60.0, bool $allowInfiniteTimeouts = false, int $maxTotalReadBufferBytes = 67108864)`
 
 ## `Renesans\Server\TcpServer`
 
@@ -162,7 +163,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $address = '127.0.0.1:0', ?Renesans\EventLoop\EventLoop $loop = null)`
+- `public function __construct(string $address = '127.0.0.1:0', ?Renesans\EventLoop\EventLoop $loop = null, bool $reusePort = false)`
+- `public function __destruct()`
 - `public function getAddress(): string`
 - `public function getHost(): string`
 - `public function getPort(): int`

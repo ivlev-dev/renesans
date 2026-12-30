@@ -128,8 +128,9 @@ final class RateLimitMiddleware implements MiddlewareInterface
                 $rule->cost,
             );
 
-            if (!$result->allowed && $limiting === null) {
+            if (!$result->allowed) {
                 $limiting = $result;
+                break;
             }
 
             if ($selected === null || $result->remaining < $selected->remaining) {

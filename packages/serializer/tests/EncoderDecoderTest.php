@@ -199,6 +199,42 @@ final class EncoderDecoderTest extends TestCase
     }
 
     #[Test]
+    public function xmlEncoderRejectsControlCharactersAndInvalidUtf8(): void
+    {
+        $encoder = new XmlEncoder();
+        $invalidValues = [
+            "a\x00b",
+            "a\x08b",
+            "a\x0Bb",
+            "a\x1Fb",
+            "\xB1\x31",
+            "\xEF\xBF\xBE",
+        ];
+
+        foreach ($invalidValues as $invalid) {
+            try {
+                $encoder->encode(['value' => $invalid]);
+                self::fail('Expected MappingException for text value');
+            } catch (MappingException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+
+            try {
+                $encoder->encode(['@attr' => $invalid]);
+                self::fail('Expected MappingException for attribute value');
+            } catch (MappingException $exception) {
+                self::assertNotSame('', $exception->getMessage());
+            }
+        }
+
+        $valid = "line1\nline2\tindent\nПривет";
+        $attr = 'attr-value Привет';
+        $xml = $encoder->encode(['value' => $valid, '@attr' => $attr]);
+        self::assertStringContainsString($valid, $xml);
+        self::assertSame(['@attr' => $attr, 'value' => $valid], (new XmlDecoder())->decode($xml));
+    }
+
+    #[Test]
     public function xmlEncoderWrapsInvalidRootName(): void
     {
         $encoder = new XmlEncoder();

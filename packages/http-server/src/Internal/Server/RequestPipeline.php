@@ -63,6 +63,19 @@ final class RequestPipeline
         return $this->terminal()->handle($request);
     }
 
+    public function handleError(Throwable $error, ServerRequestInterface $request): ResponseInterface
+    {
+        if ($this->middlewares === []) {
+            return $this->resolveError($error, $request);
+        }
+
+        $handler = new CallableHandler(static function () use ($error): ResponseInterface {
+            throw $error;
+        });
+
+        return $this->wrap($handler)->handle($request);
+    }
+
     public function dispatcher(): RequestHandlerInterface
     {
         if ($this->dispatcher !== null) {

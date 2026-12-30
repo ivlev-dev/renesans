@@ -32,10 +32,10 @@ final class CacheServiceProvider implements ServiceProviderInterface
             throw new CacheException("Configuration 'cache.default' must be a non-empty string");
         }
 
-        $prefix = $config->get('cache.prefix', 'renesans:');
+        $prefix = $config->get('cache.prefix', 'renesans:cache:');
 
-        if (!is_string($prefix)) {
-            throw new CacheException("Configuration 'cache.prefix' must be a string");
+        if (!is_string($prefix) || trim($prefix) === '') {
+            throw new CacheException("Configuration 'cache.prefix' must be a non-empty string");
         }
 
         $storesConfig = $config->get('cache.stores', []);
@@ -160,8 +160,8 @@ final class CacheServiceProvider implements ServiceProviderInterface
         $allowedClasses = self::allowedClasses($config, $name);
 
         if (array_key_exists('prefix', $config)) {
-            if (!is_string($config['prefix'])) {
-                throw new CacheException(sprintf("Cache store '%s' prefix must be a string", $name));
+            if (!is_string($config['prefix']) || trim($config['prefix']) === '') {
+                throw new CacheException(sprintf("Cache store '%s' prefix must be a non-empty string", $name));
             }
 
             $storePrefix = $config['prefix'];

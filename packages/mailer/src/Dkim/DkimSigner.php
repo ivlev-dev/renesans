@@ -44,10 +44,7 @@ final class DkimSigner
 
         foreach ($parsedHeaders as $parsedHeader) {
             $lowerName = strtolower($parsedHeader['name']);
-
-            if (!isset($headersByName[$lowerName])) {
-                $headersByName[$lowerName] = $parsedHeader;
-            }
+            $headersByName[$lowerName][] = $parsedHeader;
         }
 
         $selectedHeaders = [];
@@ -60,8 +57,10 @@ final class DkimSigner
                 continue;
             }
 
-            $selectedHeaders[] = $headersByName[$lowerName];
-            $selectedNames[] = $lowerName;
+            for ($index = count($headersByName[$lowerName]) - 1; $index >= 0; $index--) {
+                $selectedHeaders[] = $headersByName[$lowerName][$index];
+                $selectedNames[] = $lowerName;
+            }
         }
 
         if ($selectedHeaders === []) {

@@ -988,6 +988,11 @@ final class Http2WebTransportSession
      * frames and returns how many bytes of this chunk were consumed
      * synchronously (and can therefore get HTTP/2 flow-control credit now).
      */
+    public function hasIncompleteCapsule(): bool
+    {
+        return $this->capsuleBuffer->bufferedBytes() > 0;
+    }
+
     public function receiveCapsuleData(string $data): int
     {
         $dataLength = \strlen($data);

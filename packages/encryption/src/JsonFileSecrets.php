@@ -49,6 +49,10 @@ final class JsonFileSecrets implements SecretsInterface
             return $this->values;
         }
 
+        if (is_link($this->path)) {
+            throw new SecretsException('Secrets file must not be a symbolic link');
+        }
+
         if (!is_file($this->path) || !is_readable($this->path)) {
             throw new SecretsException('Secrets file is not readable');
         }
@@ -78,7 +82,17 @@ final class JsonFileSecrets implements SecretsInterface
                 if ($this->encrypter === null) {
                     throw new SecretsException('Encrypted secret cannot be decrypted without an encrypter');
                 }
-                $value = $this->encrypter->decrypt(substr($value, $this->encryptedPrefixLength));
+                try {
+                    $value = $this->encrypter->decrypt(substr($value, $this->encryptedPrefixLength));
+                } catch (SecretsException $error) {
+                    throw $error;
+                } catch (EncryptionException $error) {
+                    throw new SecretsException(
+                        'Unable to decrypt secret "' . $name . '": ' . $error->getMessage(),
+                        0,
+                        $error,
+                    );
+                }
             }
 
             $values[$name] = $value;

@@ -76,9 +76,11 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   WebAuthn/passkeys (`renesans/auth-passkeys`,
   `Renesans\Auth\Passkeys\*`),
   TOTP/HOTP 2FA (secrets
-  encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`;
-  `TwoFactorManager::create()` without a shared `TimeStepStoreInterface` throws
-  `InsecureTimeStepStoreException`, in-memory replay is an explicit opt-in for tests/single process),
+  encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`; recovery codes use HMAC-SHA256
+  `r1$` with pepper, legacy Argon2 still verifiable; verification/enrollment throttles throw
+  `TooManyAttemptsException`; `TwoFactorManager::create()` without a shared `TimeStepStoreInterface`
+  throws `InsecureTimeStepStoreException`, in-memory replay is an explicit opt-in for tests/single
+  process; legacy base64 TOTP secrets require re-enrollment or one-time migration),
   rate limiting (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`; implicit memory store forbidden
   in production via fail-closed provider, shared store or `allow_implicit_memory: true`), auth
   audit (`renesans/auth-audit`), SMTP `AUTH` rejected without TLS unless `allowInsecureAuth: true`,
@@ -101,7 +103,10 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   adapters; `maxRestarts=5` default with `null` rejected, `reloadTimeout=30`/`maxReloadAttempts=3`,
   `ServerOptions::allowInfiniteTimeouts=false`, read-buffer limit closes connections and accept
   errors back off). Dependency layer baseline is empty: `application-bindings` is the only integration
-  package depending on `application`/`console`, and Redis is optional (`suggest`) in 15 packages.
+  package depending on `application`/`console`, and Redis is optional (`suggest`) in 16 packages.
+  Packages are not published separately to Packagist: consume them via the monorepo path repository
+  (`packages/*`) or a monorepo git tag (`v0.1.0`); packages with tests declare `phpunit/phpunit` and
+  test dependencies in `require-dev`.
   Shared SSRF address policy is provided by `renesans/network-policy` (`IpAddressPolicy`).
 
 ## Requirements
@@ -159,6 +164,10 @@ queue/installation/production pages are updated). Full set: [docs/index.md](docs
 - Russian guides: [docs/index.md](docs/index.md); package READMEs: `packages/*/README.md`
 - Skeleton details: [skeleton/README.md](skeleton/README.md)
 
+Packages are not published separately to Packagist; use the monorepo path repository
+(`packages/*` in root `composer.json`) or a monorepo tag (`v0.1.0`). Every package ships `LICENSE`
+(MIT) and a `CHANGELOG.md` linking to the root `CHANGELOG.md`.
+
 ## Tests and static analysis
 
 ```bash
@@ -185,13 +194,16 @@ tests use `Renesans\Testing\ServiceAvailability` with `RENESANS_TEST_REQUIRE_SER
 coroutine/HTTP scenarios use `new EventLoop()` with `Loop::scoped($loop, fn () => ...)` (inside a
 coroutine `Loop::get()` returns its own loop); keep `Loop::set()`/`reset()` for the process
 fallback. CI runs
-`composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
-and `scripts/check-coverage.php --min-total=80 --min-critical=70` (critical packages: http-core,
-http-server, http2, quic, jwt, auth, security, application-bindings, auth-audit,
-auth-storage/auth-storage-*, testing-phpunit), skeleton tests, PHPStan level 8 over all `phpstan.neon` paths (`src`,
-`packages` including `packages/*/tests`, `skeleton/src`, root `tests`, `benchmarks/src`; 0 errors),
-code-hygiene check, API drift check, PHP-CS-Fixer
-whole-project dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
+`composer validate --strict`, `deps:check` (including test imports/`require-dev`),
+`composer audit --locked` (root/benchmarks/skeleton), `php -l`, PHPUnit + PCOV and
+`scripts/check-coverage.php --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1` (critical packages:
+http-core, http-server, http2, quic, jwt, auth, security, oauth2-server, oidc, webauthn,
+two-factor, redis, database/database-*, websocket, webhooks, application-bindings, auth-audit,
+auth-storage/auth-storage-*, testing-phpunit), skeleton tests, PHPStan level 8 without baseline
+over all `phpstan.neon` paths (`src`, `packages` including `packages/*/tests`, `skeleton/src`, root
+`tests`, `benchmarks/src`), code-hygiene check, API drift check, PHP-CS-Fixer whole-project
+dry-run, MkDocs `build --strict` with link validation, `security` job (composer audit, CodeQL,
+gitleaks, Trivy) and `thresholds-check`. Benchmarks: `run-packages.php
 --only=...` writes partial `packages-<only>-latest.json` without overwriting the full report;
 `run-micro.php --self-test` checks even/odd median; QUIC quick uses 3 rounds vs 5 full;
 `quick_min_ops_per_sec` exists for `latest.json`/`servers-latest.json`; OpenSwoole may be skipped;
@@ -240,8 +252,16 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
   `Renesans\Auth\Passkeys\*`. `Renesans\Auth\Gate` is a BC alias of `Renesans\Auth\Rbac\Gate` and
   old `Renesans\Auth\{UserInterface,AuthException,AuthorizationException}` are BC aliases of
   `Renesans\Auth\Contracts\*` (auth-contracts/auth-rbac are pulled transitively by
-  `renesans/auth`). After upgrading existing SQL databases, re-run the `AuthSchema` migration
-  (adds `auth_remember_token_consumed`).
+  `renesans/auth`). For existing SQL databases run idempotent `AuthSchema::upgrade($connection)`
+  (creates missing `auth_remember_token_consumed`, `dpop_jkt`/`jwks`/`require_pushed_authorization_requests`/
+  `email`/`validator_hash` columns and unique indexes; duplicate `user_id` rows are preserved with a
+  warning unless `deduplicateUniqueIndexes: true`) and `QueueSchema::upgrade()`/`create()` (`metadata`
+  column/indexes). Breaking defaults: `Cookie::$secure=true`/`CookieSigner` v2,
+  `ApiTokenOptions::$defaultTtl=30 days`, `ClientIpResolver::HEADER_STRICT`,
+  `ResponseCacheOptions::$requireExplicitCacheability=true`, `StaticFileHandlerOptions::$nosniff=true`,
+  `HttpServerOptions::$maxMultipartFieldBytes=1 MiB`, `OpenApiValidationOptions::$allowUndocumentedRoutes=false`,
+  `HandlerRegistry` class instantiation off, `RedisStore` namespace/`cache.prefix=renesans:cache:`,
+  `Key::derive()` HKDF salt (see `packages/encryption/README.md` migration).
 - **Version:** current line `0.1.0`, MIT license.
 
 ## License

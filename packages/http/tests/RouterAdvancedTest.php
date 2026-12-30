@@ -295,6 +295,21 @@ final class RouterAdvancedTest extends HttpTestCase
         $queryResponse = $router->handle(new ServerRequest('GET', 'http://localhost/query?filter=active&limit=25'));
         $this->assertSame('{"filter":"active","limit":25}', (string) $queryResponse->getBody());
     }
+
+    #[Test]
+    public function controllerResolutionAndArgumentPlansAreCachedPerRoute(): void
+    {
+        RouterCachingController::$constructed = 0;
+        $router = new Router();
+        $router->get('/cached/{id}', [RouterCachingController::class, 'show']);
+
+        $first = $router->handle(new ServerRequest('GET', 'http://localhost/cached/1'));
+        $second = $router->handle(new ServerRequest('GET', 'http://localhost/cached/2'));
+
+        $this->assertSame('{"id":1}', (string) $first->getBody());
+        $this->assertSame('{"id":2}', (string) $second->getBody());
+        $this->assertSame(1, RouterCachingController::$constructed);
+    }
 }
 
 interface RouterTestGreetingServiceInterface
@@ -350,6 +365,24 @@ final class RouterTestController
     }
 }
 
+
+final class RouterCachingController
+{
+    public static int $constructed = 0;
+
+    public function __construct()
+    {
+        self::$constructed++;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    public function show(int $id): array
+    {
+        return ['id' => $id];
+    }
+}
 
 final class RouterTestCreateUserDto
 {

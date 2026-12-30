@@ -16,6 +16,7 @@ final class ClientAuthenticator
 
     public function __construct(
         private readonly ClientStoreInterface $clients,
+        private readonly ?string $clientSecretPepper = null,
     ) {
     }
 
@@ -69,10 +70,20 @@ final class ClientAuthenticator
                 throw new InvalidClientException('Public clients must not send a client secret');
             }
 
+            if ($client->tokenEndpointAuthMethod !== 'none') {
+                throw new InvalidClientException('Client authentication method is not allowed');
+            }
+
             return $client;
         }
 
-        if (!$hasSecret || $secret === '' || !$client->checkSecret($secret)) {
+        $method = $basicCredentials !== null ? 'client_secret_basic' : ($hasSecret ? 'client_secret_post' : 'none');
+
+        if ($method !== $client->tokenEndpointAuthMethod) {
+            throw new InvalidClientException('Client authentication method is not allowed');
+        }
+
+        if (!$hasSecret || $secret === '' || !$client->checkSecret($secret, $this->clientSecretPepper)) {
             throw new InvalidClientException('Client authentication failed');
         }
 

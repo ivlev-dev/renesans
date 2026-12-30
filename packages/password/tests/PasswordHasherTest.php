@@ -100,6 +100,37 @@ final class PasswordHasherTest extends TestCase
     }
 
     #[Test]
+    public function bcryptRejectsPasswordsLongerThan72Bytes(): void
+    {
+        $hasher = new PasswordHasher($this->fastOptions(PasswordAlgorithm::Bcrypt));
+        $tooLong = str_repeat('a', 73);
+
+        try {
+            $hasher->hash($tooLong);
+            self::fail('Expected PasswordException');
+        } catch (PasswordException $exception) {
+            self::assertStringContainsString('72', $exception->getMessage());
+        }
+
+        $argon = $this->argonHasher();
+        $hash = $argon->hash($tooLong);
+        self::assertTrue($argon->verify($tooLong, $hash));
+        self::assertFalse($argon->verify(str_repeat('a', 72) . 'b', $hash));
+    }
+
+    #[Test]
+    public function verifyAndRehashWithPrecomputedInfoAvoidsReparsing(): void
+    {
+        $hasher = $this->argonHasher();
+        $hash = $hasher->hash('password');
+        $info = $hasher->info($hash);
+        self::assertNotNull($info);
+        self::assertTrue($hasher->verifyWithInfo('password', $hash, $info));
+        self::assertFalse($hasher->verifyWithInfo('wrong', $hash, $info));
+        self::assertFalse($hasher->needsRehashWithInfo($hash, $info));
+    }
+
+    #[Test]
     public function emptyPasswordsCanBeHashedAndVerified(): void
     {
         $argon = $this->argonHasher();

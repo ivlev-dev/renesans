@@ -16,21 +16,141 @@ final class ResponseDecoder
         'zstd' => true,
     ];
 
+    private const int INPUT_CHUNK_SIZE = 8192;
+
+    private const int SMALL_LIMIT_INPUT_CHUNK_SIZE = 1024;
+
+    private const array HOP_BY_HOP_HEADERS = [
+        'connection' => true,
+        'keep-alive' => true,
+        'proxy-connection' => true,
+        'transfer-encoding' => true,
+        'upgrade' => true,
+        'te' => true,
+        'trailer' => true,
+    ];
+
     /**
      * @param array<string, list<string>> $headers
      */
-    public static function shouldDecode(array $headers, HttpClientOptions $options): bool
-    {
+    /**
+     * @param array<string, list<string>> $headers
+     * @return list<string>|null
+     */
+    public static function codingsForResponse(
+        array $headers,
+        HttpClientOptions $options,
+        ?string $method = null,
+        ?int $status = null,
+    ): ?array {
         if (!$options->decompress) {
-            return false;
+            return null;
+        }
+
+        if ($method !== null && strtoupper($method) === 'HEAD') {
+            return null;
+        }
+
+        if (
+            $status !== null
+            && ($status === 204 || $status === 304 || ($status >= 100 && $status < 200))
+        ) {
+            return null;
         }
 
         $codings = self::parseCodings($headers);
 
-        if ($codings === null) {
-            return false;
+        if ($codings === null || !self::hasSupportedRealCoding($codings)) {
+            return null;
         }
 
+        return $codings;
+    }
+
+    /**
+     * @param array<string, list<string>> $headers
+     */
+    public static function shouldDecode(
+        array $headers,
+        HttpClientOptions $options,
+        ?string $method = null,
+        ?int $status = null,
+    ): bool {
+        return self::codingsForResponse($headers, $options, $method, $status) !== null;
+    }
+
+    /**
+     * @param array<string, list<string>> $headers
+     * @return array{headers: array<string, list<string>>, body: string}
+     */
+    public static function decode(array $headers, string $body, HttpClientOptions $options): array
+    {
+        if (!$options->decompress || $body === '') {
+            return ['headers' => $headers, 'body' => $body];
+        }
+
+        $codings = self::parseCodings($headers);
+
+        if ($codings === null || !self::hasSupportedRealCoding($codings)) {
+            return ['headers' => $headers, 'body' => $body];
+        }
+
+        return self::decodeWithCodings($headers, $body, $options, $codings);
+    }
+
+    /**
+     * @param array<string, list<string>> $headers
+     * @param list<string> $codings
+     * @return array{headers: array<string, list<string>>, body: string}
+     */
+    public static function decodeWithCodings(
+        array $headers,
+        string $body,
+        HttpClientOptions $options,
+        array $codings,
+    ): array {
+        if (!$options->decompress || $body === '' || $codings === []) {
+            return ['headers' => $headers, 'body' => $body];
+        }
+
+        $limit = $options->maxResponseBytes;
+        $decoded = $body;
+
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            for ($index = \count($codings) - 1; $index >= 0; $index--) {
+                $coding = $codings[$index];
+
+                if ($coding === 'identity') {
+                    continue;
+                }
+
+                $result = self::decodeCoding($coding, $decoded, $limit);
+
+                if ($result === null) {
+                    throw new ProtocolException('Failed to decompress response body');
+                }
+
+                $decoded = $result;
+            }
+        } finally {
+            \restore_error_handler();
+        }
+
+        return [
+            'headers' => self::finalizeHeaders($headers, \strlen($decoded)),
+            'body' => $decoded,
+        ];
+    }
+
+    /**
+     * @param list<string> $codings
+     */
+    private static function hasSupportedRealCoding(array $codings): bool
+    {
         $hasRealCoding = false;
 
         foreach ($codings as $coding) {
@@ -50,89 +170,55 @@ final class ResponseDecoder
 
     /**
      * @param array<string, list<string>> $headers
-     * @return array{headers: array<string, list<string>>, body: string}
+     * @return array<string, list<string>>
      */
-    public static function decode(array $headers, string $body, HttpClientOptions $options): array
+    private static function finalizeHeaders(array $headers, int $decodedLength): array
     {
-        if (!$options->decompress || $body === '') {
-            return ['headers' => $headers, 'body' => $body];
-        }
-
-        $codings = self::parseCodings($headers);
-
-        if ($codings === null) {
-            return ['headers' => $headers, 'body' => $body];
-        }
-
-        $hasRealCoding = false;
-
-        foreach ($codings as $coding) {
-            if ($coding === 'identity') {
-                continue;
-            }
-
-            if (!isset(self::SUPPORTED_CODINGS[$coding])) {
-                return ['headers' => $headers, 'body' => $body];
-            }
-
-            $hasRealCoding = true;
-        }
-
-        if (!$hasRealCoding) {
-            return ['headers' => $headers, 'body' => $body];
-        }
-
-        $decoded = $body;
-
-        for ($index = count($codings) - 1; $index >= 0; $index--) {
-            $coding = $codings[$index];
-
-            if ($coding === 'identity') {
-                continue;
-            }
-
-            $result = self::decodeCoding($coding, $decoded);
-
-            if ($result === null) {
-                throw new ProtocolException('Failed to decompress response body');
-            }
-
-            $decoded = $result;
-        }
-
-        if (strlen($decoded) > $options->maxResponseBytes) {
-            throw new ProtocolException('Response body size limit exceeded');
-        }
-
+        $connectionTokens = [];
         $lengthKey = null;
+        $lowerNames = [];
 
-        foreach ($headers as $key => $_) {
-            if ($key === 'content-encoding') {
-                unset($headers[$key]);
+        foreach ($headers as $name => $values) {
+            $lower = strtolower($name);
+            $lowerNames[$name] = $lower;
 
-                continue;
+            if ($lower === 'content-length' && $lengthKey === null) {
+                $lengthKey = $name;
             }
 
-            if ($key === 'content-length') {
-                $lengthKey = $key;
+            if ($lower === 'connection') {
+                foreach ($values as $value) {
+                    foreach (explode(',', $value) as $token) {
+                        $token = strtolower(trim($token, " \t"));
 
-                continue;
-            }
-
-            if (strlen($key) < 14 || ($key[0] !== 'c' && $key[0] !== 'C')) {
-                continue;
-            }
-
-            if (strcasecmp($key, 'content-encoding') === 0) {
-                unset($headers[$key]);
-            } elseif ($lengthKey === null && strcasecmp($key, 'content-length') === 0) {
-                $lengthKey = $key;
+                        if ($token !== '') {
+                            $connectionTokens[$token] = true;
+                        }
+                    }
+                }
             }
         }
 
-        $headers[$lengthKey ?? 'Content-Length'] = [(string) strlen($decoded)];
+        $result = [];
 
-        return ['headers' => $headers, 'body' => $decoded];
+        foreach ($headers as $name => $values) {
+            $lower = $lowerNames[$name];
+
+            if (
+                $lower === 'content-length'
+                || $lower === 'content-encoding'
+                || isset(self::HOP_BY_HOP_HEADERS[$lower])
+                || isset($connectionTokens[$lower])
+            ) {
+                continue;
+            }
+
+            $result[$name] = $values;
+        }
+
+        $result[$lengthKey ?? 'Content-Length'] = [(string) $decodedLength];
+
+        return $result;
     }
 
     /**
@@ -208,64 +294,329 @@ final class ResponseDecoder
             : strtolower($trimmed);
     }
 
-    private static function decodeCoding(string $coding, string $body): ?string
+    private static function decodeCoding(string $coding, string $body, int $limit): ?string
     {
         return match ($coding) {
-            'gzip', 'x-gzip' => self::decodeGzip($body),
-            'deflate' => self::decodeDeflate($body),
-            'br' => self::decodeBrotli($body),
-            'zstd' => self::decodeZstd($body),
+            'gzip', 'x-gzip' => self::inflateLimited($body, ZLIB_ENCODING_GZIP, $limit),
+            'deflate' => self::decodeDeflate($body, $limit),
+            'br' => self::decodeBrotli($body, $limit),
+            'zstd' => self::decodeZstd($body, $limit),
             default => null,
         };
     }
 
-    private static function decodeGzip(string $body): ?string
+    private static function inputChunkSize(int $limit): int
     {
-        // Corrupt compressed payload is expected input; failure is reported via false.
-        $result = @gzdecode($body);
-
-        if ($result === false && strlen($body) > 10) {
-            // Corrupt compressed payload is expected input; failure is reported via false.
-            $result = @gzinflate(substr($body, 10));
-        }
-
-        return $result === false ? null : $result;
+        return $limit < 1_048_576 ? self::SMALL_LIMIT_INPUT_CHUNK_SIZE : self::INPUT_CHUNK_SIZE;
     }
 
-    private static function decodeDeflate(string $body): ?string
+    private static function inflateLimited(string $body, int $encoding, int $limit): ?string
     {
-        // Corrupt compressed payload is expected input; failure is reported via false.
-        $result = @gzuncompress($body);
+        $context = inflate_init($encoding);
 
-        if ($result === false) {
-            // Corrupt compressed payload is expected input; failure is reported via false.
-            $result = @gzinflate($body);
+        if (!$context instanceof \InflateContext) {
+            return null;
         }
 
-        return $result === false ? null : $result;
+        $output = '';
+        $offset = 0;
+        $length = strlen($body);
+        $chunkSize = self::inputChunkSize($limit);
+
+        while ($offset < $length) {
+            $chunk = $offset === 0 && $length <= $chunkSize ? $body : substr($body, $offset, $chunkSize);
+            $offset += strlen($chunk);
+            $isLast = $offset >= $length;
+            $part = inflate_add($context, $chunk, $isLast ? ZLIB_FINISH : ZLIB_SYNC_FLUSH);
+
+            if (!\is_string($part)) {
+                return null;
+            }
+
+            if (!self::appendLimited($output, $part, $limit)) {
+                throw new ProtocolException('Response body size limit exceeded');
+            }
+
+            $status = inflate_get_status($context);
+
+            if ($status === ZLIB_STREAM_END) {
+                if ($isLast) {
+                    return $output;
+                }
+
+                return null;
+            }
+        }
+
+        return inflate_get_status($context) === ZLIB_STREAM_END ? $output : null;
     }
 
-    private static function decodeBrotli(string $body): ?string
+    private static function decodeDeflate(string $body, int $limit): ?string
     {
+        $result = self::inflateLimited($body, ZLIB_ENCODING_DEFLATE, $limit);
+
+        if ($result !== null) {
+            return $result;
+        }
+
+        return self::inflateLimited($body, ZLIB_ENCODING_RAW, $limit);
+    }
+
+    private static function decodeBrotli(string $body, int $limit): ?string
+    {
+        if (function_exists('brotli_uncompress_init') && function_exists('brotli_uncompress_add')) {
+            $context = brotli_uncompress_init();
+
+            if ($context === false) {
+                return null;
+            }
+
+            $output = '';
+            $offset = 0;
+            $length = strlen($body);
+            $chunkSize = self::inputChunkSize($limit);
+
+            while ($offset < $length) {
+                $chunk = $offset === 0 && $length <= $chunkSize ? $body : substr($body, $offset, $chunkSize);
+                $offset += strlen($chunk);
+                $isLast = $offset >= $length;
+                $part = brotli_uncompress_add(
+                    $context,
+                    $chunk,
+                    $isLast ? BROTLI_FINISH : BROTLI_PROCESS,
+                );
+
+                if (!is_string($part)) {
+                    return null;
+                }
+
+                if (!self::appendLimited($output, $part, $limit)) {
+                    throw new ProtocolException('Response body size limit exceeded');
+                }
+            }
+
+            return $output;
+        }
+
         if (!function_exists('brotli_uncompress')) {
             return null;
         }
 
-        // Corrupt compressed payload is expected input; failure is reported via false.
-        $result = @brotli_uncompress($body);
+        $result = brotli_uncompress($body);
 
-        return is_string($result) ? $result : null;
+        if (!is_string($result)) {
+            return null;
+        }
+
+        if (strlen($result) > $limit) {
+            throw new ProtocolException('Response body size limit exceeded');
+        }
+
+        return $result;
     }
 
-    private static function decodeZstd(string $body): ?string
+    private static function decodeZstd(string $body, int $limit): ?string
     {
+        if (function_exists('zstd_uncompress_init') && function_exists('zstd_uncompress_add')) {
+            if (!self::isCompleteZstdFrameSequence($body)) {
+                return null;
+            }
+
+            $context = zstd_uncompress_init();
+
+            if ($context === false) {
+                return null;
+            }
+
+            $output = '';
+            $offset = 0;
+            $length = strlen($body);
+            $chunkSize = self::inputChunkSize($limit);
+
+            while ($offset < $length) {
+                $chunk = $offset === 0 && $length <= $chunkSize ? $body : substr($body, $offset, $chunkSize);
+                $offset += strlen($chunk);
+                $part = zstd_uncompress_add($context, $chunk);
+
+                if (!is_string($part)) {
+                    return null;
+                }
+
+                if (!self::appendLimited($output, $part, $limit)) {
+                    throw new ProtocolException('Response body size limit exceeded');
+                }
+            }
+
+            return $output;
+        }
+
         if (!function_exists('zstd_uncompress')) {
             return null;
         }
 
-        // Corrupt compressed payload is expected input; failure is reported via false.
-        $result = @zstd_uncompress($body);
+        $result = zstd_uncompress($body);
 
-        return is_string($result) ? $result : null;
+        if (!is_string($result)) {
+            return null;
+        }
+
+        if (strlen($result) > $limit) {
+            throw new ProtocolException('Response body size limit exceeded');
+        }
+
+        return $result;
+    }
+
+    private static function appendLimited(string &$output, string $part, int $limit): bool
+    {
+        if ($part === '') {
+            return true;
+        }
+
+        if (strlen($part) > $limit - strlen($output)) {
+            return false;
+        }
+
+        $output .= $part;
+
+        return true;
+    }
+
+    private static function isCompleteZstdFrameSequence(string $body): bool
+    {
+        $length = strlen($body);
+        $offset = 0;
+
+        if ($length < 4) {
+            return false;
+        }
+
+        while ($offset < $length) {
+            if ($offset + 4 > $length) {
+                return false;
+            }
+
+            $unpackedMagic = unpack('V', substr($body, $offset, 4));
+
+            if ($unpackedMagic === false) {
+                return false;
+            }
+
+            $magic = $unpackedMagic[1];
+            $offset += 4;
+
+            if ($magic >= 0x184D2A50 && $magic <= 0x184D2A5F) {
+                if ($offset + 4 > $length) {
+                    return false;
+                }
+
+                $unpackedSkip = unpack('V', substr($body, $offset, 4));
+
+                if ($unpackedSkip === false) {
+                    return false;
+                }
+
+                $skip = $unpackedSkip[1];
+                $offset += 4;
+
+                if ($offset + $skip > $length) {
+                    return false;
+                }
+
+                $offset += $skip;
+
+                continue;
+            }
+
+            if ($magic !== 0xFD2FB528) {
+                return false;
+            }
+
+            if ($offset >= $length) {
+                return false;
+            }
+
+            $descriptor = ord($body[$offset++]);
+            $fcsFlag = $descriptor >> 6;
+            $singleSegment = ($descriptor & 0x20) !== 0;
+            $checksum = ($descriptor & 0x04) !== 0;
+            $dictFlag = $descriptor & 0x03;
+
+            if (($descriptor & 0x08) !== 0) {
+                return false;
+            }
+
+            if (!$singleSegment) {
+                if ($offset + 1 > $length) {
+                    return false;
+                }
+
+                $offset++;
+            }
+
+            $dictSize = match ($dictFlag) {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                default => 4,
+            };
+
+            $fcsSize = match ($fcsFlag) {
+                0 => $singleSegment ? 1 : 0,
+                1 => 2,
+                2 => 4,
+                default => 8,
+            };
+
+            $offset += $dictSize + $fcsSize;
+
+            if ($offset > $length) {
+                return false;
+            }
+
+            while (true) {
+                if ($offset + 3 > $length) {
+                    return false;
+                }
+
+                $header = ord($body[$offset])
+                    | (ord($body[$offset + 1]) << 8)
+                    | (ord($body[$offset + 2]) << 16);
+                $offset += 3;
+                $lastBlock = ($header & 1) !== 0;
+                $blockType = ($header >> 1) & 0x03;
+                $blockSize = $header >> 3;
+
+                if ($blockType === 3) {
+                    return false;
+                }
+
+                if ($blockType === 1) {
+                    $offset += 1;
+                } elseif ($blockType === 2 && $blockSize === 0) {
+                    return false;
+                } else {
+                    $offset += $blockSize;
+                }
+
+                if ($offset > $length) {
+                    return false;
+                }
+
+                if ($lastBlock) {
+                    break;
+                }
+            }
+
+            if ($checksum) {
+                if ($offset + 4 > $length) {
+                    return false;
+                }
+
+                $offset += 4;
+            }
+        }
+
+        return true;
     }
 }

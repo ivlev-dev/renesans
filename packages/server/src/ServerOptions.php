@@ -16,6 +16,7 @@ final class ServerOptions
         public readonly ?TlsOptions $tls = null,
         public readonly float $idleTimeout = 60.0,
         public readonly bool $allowInfiniteTimeouts = false,
+        public readonly int $maxTotalReadBufferBytes = 67_108_864,
     ) {
         if ($this->backlog < 0) {
             throw new \InvalidArgumentException('Backlog must be greater than or equal to zero');
@@ -39,6 +40,10 @@ final class ServerOptions
 
         if ($this->readChunkSize < 1) {
             throw new \InvalidArgumentException('Read chunk size must be at least 1');
+        }
+
+        if ($this->maxTotalReadBufferBytes < 0) {
+            throw new \InvalidArgumentException('Max total read buffer bytes must not be negative');
         }
     }
 

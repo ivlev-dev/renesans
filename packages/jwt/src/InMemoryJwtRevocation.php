@@ -14,6 +14,11 @@ final class InMemoryJwtRevocation implements JwtRevocationInterface
      */
     private array $revoked = [];
 
+    /**
+     * @var \SplPriorityQueue<int, mixed>|null
+     */
+    private ?\SplPriorityQueue $expiryQueue = null;
+
     public function __construct(
         private readonly ?Closure $clock = null,
         private readonly int $defaultTtl = 3600,
@@ -22,14 +27,20 @@ final class InMemoryJwtRevocation implements JwtRevocationInterface
 
     public function isRevoked(Jwt $jwt): bool
     {
-        $this->purge();
         $identifier = $this->identifier($jwt);
 
-        if ($identifier === null || !isset($this->revoked[$identifier])) {
+        if ($identifier === null) {
             return false;
         }
 
-        if ($this->revoked[$identifier] <= $this->now()) {
+        $now = $this->now();
+        $this->prune($now);
+
+        if (!isset($this->revoked[$identifier])) {
+            return false;
+        }
+
+        if ($this->revoked[$identifier] <= $now) {
             unset($this->revoked[$identifier]);
 
             return false;
@@ -40,7 +51,6 @@ final class InMemoryJwtRevocation implements JwtRevocationInterface
 
     public function revoke(Jwt $jwt, ?int $ttl = null): void
     {
-        $this->purge();
         $identifier = $this->identifier($jwt);
 
         if ($identifier === null) {
@@ -62,21 +72,12 @@ final class InMemoryJwtRevocation implements JwtRevocationInterface
         }
 
         $this->revoked[$identifier] = $expiresAt;
+        $this->queueExpiry($identifier, $expiresAt);
     }
 
     public function purge(): void
     {
-        if ($this->revoked === []) {
-            return;
-        }
-
-        $now = $this->now();
-
-        foreach ($this->revoked as $identifier => $expiresAt) {
-            if ($expiresAt <= $now) {
-                unset($this->revoked[$identifier]);
-            }
-        }
+        $this->prune($this->now());
     }
 
     public function count(): int
@@ -91,7 +92,10 @@ final class InMemoryJwtRevocation implements JwtRevocationInterface
         $jti = $jwt->getId();
 
         if ($jti !== null && $jti !== '') {
-            return 'jti:' . $jti;
+            $audience = $jwt->getAudience();
+            sort($audience, SORT_STRING);
+
+            return 'jti:' . hash('sha256', ($jwt->getIssuer() ?? '') . "\0" . implode("\0", $audience) . "\0" . $jti);
         }
 
         $raw = $jwt->raw();
@@ -101,6 +105,42 @@ final class InMemoryJwtRevocation implements JwtRevocationInterface
         }
 
         return null;
+    }
+
+    private function queueExpiry(string $identifier, int $expiresAt): void
+    {
+        if ($this->expiryQueue === null) {
+            $this->expiryQueue = new \SplPriorityQueue();
+        }
+
+        $this->expiryQueue->insert([$expiresAt, $identifier], PHP_INT_MAX - $expiresAt);
+    }
+
+    private function prune(int $now): void
+    {
+        if ($this->expiryQueue === null) {
+            return;
+        }
+
+        while (!$this->expiryQueue->isEmpty()) {
+            $top = $this->expiryQueue->top();
+
+            if (!is_array($top) || !isset($top[0], $top[1]) || !is_int($top[0]) || !is_string($top[1])) {
+                $this->expiryQueue->extract();
+
+                continue;
+            }
+
+            if ($top[0] > $now) {
+                return;
+            }
+
+            $this->expiryQueue->extract();
+
+            if (($this->revoked[$top[1]] ?? null) === $top[0]) {
+                unset($this->revoked[$top[1]]);
+            }
+        }
     }
 
     private function now(): int

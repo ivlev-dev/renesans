@@ -202,15 +202,13 @@ final class SqliteConcurrencyTest extends SqliteTestCase
     }
 
     #[Test]
-    public function workerStartupFailureRaisesConnectionException(): void
+    public function invalidJournalModeIsRejectedByDriver(): void
     {
         $this->runCoroutine(function (): void {
-            $db = $this->connect(':memory:', ['journal_mode' => 'INVALID']);
-
             try {
-                $db->query('SELECT 1');
-                $this->fail('Expected ConnectionException');
-            } catch (ConnectionException) {
+                $this->connect(':memory:', ['journal_mode' => 'INVALID']);
+                $this->fail('Expected InvalidArgumentException');
+            } catch (\InvalidArgumentException) {
                 $this->addToAssertionCount(1);
             }
         });

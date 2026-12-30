@@ -8,16 +8,24 @@ use Psr\Http\Message\RequestInterface;
 use Renesans\Http\Client\Exception\RequestException;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Client\Internal\AcceptEncoding;
+use Renesans\Http\Client\Internal\HeaderValidator;
 use Renesans\Http\Client\Internal\Origin;
 use Renesans\Http\Message\Request;
 
 final class Http2RequestSerializer
 {
-    private const string TOKEN_CHARS = "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
     private const array BODY_METHODS = ['POST' => true, 'PUT' => true, 'PATCH' => true];
 
+    private const array FORBIDDEN_HEADERS = [
+        'connection' => true,
+        'keep-alive' => true,
+        'proxy-connection' => true,
+        'transfer-encoding' => true,
+        'upgrade' => true,
+    ];
+
     /**
+     * @param list<string> $suppressedHeaders
      * @return list<array{0: string, 1: string}>
      */
     public static function build(
@@ -25,10 +33,11 @@ final class Http2RequestSerializer
         HttpClientOptions $options,
         ?int $contentLength,
         ?Origin $origin = null,
+        array $suppressedHeaders = [],
     ): array {
         $method = $request->getMethod();
 
-        if ($method === '' || strspn($method, self::TOKEN_CHARS) !== strlen($method)) {
+        if (!HeaderValidator::isToken($method)) {
             throw new RequestException('Invalid HTTP method', $request);
         }
 
@@ -38,7 +47,7 @@ final class Http2RequestSerializer
             $target = '/';
         }
 
-        if (strcspn($target, " \t\r\n") !== strlen($target)) {
+        if (!HeaderValidator::isValidRequestTarget($target)) {
             throw new RequestException('Invalid request target', $request);
         }
 
@@ -51,28 +60,31 @@ final class Http2RequestSerializer
         $origin ??= Origin::fromUri($uri);
         self::validateHeaderValue($origin->getHostHeader(), 'Host', $request);
 
+        $suppressed = [];
+
+        foreach ($suppressedHeaders as $suppressedName) {
+            $suppressed[\strtolower($suppressedName)] = true;
+        }
+
         $merged = [];
 
         foreach ($options->getNormalizedDefaultHeaderMap() as $lower => $header) {
+            if (isset($suppressed[$lower])) {
+                continue;
+            }
+
+            self::validateConnectionHeader($lower, $header['values'], $request);
             $merged[$lower] = ['name' => $lower, 'values' => $header['values']];
         }
 
         if ($request instanceof Request && $request::class === Request::class) {
-            foreach ($request->getHeaderMap() as $header) {
-                $name = $header['name'];
-                self::validateHeaderName($name, $request);
-                $values = $header['values'];
-
-                foreach ($values as $value) {
-                    self::validateHeaderValue($value, $name, $request);
-                }
-
-                $lower = strtolower($name);
-
-                if (self::isSkippedHeader($lower)) {
+            foreach ($request->getHeaderMap() as $lower => $header) {
+                if ($lower === 'host' || $lower === 'content-length' || isset($suppressed[$lower])) {
                     continue;
                 }
 
+                $values = $header['values'];
+                self::validateConnectionHeader($lower, $values, $request);
                 $merged[$lower] = ['name' => $lower, 'values' => $values];
             }
         } else {
@@ -83,26 +95,18 @@ final class Http2RequestSerializer
                     self::validateHeaderValue($value, $name, $request);
                 }
 
-                $lower = strtolower($name);
+                $lower = \strtolower($name);
 
-                if (self::isSkippedHeader($lower)) {
+                if ($lower === 'host' || $lower === 'content-length' || isset($suppressed[$lower])) {
                     continue;
                 }
 
+                self::validateConnectionHeader($lower, $values, $request);
                 $merged[$lower] = ['name' => $lower, 'values' => $values];
             }
         }
 
-        unset(
-            $merged['host'],
-            $merged['content-length'],
-            $merged['connection'],
-            $merged['keep-alive'],
-            $merged['proxy-connection'],
-            $merged['transfer-encoding'],
-            $merged['upgrade'],
-            $merged['te'],
-        );
+        unset($merged['host'], $merged['content-length']);
 
         if ($options->userAgent !== null && !isset($merged['user-agent'])) {
             $merged['user-agent'] = ['name' => 'user-agent', 'values' => [$options->userAgent]];
@@ -140,28 +144,36 @@ final class Http2RequestSerializer
         return $headers;
     }
 
-    private static function isSkippedHeader(string $lower): bool
+    /**
+     * @param array<string> $values
+     */
+    private static function validateConnectionHeader(string $lower, array $values, RequestInterface $request): void
     {
-        return $lower === 'host'
-            || $lower === 'content-length'
-            || $lower === 'connection'
-            || $lower === 'keep-alive'
-            || $lower === 'proxy-connection'
-            || $lower === 'transfer-encoding'
-            || $lower === 'upgrade'
-            || $lower === 'te';
+        if (isset(self::FORBIDDEN_HEADERS[$lower])) {
+            throw new RequestException('Connection-specific HTTP/2 header is not allowed: ' . $lower, $request);
+        }
+
+        if ($lower !== 'te') {
+            return;
+        }
+
+        foreach ($values as $value) {
+            if (strtolower(trim($value, " \t")) !== 'trailers') {
+                throw new RequestException('HTTP/2 TE header is only allowed with trailers value', $request);
+            }
+        }
     }
 
     private static function validateHeaderName(mixed $name, RequestInterface $request): void
     {
-        if (!is_string($name) || $name === '' || strspn($name, self::TOKEN_CHARS) !== strlen($name)) {
+        if (!is_string($name) || !HeaderValidator::isToken($name)) {
             throw new RequestException('Invalid header name', $request);
         }
     }
 
     private static function validateHeaderValue(string $value, string $name, RequestInterface $request): void
     {
-        if (strcspn($value, "\r\n") !== strlen($value)) {
+        if (!HeaderValidator::isValidValue($value)) {
             throw new RequestException('Invalid header value for: ' . $name, $request);
         }
     }

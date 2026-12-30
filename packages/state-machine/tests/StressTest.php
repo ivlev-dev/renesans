@@ -53,6 +53,7 @@ final class StressTest extends StateMachineTestCase
         $machine = StateMachine::define('a')
             ->state('a')
             ->state('b')
+            ->maxTransitions(10_000)
             ->transition('a', 'b', 'tick', null, static function (TransitionContext $ctx) use (&$count) {
                 return async(static function () use (&$count): void {
                     delay(0);

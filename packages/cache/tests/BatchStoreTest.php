@@ -185,7 +185,7 @@ final class BatchStoreTest extends TestCase
             self::assertArrayNotHasKey('past', $store->getMany(['past']));
             self::assertNull($store->get('past'));
             self::assertTrue($store->deleteMany(['a', 'b']));
-            self::assertFalse($store->deleteMany(['a', 'b']));
+            self::assertTrue($store->deleteMany(['a', 'b']));
             self::assertSame([], $store->getMany(['a', 'b']));
         }
     }

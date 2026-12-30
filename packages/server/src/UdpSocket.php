@@ -34,8 +34,11 @@ final class UdpSocket
     /** @var list<callable(UdpDatagram): void> */
     private array $handlers = [];
 
-    public function __construct(string $address = '127.0.0.1:0', ?EventLoop $loop = null)
-    {
+    public function __construct(
+        string $address = '127.0.0.1:0',
+        ?EventLoop $loop = null,
+        private readonly bool $reusePort = false,
+    ) {
         $this->address = self::normalizeAddress($address);
         $this->loop = $loop ?? Loop::get();
     }
@@ -56,10 +59,16 @@ final class UdpSocket
             throw new ServerAlreadyRunningException('UDP socket is already started');
         }
 
+        $socketOptions = [
+            'so_reuseaddr' => true,
+        ];
+
+        if ($this->reusePort) {
+            $socketOptions['so_reuseport'] = true;
+        }
+
         $context = \stream_context_create([
-            'socket' => [
-                'so_reuseaddr' => true,
-            ],
+            'socket' => $socketOptions,
         ]);
         $errno = 0;
         $errstr = '';
@@ -92,7 +101,14 @@ final class UdpSocket
         $this->boundAddress = $bound;
         [$this->host, $this->port] = self::parseBoundAddress($bound);
         $this->running = true;
-        $this->watcher = $this->loop->onReadable($socket, $this->read(...));
+        $self = \WeakReference::create($this);
+        $this->watcher = $this->loop->onReadable($socket, static function (mixed $stream) use ($self): void {
+            $socket = $self->get();
+
+            if ($socket instanceof self) {
+                $socket->read($stream);
+            }
+        });
     }
 
     public function stop(): void
@@ -110,6 +126,11 @@ final class UdpSocket
 
         $this->socket = null;
         $this->running = false;
+    }
+
+    public function __destruct()
+    {
+        $this->stop();
     }
 
     public function isRunning(): bool
@@ -175,7 +196,17 @@ final class UdpSocket
             $datagram = new UdpDatagram($data, $peer, $this->boundAddress);
 
             foreach ($this->handlers as $handler) {
-                $handler($datagram);
+                try {
+                    $handler($datagram);
+                } catch (\Throwable $error) {
+                    $this->loop->queue(static function () use ($error): void {
+                        throw $error;
+                    });
+                }
+            }
+
+            if (!$this->isRunning()) {
+                return;
             }
         }
     }

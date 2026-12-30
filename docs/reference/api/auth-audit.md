@@ -23,11 +23,15 @@ Namespace: `Renesans\Auth\Audit`. Публичных типов: 12.
 - `public const string AUTH_LOGIN_FAILED = 'auth.login.failed'`
 - `public const string AUTH_LOGIN_SUCCESS = 'auth.login.success'`
 - `public const string AUTH_LOGOUT = 'auth.logout'`
+- `public const string EMAIL_VERIFICATION_COMPLETED = 'email_verification.completed'`
+- `public const string EMAIL_VERIFICATION_FAILED = 'email_verification.failed'`
 - `public const string EMAIL_VERIFICATION_REQUESTED = 'email_verification.requested'`
 - `public const string PASSWORD_CHANGED = 'password.changed'`
 - `public const string PASSWORD_RESET_COMPLETED = 'password.reset.completed'`
 - `public const string PASSWORD_RESET_FAILED = 'password.reset.failed'`
 - `public const string PASSWORD_RESET_REQUESTED = 'password.reset.requested'`
+- `public const string RBAC_PERMISSION_CREATED = 'rbac.permission.created'`
+- `public const string RBAC_PERMISSION_DELETED = 'rbac.permission.deleted'`
 - `public const string RBAC_PERMISSION_IMPLICATIONS_UPDATED = 'rbac.permission.implications_updated'`
 - `public const string RBAC_ROLE_ADDED = 'rbac.role.added'`
 - `public const string RBAC_ROLE_PARENTS_UPDATED = 'rbac.role.parents_updated'`
@@ -35,6 +39,8 @@ Namespace: `Renesans\Auth\Audit`. Публичных типов: 12.
 - `public const string RBAC_ROLE_PERMISSION_GRANTED = 'rbac.role.permission_granted'`
 - `public const string RBAC_ROLE_PERMISSION_REVOKED = 'rbac.role.permission_revoked'`
 - `public const string RBAC_ROLE_REMOVED = 'rbac.role.removed'`
+- `public const string RBAC_USER_ROLE_ASSIGNED = 'rbac.user_role.assigned'`
+- `public const string RBAC_USER_ROLE_REVOKED = 'rbac.user_role.revoked'`
 - `public const string SESSION_INVALIDATED = 'session.invalidated'`
 - `public const string TWO_FACTOR_DISABLED = 'two_factor.disabled'`
 - `public const string TWO_FACTOR_ENABLED = 'two_factor.enabled'`
@@ -123,11 +129,12 @@ Namespace: `Renesans\Auth\Audit`. Публичных типов: 12.
 
 **Methods**
 
-- `public function __construct(Renesans\Auth\Audit\AuditLogInterface $log = new \Renesans\Auth\Audit\NullAuditLog(...), ?Closure $clock = null)`
+- `public function __construct(Renesans\Auth\Audit\AuditLogInterface $log = new \Renesans\Auth\Audit\NullAuditLog(...), ?Closure $clock = null, ?Renesans\Security\ClientIpResolver $ipResolver = null)`
+- `public function hasLog(): bool`
 - `public function log(): Renesans\Auth\Audit\AuditLogInterface`
 - `public function now(): int`
 - `public function record(string $action, string $outcome = Renesans\Auth\Audit\AuditOutcome::SUCCESS, ?string $actorId = null, string $actorType = Renesans\Auth\Audit\AuditAction::ACTOR_SYSTEM, ?Psr\Http\Message\ServerRequestInterface $request = null, ?string $resource = null, array $metadata = []): Renesans\Auth\Audit\AuditEvent`
-- `public static function resolve(Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit, ?Closure $clock = null): Renesans\Auth\Audit\AuditTrail`
+- `public static function resolve(Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit, ?Closure $clock = null, ?Renesans\Security\ClientIpResolver $ipResolver = null): Renesans\Auth\Audit\AuditTrail`
 
 ## `Renesans\Auth\Audit\CallableAuditLog`
 

@@ -163,6 +163,52 @@ final class RevocationTest extends TestCase
     }
 
     #[Test]
+    public function revocationIdentifierIncludesIssuerAndAudience(): void
+    {
+        $now = 1_700_000_000;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
+        $revocation = new InMemoryJwtRevocation($clock);
+        $key = new HmacKey(self::SECRET);
+        $manager = new JwtManager($key, new JwtOptions(clock: $clock), $revocation);
+        $tokenA = $manager->issue(['jti' => 'shared', 'iss' => 'https://a.example', 'aud' => 'api-a', 'exp' => $now + 100]);
+        $tokenB = $manager->issue(['jti' => 'shared', 'iss' => 'https://b.example', 'aud' => 'api-b', 'exp' => $now + 100]);
+
+        $revocation->revoke($manager->validate($tokenA));
+
+        $this->expectException(\Renesans\Jwt\Exception\RevokedTokenException::class);
+        $manager->validate($tokenA);
+    }
+
+    #[Test]
+    public function revocationKeepsDifferentIssuerAudienceTokensValid(): void
+    {
+        $now = 1_700_000_000;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
+        $revocation = new InMemoryJwtRevocation($clock);
+        $key = new HmacKey(self::SECRET);
+        $manager = new JwtManager($key, new JwtOptions(clock: $clock), $revocation);
+        $tokenA = $manager->issue(['jti' => 'shared', 'iss' => 'https://a.example', 'aud' => 'api-a', 'exp' => $now + 100]);
+        $tokenB = $manager->issue(['jti' => 'shared', 'iss' => 'https://b.example', 'aud' => 'api-b', 'exp' => $now + 100]);
+
+        $revocation->revoke($manager->validate($tokenA));
+
+        self::assertSame('shared', $manager->validate($tokenB)->getId());
+
+        for ($index = 0; $index < 200; $index++) {
+            $token = $manager->issue(['jti' => 'bulk-' . $index, 'exp' => $now + 10 + $index]);
+            $revocation->revoke($manager->validate($token), 5);
+        }
+
+        $now += 5;
+        self::assertSame(1, $revocation->count());
+        self::assertFalse($revocation->isRevoked($manager->validate($tokenB)));
+    }
+
+    #[Test]
     public function purgeRemovesOnlyExpiredEntries(): void
     {
         $now = 1_700_000_000;

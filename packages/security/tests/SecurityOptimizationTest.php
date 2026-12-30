@@ -188,7 +188,9 @@ final class SecurityOptimizationTest extends TestCase
             ['REMOTE_ADDR' => '10.0.0.2'],
         );
 
-        self::assertSame('2001:db8::7', $resolver->clientIp($realIp));
+        self::assertSame('10.0.0.2', $resolver->clientIp($realIp));
+        $realIpResolver = new ClientIpResolver($proxies, ClientIpResolver::HEADER_X_REAL_IP);
+        self::assertSame('2001:db8::7', $realIpResolver->clientIp($realIp));
     }
 
     public function testMiddlewareFastPathPreservesCustomOverrideAndHstsCustomHeader(): void

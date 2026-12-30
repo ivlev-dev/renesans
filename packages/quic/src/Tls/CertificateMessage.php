@@ -9,6 +9,9 @@ use Renesans\Quic\QuicException;
 
 final readonly class CertificateMessage
 {
+    private const int MAX_ENTRIES = 16;
+    private const int MAX_CERTIFICATE_BYTES = 65_536;
+
     /**
      * @param list<CertificateEntry> $entries
      */
@@ -111,6 +114,14 @@ final readonly class CertificateMessage
 
             if ($offset + $certificateLength > $listEnd) {
                 throw new QuicException('Truncated TLS structure');
+            }
+
+            if ($certificateLength === 0 || $certificateLength > self::MAX_CERTIFICATE_BYTES) {
+                throw new QuicException('Certificate entry size is out of range');
+            }
+
+            if (\count($entries) >= self::MAX_ENTRIES) {
+                throw new QuicException('Certificate message contains too many entries');
             }
 
             $certificate = \substr($body, $offset, $certificateLength);

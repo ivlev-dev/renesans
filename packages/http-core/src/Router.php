@@ -15,7 +15,9 @@ use Renesans\Http\Exception\MethodNotAllowedException as PublicMethodNotAllowedE
 use Renesans\Http\Exception\NotFoundException as PublicNotFoundException;
 use Renesans\Http\Internal\CallableHandler;
 use Renesans\Http\Internal\CallableMiddleware;
+use Renesans\Http\Internal\ErrorHandlingHandler;
 use Renesans\Http\Internal\MiddlewareHandler;
+use Renesans\Http\Internal\PathNormalizer;
 use Renesans\Http\Internal\RequestContext;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Routing\ArgumentResolver;
@@ -119,6 +121,11 @@ final class Router implements RequestHandlerInterface
      */
     private array $routePipelines = [];
 
+    /**
+     * @var array<int, RequestHandlerInterface>
+     */
+    private array $routeErrorPipelines = [];
+
     public function __construct(
         RequestHandlerInterface|callable|null $notFoundHandler = null,
         ?ControllerResolver $controllerResolver = null,
@@ -135,10 +142,16 @@ final class Router implements RequestHandlerInterface
         $this->contentNegotiator = $contentNegotiator ?? new ContentNegotiator();
     }
 
+    private function clearRoutePipelines(): void
+    {
+        $this->routePipelines = [];
+        $this->routeErrorPipelines = [];
+    }
+
     public function setControllerResolver(ControllerResolver $resolver): self
     {
         $this->controllerResolver = $resolver;
-        $this->routePipelines = [];
+        $this->clearRoutePipelines();
 
         return $this;
     }
@@ -151,7 +164,7 @@ final class Router implements RequestHandlerInterface
     public function setArgumentResolver(ArgumentResolver $resolver): self
     {
         $this->argumentResolver = $resolver;
-        $this->routePipelines = [];
+        $this->clearRoutePipelines();
 
         return $this;
     }
@@ -177,7 +190,7 @@ final class Router implements RequestHandlerInterface
     {
         $this->controllerResolver->setServiceResolver($resolver);
         $this->argumentResolver->setServiceResolver($resolver);
-        $this->routePipelines = [];
+        $this->clearRoutePipelines();
 
         return $this;
     }
@@ -190,7 +203,7 @@ final class Router implements RequestHandlerInterface
     public function setBodyMapper(mixed $bodyMapper): self
     {
         $this->argumentResolver->setBodyMapper($bodyMapper);
-        $this->routePipelines = [];
+        $this->clearRoutePipelines();
 
         return $this;
     }
@@ -198,7 +211,7 @@ final class Router implements RequestHandlerInterface
     public function setValidator(mixed $validator): self
     {
         $this->argumentResolver->setValidator($validator);
-        $this->routePipelines = [];
+        $this->clearRoutePipelines();
 
         return $this;
     }
@@ -351,6 +364,7 @@ final class Router implements RequestHandlerInterface
             'middleware' => $routeMiddleware,
         ];
         $this->methodIndexes = [];
+        $this->clearRoutePipelines();
 
         return $this;
     }
@@ -473,6 +487,8 @@ final class Router implements RequestHandlerInterface
             $this->routes[$index]['middleware'][] = $item;
         }
 
+        $this->clearRoutePipelines();
+
         return $this;
     }
 
@@ -538,7 +554,7 @@ final class Router implements RequestHandlerInterface
     {
         $rawMethod = $request->getMethod();
         $method = $rawMethod === 'GET' ? 'GET' : \strtoupper($rawMethod);
-        $path = self::normalizePath($request->getUri()->getPath());
+        $path = PathNormalizer::normalize($request->getUri()->getPath());
 
         $matches = [];
         $route = $this->findRoute($method, $path, $matches);
@@ -559,8 +575,12 @@ final class Router implements RequestHandlerInterface
             $attributes = ['_route' => $route['path'], '_route_params' => $params];
 
             if ($params !== []) {
+                $existingAttributes = $request->getAttributes();
+
                 foreach ($params as $name => $value) {
-                    $attributes[$name] = $value;
+                    if (!\array_key_exists($name, $existingAttributes)) {
+                        $attributes[$name] = $value;
+                    }
                 }
             }
 
@@ -572,26 +592,26 @@ final class Router implements RequestHandlerInterface
                 }
             }
 
-            $handler = $route['handler'];
+            $context = $request->getAttribute(RequestContext::class);
 
-            try {
-                if ($route['middleware'] === [] && $handler instanceof RequestHandlerInterface) {
-                    return $handler->handle($request);
-                }
-
-                $pipeline = $this->routePipelines[$route['order']]
-                    ??= $this->buildRoutePipeline($route);
-
-                return $pipeline->handle($request);
-            } catch (Throwable $error) {
-                $context = $request->getAttribute(RequestContext::class);
-
-                if ($context instanceof RequestContext) {
-                    $context->update($request);
-                }
-
-                throw $error;
+            if ($context instanceof RequestContext) {
+                $context->update($request);
             }
+
+            $handler = $route['handler'];
+            $resilient = $context instanceof RequestContext && $context->canResolveErrors();
+
+            if ($route['middleware'] === [] && $handler instanceof RequestHandlerInterface) {
+                return $handler->handle($request);
+            }
+
+            if ($resilient) {
+                return ($this->routeErrorPipelines[$route['order']]
+                    ??= $this->buildRoutePipeline($route, true))->handle($request);
+            }
+
+            return ($this->routePipelines[$route['order']]
+                ??= $this->buildRoutePipeline($route, false))->handle($request);
         }
 
         $allowed = $this->allowedMethods($path);
@@ -628,31 +648,38 @@ final class Router implements RequestHandlerInterface
     /**
      * @param array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>} $route
      */
-    private function buildRoutePipeline(array $route): RequestHandlerInterface
+    private function buildRoutePipeline(array $route, bool $resilient = false): RequestHandlerInterface
     {
         $handler = $route['handler'];
 
         if ($handler instanceof RequestHandlerInterface) {
-            $action = new CallableHandler(function (ServerRequestInterface $current) use ($handler): ResponseInterface {
-                return $this->resolveRouteResult($handler->handle($current), $current);
-            });
-        } elseif ($handler instanceof \Closure) {
+            $action = $handler;
+        } else {
             $resolved = $this->controllerResolver->resolve($handler);
             $reflection = $resolved->getReflection();
-            $action = new CallableHandler(function (ServerRequestInterface $current) use ($resolved, $reflection): ResponseInterface {
-                $result = $resolved->invoke($this->argumentResolver->resolve($reflection, $current));
+            $plan = $this->argumentResolver->plan($reflection);
 
-                return $this->resolveRouteResult($result, $current);
-            });
-        } else {
-            $action = new CallableHandler(function (ServerRequestInterface $current) use ($route): ResponseInterface {
-                $result = $this->invokeRoute($route, $current);
+            $action = new CallableHandler(function (ServerRequestInterface $current) use ($resolved, $plan): ResponseInterface {
+                $result = $resolved->invoke($this->argumentResolver->resolveWithPlan($plan, $current));
 
                 return $this->resolveRouteResult($result, $current);
             });
         }
 
         $pipeline = $action;
+
+        if ($resilient) {
+            $resolver = static function (Throwable $error, ServerRequestInterface $current): ResponseInterface {
+                $context = $current->getAttribute(RequestContext::class);
+
+                if ($context instanceof RequestContext && $context->canResolveErrors()) {
+                    return $context->resolveError($error, $current);
+                }
+
+                throw $error;
+            };
+            $pipeline = new ErrorHandlingHandler($pipeline, $resolver);
+        }
 
         for ($index = \count($route['middleware']) - 1; $index >= 0; $index--) {
             $middleware = $route['middleware'][$index];
@@ -661,6 +688,10 @@ final class Router implements RequestHandlerInterface
                 : new CallableMiddleware($middleware);
 
             $pipeline = new MiddlewareHandler($normalized, $pipeline);
+
+            if ($resilient) {
+                $pipeline = new ErrorHandlingHandler($pipeline, $resolver);
+            }
         }
 
         return $pipeline;
@@ -689,23 +720,6 @@ final class Router implements RequestHandlerInterface
         }
 
         return $this->contentNegotiator->toResponse($result, $request, $defaultStatus);
-    }
-
-    /**
-     * @param array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>} $route
-     */
-    private function invokeRoute(array $route, ServerRequestInterface $request): mixed
-    {
-        $handler = $route['handler'];
-
-        if ($handler instanceof RequestHandlerInterface) {
-            return $handler->handle($request);
-        }
-
-        $resolved = $this->controllerResolver->resolve($handler);
-        $arguments = $this->argumentResolver->resolve($resolved->getReflection(), $request);
-
-        return $resolved->invoke($arguments);
     }
 
     private function resolveRouteResult(mixed $result, ServerRequestInterface $request): ResponseInterface
@@ -1010,60 +1024,6 @@ final class Router implements RequestHandlerInterface
         }
 
         return $this->methodIndexes['*'] ??= $this->buildMethodIndex('*');
-    }
-
-    private static function normalizePath(string $path): string
-    {
-        if ($path === '') {
-            return '/';
-        }
-
-        if ($path[0] !== '/') {
-            return \rawurldecode($path);
-        }
-
-        $decoded = \rawurldecode($path);
-        $segments = \explode('/', $decoded);
-        $lastIndex = \count($segments) - 1;
-        $result = [];
-        $trailingDotSegment = false;
-
-        for ($index = 1; $index <= $lastIndex; $index++) {
-            $segment = $segments[$index];
-            $isLast = $index === $lastIndex;
-
-            if ($segment === '.') {
-                $trailingDotSegment = $isLast || $trailingDotSegment;
-
-                continue;
-            }
-
-            if ($segment === '..') {
-                if ($result !== []) {
-                    \array_pop($result);
-                }
-
-                $trailingDotSegment = $isLast || $trailingDotSegment;
-
-                continue;
-            }
-
-            if ($trailingDotSegment) {
-                $trailingDotSegment = false;
-            }
-
-            $result[] = $segment;
-        }
-
-        if ($result === []) {
-            return '/';
-        }
-
-        if ($trailingDotSegment) {
-            $result[] = '';
-        }
-
-        return '/' . \implode('/', $result);
     }
 
     /**
@@ -1421,7 +1381,7 @@ final class Router implements RequestHandlerInterface
                     $pattern = \substr($inner, $colon + 1);
                 }
 
-                if (\preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) !== 1) {
+                if (\preg_match('/^[A-Za-z][A-Za-z0-9_]*$/D', $name) !== 1) {
                     throw new InvalidArgumentException('Invalid route parameter name: ' . $name);
                 }
 

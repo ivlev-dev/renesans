@@ -190,6 +190,7 @@ final class EndToEndFlowTest extends OidcTestCase
         self::assertSame($this->now, $token->claims->getIssuedAt());
         self::assertSame($this->now + 3600, $token->claims->getExpiration());
         self::assertSame($this->leftHalfHash(Algorithm::RS256, $token->accessToken), $token->claims->get('at_hash'));
+        self::assertSame($this->leftHalfHash(Algorithm::RS256, $query['code']), $token->claims->get('c_hash'));
         self::assertSame(['openid', 'profile', 'email'], $token->scopes);
         self::assertTrue($token->hasRefreshToken());
         self::assertNotSame($token->accessToken, $token->refreshToken);
@@ -206,6 +207,7 @@ final class EndToEndFlowTest extends OidcTestCase
         self::assertSame('Alice', $userinfo['name']);
         self::assertSame('alice@example.com', $userinfo['email']);
 
+        $originalAuthTime = $this->now - 15;
         $this->now += 10;
         $refreshed = $client->refreshToken($token);
         self::assertNotSame($token->accessToken, $refreshed->accessToken);
@@ -215,6 +217,7 @@ final class EndToEndFlowTest extends OidcTestCase
         self::assertSame(['web-app'], $refreshed->claims->getAudience());
         self::assertSame($this->now, $refreshed->claims->getIssuedAt());
         self::assertNull($refreshed->claims->getNonce());
+        self::assertSame($originalAuthTime, $refreshed->claims->get('auth_time'));
         self::assertSame(
             $this->leftHalfHash(Algorithm::RS256, $refreshed->accessToken),
             $refreshed->claims->get('at_hash'),

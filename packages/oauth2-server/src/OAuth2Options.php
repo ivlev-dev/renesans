@@ -18,6 +18,7 @@ readonly class OAuth2Options
      * @param list<string>|null $allowedScopes
      * @param list<string> $requiredScopes
      * @param list<string>|null $introspectionClients
+     * @param list<string> $defaultScopes
      */
     public function __construct(
         public ?string $issuer = null,
@@ -43,6 +44,11 @@ readonly class OAuth2Options
         public ?string $authorizationResponseSigningAlgorithm = null,
         public int $authorizationResponseTtl = 600,
         public int $requestObjectLifetime = 300,
+        public int $requestObjectLeeway = 0,
+        public ?string $clientSecretPepper = null,
+        public bool $introspectionAllowCrossClient = false,
+        public array $defaultScopes = [],
+        public ?string $deviceVerificationCsrfSecret = null,
     ) {
         if ($this->accessTokenTtl < 1) {
             throw new InvalidArgumentException('accessTokenTtl must be positive');
@@ -98,6 +104,22 @@ readonly class OAuth2Options
             throw new InvalidArgumentException('requestObjectLifetime must be positive');
         }
 
+        if ($this->requestObjectLeeway < 0) {
+            throw new InvalidArgumentException('requestObjectLeeway must not be negative');
+        }
+
+        if ($this->clientSecretPepper !== null && $this->clientSecretPepper === '') {
+            throw new InvalidArgumentException('clientSecretPepper must not be an empty string');
+        }
+
+        if ($this->deviceVerificationCsrfSecret !== null && $this->deviceVerificationCsrfSecret === '') {
+            throw new InvalidArgumentException('deviceVerificationCsrfSecret must not be an empty string');
+        }
+
+        foreach ($this->defaultScopes as $scope) {
+            new Scope($scope);
+        }
+
         $this->clock = $clock;
     }
 
@@ -141,6 +163,11 @@ readonly class OAuth2Options
             authorizationResponseSigningAlgorithm: $this->authorizationResponseSigningAlgorithm,
             authorizationResponseTtl: $this->authorizationResponseTtl,
             requestObjectLifetime: $this->requestObjectLifetime,
+            requestObjectLeeway: $this->requestObjectLeeway,
+            clientSecretPepper: $this->clientSecretPepper,
+            introspectionAllowCrossClient: $this->introspectionAllowCrossClient,
+            defaultScopes: $this->defaultScopes,
+            deviceVerificationCsrfSecret: $this->deviceVerificationCsrfSecret,
         );
     }
 }

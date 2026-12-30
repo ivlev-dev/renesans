@@ -29,35 +29,70 @@ final class ServerRequestDispatcher
 
     public function dispatch(ServerRequestInterface $request): ResponseInterface
     {
-        $eventsEnabled = $this->events->isEnabled();
+        return $this->dispatchInternal($request, null);
+    }
 
-        if (!$eventsEnabled && !$this->pipeline->hasMiddlewares()) {
+    public function dispatchError(Throwable $error, ?ServerRequestInterface $request): ResponseInterface
+    {
+        if ($request === null) {
+            $response = $this->pipeline->resolveError($error, new \Renesans\Http\Message\ServerRequest('GET', '/'));
+
+            if ($response->hasHeader(InternalResponseHeaders::ERROR_RESPONSE)) {
+                $response = $response->withoutHeader(InternalResponseHeaders::ERROR_RESPONSE);
+            }
+
+            return $response;
+        }
+
+        return $this->dispatchInternal($request, $error);
+    }
+
+    private function dispatchInternal(ServerRequestInterface $request, ?Throwable $error): ResponseInterface
+    {
+        $eventsEnabled = $this->events->isEnabled();
+        $resolver = fn (Throwable $failure, ServerRequestInterface $current): ResponseInterface => $this->pipeline->resolveError($failure, $current);
+        $context = new RequestContext($request, $resolver);
+
+        if ($error === null && !$eventsEnabled && !$this->pipeline->hasMiddlewares()) {
+            $request = $request->withAttribute(RequestContext::class, $context);
+
             try {
                 $response = $this->pipeline->handleTerminal($request);
-            } catch (Throwable $error) {
-                $response = $this->pipeline->resolveError($error, $request);
+            } catch (Throwable $failure) {
+                $this->errorTracker->record($context, $failure);
+                $response = $this->pipeline->resolveError($failure, $context->getRequest());
+            }
 
-                if ($response->hasHeader(InternalResponseHeaders::ERROR_RESPONSE)) {
-                    $response = $response->withoutHeader(InternalResponseHeaders::ERROR_RESPONSE);
-                }
+            if ($response->hasHeader(InternalResponseHeaders::ERROR_RESPONSE)) {
+                $response = $response->withoutHeader(InternalResponseHeaders::ERROR_RESPONSE);
             }
 
             return $response;
         }
 
         $incoming = $request;
-        $context = new RequestContext($request);
         $request = $request->withAttribute(RequestContext::class, $context);
 
         if ($eventsEnabled) {
             $this->events->publish(new RequestReceived($incoming));
         }
 
-        try {
-            $response = $this->pipeline->dispatcher()->handle($request);
-        } catch (Throwable $error) {
+        if ($error !== null) {
             $this->errorTracker->record($context, $error);
-            $response = $this->pipeline->resolveError($error, $context->getRequest());
+
+            try {
+                $response = $this->pipeline->handleError($error, $request);
+            } catch (Throwable $failure) {
+                $this->errorTracker->record($context, $failure);
+                $response = $this->pipeline->resolveError($failure, $context->getRequest());
+            }
+        } else {
+            try {
+                $response = $this->pipeline->dispatcher()->handle($request);
+            } catch (Throwable $failure) {
+                $this->errorTracker->record($context, $failure);
+                $response = $this->pipeline->resolveError($failure, $context->getRequest());
+            }
         }
 
         if ($response->hasHeader(InternalResponseHeaders::ERROR_RESPONSE)) {
@@ -74,10 +109,10 @@ final class ServerRequestDispatcher
             $eventRequest = $eventRequest->withoutAttribute(RequestContext::class);
         }
 
-        $error = $this->errorTracker->take($context);
+        $recordedError = $this->errorTracker->take($context);
 
-        if ($error !== null) {
-            $this->events->publish(new RequestFailed($eventRequest, $error, $response));
+        if ($recordedError !== null) {
+            $this->events->publish(new RequestFailed($eventRequest, $recordedError, $response));
         }
 
         $this->events->publish(new RequestHandled($eventRequest, $response));

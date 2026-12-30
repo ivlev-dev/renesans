@@ -26,8 +26,13 @@ final class JarmResponder
     /**
      * @param array<string, string> $params
      */
-    public function respond(string $redirectUri, string $responseMode, array $params, string $clientId): AuthorizationResponse
-    {
+    public function respond(
+        string $redirectUri,
+        string $responseMode,
+        array $params,
+        string $clientId,
+        ?string $responseType = null,
+    ): AuthorizationResponse {
         $mode = $responseMode === '' ? 'query' : $responseMode;
 
         if (!in_array($mode, [
@@ -47,7 +52,12 @@ final class JarmResponder
         }
 
         $jwt = $this->sign($params, $clientId);
-        $delivery = $mode === self::JWT ? self::JWT_FRAGMENT : $mode;
+        $delivery = $mode === self::JWT
+            ? match ($responseType) {
+                'code', null, '' => self::JWT_QUERY,
+                default => self::JWT_FRAGMENT,
+            }
+        : $mode;
 
         return match ($delivery) {
             self::JWT_QUERY => new AuthorizationResponse(
@@ -72,6 +82,10 @@ final class JarmResponder
      */
     private function sign(array $params, string $clientId): string
     {
+        if (array_key_exists('code', $params) && array_key_exists('error', $params)) {
+            throw new InvalidRequestException('Authorization response must not contain both code and error');
+        }
+
         $manager = $this->options->authorizationResponseJwtManager;
 
         if ($manager === null) {
@@ -98,6 +112,10 @@ final class JarmResponder
             }
         }
 
-        return $manager->issue($claims, algorithm: $this->options->authorizationResponseSigningAlgorithm);
+        return $manager->issue(
+            $claims,
+            algorithm: $this->options->authorizationResponseSigningAlgorithm,
+            typ: 'oauth-authz-resp+jwt',
+        );
     }
 }

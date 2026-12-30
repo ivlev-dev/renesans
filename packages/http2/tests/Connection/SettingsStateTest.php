@@ -62,6 +62,41 @@ final class SettingsStateTest extends TestCase
     }
 
     #[Test]
+    public function ackedStandardSettingsUseAcknowledgedSnapshot(): void
+    {
+        $state = new SettingsState(new Settings(
+            headerTableSize: 4096,
+            maxConcurrentStreams: 10,
+            initialWindowSize: 65535,
+            maxFrameSize: 16384,
+        ));
+
+        $state->updateLocal([
+            Settings::HEADER_TABLE_SIZE => 2048,
+            Settings::MAX_CONCURRENT_STREAMS => 20,
+            Settings::INITIAL_WINDOW_SIZE => 131072,
+            Settings::MAX_FRAME_SIZE => 32768,
+        ]);
+
+        self::assertSame(2048, $state->localSetting(Settings::HEADER_TABLE_SIZE));
+        self::assertSame(20, $state->localSetting(Settings::MAX_CONCURRENT_STREAMS));
+        self::assertSame(4096, $state->ackedLocalSetting(Settings::HEADER_TABLE_SIZE));
+        self::assertSame(10, $state->ackedLocalSetting(Settings::MAX_CONCURRENT_STREAMS));
+        self::assertSame(65535, $state->ackedLocalSetting(Settings::INITIAL_WINDOW_SIZE));
+        self::assertSame(16384, $state->ackedLocalSetting(Settings::MAX_FRAME_SIZE));
+
+        $state->applyPeerFrame(Frame::settings('', true));
+        self::assertSame(4096, $state->ackedLocalSetting(Settings::HEADER_TABLE_SIZE));
+        self::assertSame(10, $state->ackedLocalSetting(Settings::MAX_CONCURRENT_STREAMS));
+
+        $state->applyPeerFrame(Frame::settings('', true));
+        self::assertSame(2048, $state->ackedLocalSetting(Settings::HEADER_TABLE_SIZE));
+        self::assertSame(20, $state->ackedLocalSetting(Settings::MAX_CONCURRENT_STREAMS));
+        self::assertSame(131072, $state->ackedLocalSetting(Settings::INITIAL_WINDOW_SIZE));
+        self::assertSame(32768, $state->ackedLocalSetting(Settings::MAX_FRAME_SIZE));
+    }
+
+    #[Test]
     public function appliesPeerSettingsPartiallyAndPreservesExtensionValues(): void
     {
         $state = new SettingsState(

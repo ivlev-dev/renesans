@@ -96,6 +96,21 @@ final class PasswordAuthenticatorTest extends TestCase
     }
 
     #[Test]
+    public function rejectsUserWithMalformedHashViaDummyVerificationPath(): void
+    {
+        $hasher = $this->fastHasher();
+        $provider = new InMemoryUserProvider();
+        $provider->add(new GenericUser('u-1', 'not-a-valid-hash'), ['email' => 'alice@example.com']);
+        $authenticator = new PasswordAuthenticator($provider, $hasher);
+
+        self::assertNull($authenticator->validate([
+            'email' => 'alice@example.com',
+            'password' => 'Secret123',
+        ]));
+        self::assertSame('not-a-valid-hash', $provider->retrieveById('u-1')?->getAuthPassword());
+    }
+
+    #[Test]
     public function doesNotPassPasswordToProvider(): void
     {
         $hasher = $this->fastHasher();

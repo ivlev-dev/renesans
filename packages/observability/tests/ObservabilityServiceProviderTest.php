@@ -104,7 +104,7 @@ final class ObservabilityServiceProviderTest extends TestCase
     #[Test]
     public function registersDefaultsWithoutConfiguration(): void
     {
-        $app = $this->app();
+        $app = $this->app(['observability' => ['endpoints' => ['public' => true]]]);
 
         $health = $app->get(HealthRegistry::class);
         self::assertInstanceOf(HealthRegistry::class, $health);
@@ -185,6 +185,7 @@ final class ObservabilityServiceProviderTest extends TestCase
         $app = new Application($path, new Config([
             'app' => ['name' => 'Shop'],
             'observability' => [
+                'endpoints' => ['public' => true],
                 'health' => [
                     'checks' => ['test.health', $inlineCheck],
                     'include_messages' => true,
@@ -295,6 +296,7 @@ final class ObservabilityServiceProviderTest extends TestCase
                     'sampler' => 'always_on',
                     'otlp' => [
                         'endpoint' => 'http://collector:4318',
+                        'allow_insecure_http' => true,
                         'headers' => ['Authorization' => 'Bearer token'],
                         'resource_attributes' => ['deployment.environment' => 'test'],
                         'scope_name' => 'payments',
@@ -375,6 +377,7 @@ final class ObservabilityServiceProviderTest extends TestCase
 
         $app = new Application($this->tempDirectory(), new Config([
             'observability' => [
+                'endpoints' => ['public' => true],
                 'health' => ['checks' => ['missing.check']],
                 'tracing' => [
                     'clock' => new FakeClock(),
@@ -459,6 +462,13 @@ final class ObservabilityServiceProviderTest extends TestCase
             ['observability' => ['access_log' => ['exclude_paths' => [123]]]],
             ['observability' => ['access_log' => ['trusted_proxies' => [123]]]],
             ['observability' => ['access_log' => ['logger' => 123]]],
+            ['observability' => ['endpoints' => 'invalid']],
+            ['observability' => ['endpoints' => ['public' => 'yes']]],
+            ['observability' => ['endpoints' => ['public_paths' => '/health']]],
+            ['observability' => ['endpoints' => ['bearer_token' => '']]],
+            ['observability' => ['endpoints' => ['basic_username' => 'admin']]],
+            ['observability' => ['endpoints' => ['ip_allowlist' => ['not-an-ip']]]],
+            ['observability' => ['endpoints' => ['protected_paths' => ['metrics']]]],
         ];
 
         foreach ($cases as $config) {

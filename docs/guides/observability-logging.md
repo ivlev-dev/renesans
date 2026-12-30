@@ -1,7 +1,7 @@
 # Логирование, health, метрики и трейсинг
 
-Пакеты: [`renesans/logger`](../../packages/logger/README.md) и
-[`renesans/observability`](../../packages/observability/README.md).
+Пакеты: [`renesans/logger`](https://github.com/ivlev-dev/renesans/blob/main/packages/logger/README.md) и
+[`renesans/observability`](https://github.com/ivlev-dev/renesans/blob/main/packages/observability/README.md).
 
 ## PSR-3 логгер
 
@@ -41,7 +41,7 @@ CR/LF и управляющие ASCII-символы (0x00–0x1F, 0x7F) в chan
 `jwt`, `bearer` и т.п.) рекурсивно заменяются на `[REDACTED]` без учёта регистра. Исключения
 обработчиков не перехватываются; запись после `close()` даёт `LoggerException`.
 
-Конфигурация сервис-провайдера [`LoggerServiceProvider`](../../packages/application-bindings/src/Logger/LoggerServiceProvider.php)
+Конфигурация сервис-провайдера [`LoggerServiceProvider`](https://github.com/ivlev-dev/renesans/blob/main/packages/application-bindings/src/Logger/LoggerServiceProvider.php)
 (из `renesans/application-bindings`, namespace `Renesans\Bindings\Logger`):
 
 ```php
@@ -190,7 +190,11 @@ SecurityHeadersMiddleware/Auth/RateLimit → Router`.
 ## Ограничения
 
 - Нет экспорта метрик push/pull-агентом и собственного HTTP-сервера `/metrics`: отдавайте
-  `MetricsHandler` маршрутом приложения и закрывайте доступ на прокси.
+  `MetricsHandler` маршрутом приложения и закрывайте доступ. В `observability` есть
+  `EndpointAccessMiddleware`/`EndpointAccessPolicy` (bearer/basic constant-time, IP/CIDR allowlist,
+  `trusted_proxies`, `public_paths`/`public` opt-in); `ObservabilityServiceProvider` по умолчанию
+  применяет fail-closed политику к `/metrics`, `/health`, `/health/live`, `/health/ready` —
+  настройте `observability.endpoints` или дополнительно закройте маршрут на прокси.
 - Гистограммы фиксируют только настроенные бакеты; метрики живут в памяти процесса, для
   нескольких воркеров агрегируйте на уровне Prometheus или используйте внешний store.
 - Трейсинг — минимальный OpenTelemetry-совместимый (span/события/атрибуты/OTLP JSON), без

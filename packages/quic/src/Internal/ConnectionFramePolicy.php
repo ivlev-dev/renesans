@@ -14,11 +14,15 @@ use Renesans\Quic\Frame\HandshakeDoneFrame;
 use Renesans\Quic\Frame\MaxDataFrame;
 use Renesans\Quic\Frame\MaxStreamDataFrame;
 use Renesans\Quic\Frame\MaxStreamsFrame;
+use Renesans\Quic\Frame\NewConnectionIdFrame;
 use Renesans\Quic\Frame\NewTokenFrame;
 use Renesans\Quic\Frame\PaddingFrame;
+use Renesans\Quic\Frame\PathChallengeFrame;
+use Renesans\Quic\Frame\PathResponseFrame;
 use Renesans\Quic\Frame\PingFrame;
 use Renesans\Quic\Frame\ResetStreamAtFrame;
 use Renesans\Quic\Frame\ResetStreamFrame;
+use Renesans\Quic\Frame\RetireConnectionIdFrame;
 use Renesans\Quic\Frame\StopSendingFrame;
 use Renesans\Quic\Frame\StreamDataBlockedFrame;
 use Renesans\Quic\Frame\StreamFrame;
@@ -87,12 +91,16 @@ final class ConnectionFramePolicy
 
     public static function requiresApplicationAuthentication(Frame $frame): bool
     {
-        return $frame instanceof StreamFrame
-            || $frame instanceof DatagramFrame
-            || $frame instanceof ResetStreamFrame
-            || $frame instanceof ResetStreamAtFrame
-            || $frame instanceof StopSendingFrame
-            || $frame instanceof HandshakeDoneFrame;
+        return !$frame instanceof AckFrame
+            && !$frame instanceof PaddingFrame
+            && !$frame instanceof ConnectionCloseFrame;
+    }
+
+    public static function isAckEliciting(Frame $frame): bool
+    {
+        return !$frame instanceof AckFrame
+            && !$frame instanceof PaddingFrame
+            && !$frame instanceof ConnectionCloseFrame;
     }
 
     /**
@@ -101,9 +109,7 @@ final class ConnectionFramePolicy
     public static function framesAreAckEliciting(array $frames): bool
     {
         foreach ($frames as $frame) {
-            if (!$frame instanceof AckFrame
-                && !$frame instanceof PaddingFrame
-                && !$frame instanceof ConnectionCloseFrame) {
+            if (self::isAckEliciting($frame)) {
                 return true;
             }
         }
@@ -124,7 +130,16 @@ final class ConnectionFramePolicy
                 || $frame instanceof StreamFrame
                 || $frame instanceof HandshakeDoneFrame
                 || $frame instanceof ResetStreamFrame
-                || $frame instanceof StopSendingFrame) {
+                || $frame instanceof ResetStreamAtFrame
+                || $frame instanceof StopSendingFrame
+                || $frame instanceof MaxDataFrame
+                || $frame instanceof MaxStreamDataFrame
+                || $frame instanceof MaxStreamsFrame
+                || $frame instanceof PathChallengeFrame
+                || $frame instanceof PathResponseFrame
+                || $frame instanceof NewConnectionIdFrame
+                || $frame instanceof RetireConnectionIdFrame
+                || $frame instanceof NewTokenFrame) {
                 $retransmittable[] = $frame;
             }
         }

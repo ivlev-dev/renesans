@@ -12,6 +12,7 @@ $server = Result::stringOption($options, 'server', 'unknown');
 $clients = Result::intOption($options, 'clients', 20);
 $messages = Result::intOption($options, 'messages', 100);
 $warmup = Result::intOption($options, 'warmup', 3);
+$duration = (float) Result::stringOption($options, 'duration', '0');
 $recvTimeout = (float) Result::stringOption($options, 'recv-timeout', '5.0');
 $payload = str_repeat('x', 64);
 
@@ -20,7 +21,7 @@ if (!extension_loaded('openswoole') || !class_exists('OpenSwoole\\Coroutine\\Htt
     exit(0);
 }
 
-if ($clients === 0 || $messages === 0) {
+if ($clients === 0 || ($messages === 0 && $duration <= 0.0)) {
     echo json_encode(['benchmark' => 'ws_echo', 'runtime' => $server, 'client' => 'openswoole', 'ops' => 0, 'ops_per_sec' => 0.0], JSON_UNESCAPED_SLASHES) . PHP_EOL;
     exit(0);
 }
@@ -31,7 +32,7 @@ $gate = new OpenSwoole\Coroutine\Channel($clients * 2 + 1);
 $results = new OpenSwoole\Coroutine\Channel($clients * 2 + 1);
 
 for ($i = 0; $i < $clients; $i++) {
-    $scheduler->add(static function () use ($port, $messages, $warmup, $recvTimeout, $ready, $gate, $results, $payload): void {
+    $scheduler->add(static function () use ($port, $messages, $warmup, $duration, $recvTimeout, $ready, $gate, $results, $payload): void {
         $client = null;
         $rtts = [];
         $completed = 0;
@@ -62,7 +63,9 @@ for ($i = 0; $i < $clients; $i++) {
             $signaled = true;
             $gate->pop(20.0);
 
-            for ($m = 0; $m < $messages; $m++) {
+            $deadline = $duration > 0.0 ? hrtime(true) + (int) ($duration * 1_000_000_000) : null;
+
+            for ($m = 0; ($deadline !== null && hrtime(true) < $deadline) || ($deadline === null && $m < $messages); $m++) {
                 $t0 = hrtime(true);
 
                 if (!$client->push($payload)) {
@@ -98,7 +101,7 @@ for ($i = 0; $i < $clients; $i++) {
 
 $summary = null;
 
-$scheduler->add(static function () use ($clients, $messages, $ready, $gate, $results, $server, &$summary): void {
+$scheduler->add(static function () use ($clients, $messages, $duration, $ready, $gate, $results, $server, &$summary): void {
     $readyCount = 0;
     $failed = 0;
 
@@ -136,7 +139,7 @@ $scheduler->add(static function () use ($clients, $messages, $ready, $gate, $res
     }
 
     $seconds = (hrtime(true) - $start) / 1e9;
-    $expected = $clients * $messages;
+    $expected = $duration > 0.0 ? null : $clients * $messages;
 
     if ($completed === 0) {
         $summary = ['skipped' => true, 'reason' => "no messages completed (errors: {$errors})"];
@@ -152,8 +155,10 @@ $scheduler->add(static function () use ($clients, $messages, $ready, $gate, $res
             'runtime' => $server,
             'client' => 'openswoole',
             'clients' => $clients,
-            'messages_per_client' => $messages,
-            'total_messages' => $expected,
+            'messages_per_client' => $duration > 0.0 ? null : $messages,
+            'duration_seconds' => $duration,
+            'total_messages' => $completed,
+            'expected_messages' => $expected,
             'completed' => $completed,
             'errors' => $errors,
             'seconds' => round($seconds, 6),

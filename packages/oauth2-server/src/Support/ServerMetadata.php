@@ -34,14 +34,14 @@ final readonly class ServerMetadata
             'urn:ietf:params:oauth:grant-type:device_code',
         ],
         public array $tokenEndpointAuthMethods = ['client_secret_basic', 'client_secret_post', 'none'],
-        public array $codeChallengeMethods = ['S256', 'plain'],
+        public array $codeChallengeMethods = ['S256'],
         public ?array $scopesSupported = null,
         public ?string $pushedAuthorizationEndpoint = null,
         public ?string $deviceAuthorizationEndpoint = null,
         public ?string $deviceVerificationEndpoint = null,
         public array $responseModes = ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt', 'form_post.jwt', 'jwt'],
-        public bool $requestParameterSupported = true,
-        public bool $requestUriParameterSupported = true,
+        public bool $requestParameterSupported = false,
+        public bool $requestUriParameterSupported = false,
         public array $authorizationSigningAlgValues = [],
         public array $dpopSigningAlgValues = ['ES256', 'ES384', 'ES512', 'RS256', 'RS384', 'RS512', 'EdDSA'],
         public bool $requirePushedAuthorizationRequests = false,
@@ -78,7 +78,7 @@ final readonly class ServerMetadata
             'grant_types_supported' => $this->grantTypes,
             'token_endpoint_auth_methods_supported' => $this->tokenEndpointAuthMethods,
             'code_challenge_methods_supported' => $this->codeChallengeMethods,
-            'response_modes_supported' => $this->responseModes,
+            'response_modes_supported' => $this->effectiveResponseModes(),
             'request_parameter_supported' => $this->requestParameterSupported,
             'request_uri_parameter_supported' => $this->requestUriParameterSupported,
             'require_pushed_authorization_requests' => $this->requirePushedAuthorizationRequests,
@@ -118,6 +118,21 @@ final readonly class ServerMetadata
         }
 
         return $metadata;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function effectiveResponseModes(): array
+    {
+        if ($this->authorizationSigningAlgValues !== []) {
+            return $this->responseModes;
+        }
+
+        return array_values(array_filter(
+            $this->responseModes,
+            static fn (string $mode): bool => $mode !== 'jwt' && !str_ends_with($mode, '.jwt'),
+        ));
     }
 
     public function toJson(): string

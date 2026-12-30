@@ -1,7 +1,7 @@
 # Redis и кэш
 
-Пакеты: [`renesans/redis`](../../packages/redis/README.md),
-[`renesans/cache`](../../packages/cache/README.md).
+Пакеты: [`renesans/redis`](https://github.com/ivlev-dev/renesans/blob/main/packages/redis/README.md),
+[`renesans/cache`](https://github.com/ivlev-dev/renesans/blob/main/packages/cache/README.md).
 
 ## Redis-клиент
 
@@ -96,9 +96,13 @@ $redisCache = new SimpleCache($redisStore);
 Ключи PSR-16 не должны содержать `{}()/\@:`; ключи PSR-6 — только `A-Za-z0-9_.`.
 `FileStore` пишет атомарно через временный файл + `rename()`, каталоги `0700`, файлы `0600`;
 `FileStore`/`RedisStore` декодируют значения с явным allowlist классов (по умолчанию только
-скаляры/массивы). `RedisStore` требует корутину. `RedisClient` для удалённых хостов включает TLS с
-проверкой цепочки/имени по умолчанию, для loopback остаётся plaintext (явный `tls: false` — dev
-opt-out).
+скаляры/массивы). `RedisStore` требует корутину и хранит ключи в namespace
+`prefix . 'store:' . substr(sha256(prefix), 0, 16) . ':' . sha256(key)`; пустой `prefix` запрещён.
+Прежние ключи старого формата (`prefix . sha256(key)`) после обновления не читаются и не удаляются
+`clear()` — выполните одноразовый `SCAN MATCH` + `DEL` старых ключей; дефолт `cache.prefix` в
+`CacheServiceProvider` также изменён с `renesans:` на `renesans:cache:`. `RedisClient` для
+удалённых хостов включает TLS с проверкой цепочки/имени по умолчанию, для loopback остаётся
+plaintext (явный `tls: false` — dev opt-out).
 
 ## Сервис-провайдер
 
@@ -159,4 +163,4 @@ $cache->set('key', 'value', 10);
 (`SchedulerStoreException`, `QueueDriverException` и т.п.). Для изоляции окружений и тестов
 используйте префиксы ключей.
 
-См. также [`packages/cache/README.md`](../../packages/cache/README.md).
+См. также [`packages/cache/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/cache/README.md).

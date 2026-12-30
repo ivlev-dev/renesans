@@ -47,6 +47,7 @@ use Renesans\Quic\Internal\ConnectionRetryTokens;
 use Renesans\Quic\Internal\ConnectionSendScheduler;
 use Renesans\Quic\Internal\ConnectionStreamState;
 use Renesans\Quic\Internal\LongHeaderParser;
+use Renesans\Quic\Internal\MonotonicClock;
 use Renesans\Quic\Internal\PacketProtection;
 use Renesans\Quic\Internal\ReassemblyBuffer;
 use Renesans\Quic\Observability\QuicMetrics;
@@ -83,6 +84,7 @@ final class QuicConnection
     private const float ACK_DELAY = 0.025;
     private const int DEFAULT_RETRY_TOKEN_TTL = 60;
     private const int DEFAULT_STREAM_URGENCY = 3;
+    private const int TRANSPORT_ERROR_FRAME_ENCODING = 0x07;
     private const int TRANSPORT_ERROR_PROTOCOL_VIOLATION = 0x0A;
 
     private ?ConnectionId $localConnectionId = null;
@@ -106,6 +108,26 @@ final class QuicConnection
     private bool $handshakeConfirmed = false;
 
     private bool $closed = false;
+
+    private ?int $closeErrorCode = null;
+
+    private string $closeReason = '';
+
+    private ?ConnectionCloseFrame $closingFrame = null;
+
+    private int $closingLevel = self::LEVEL_APPLICATION;
+
+    private ?float $closingDeadline = null;
+
+    private bool $draining = false;
+
+    private bool $pendingKeyUpdateResponse = false;
+
+    private bool $peerConnectionRegistered = false;
+
+    private bool $peerResetTokenInitialized = false;
+
+    private ?\Closure $connectionIdChangeListener = null;
 
     private ?string $statelessResetSecret = null;
 
@@ -162,8 +184,10 @@ final class QuicConnection
         self::LEVEL_EARLY => 0,
     ];
 
-    private function __construct(private readonly string $role)
-    {
+    private function __construct(
+        private readonly string $role,
+        private readonly ?\Closure $clock = null,
+    ) {
         $this->retryTokens = new ConnectionRetryTokens();
         $this->sendScheduler = new ConnectionSendScheduler();
         $this->ackState = new ConnectionAckState();
@@ -181,7 +205,17 @@ final class QuicConnection
             $this->queuePacket(...),
             $this->flushPendingPackets(...),
             $this->retransmissionLevel(...),
+            $clock,
         );
+    }
+
+    private function time(?float $now = null): float
+    {
+        if ($now !== null) {
+            return $now;
+        }
+
+        return $this->clock !== null ? ($this->clock)() : MonotonicClock::now();
     }
 
     public static function client(
@@ -194,12 +228,13 @@ final class QuicConnection
         int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         ?ClientResumptionTicket $resumptionTicket = null,
         bool $insecure = false,
+        ?\Closure $clock = null,
     ): self {
         if ($alpn === '') {
             throw new \InvalidArgumentException('ALPN must not be empty');
         }
 
-        $connection = new self(self::ROLE_CLIENT);
+        $connection = new self(self::ROLE_CLIENT, $clock);
         $connectionIds = \random_bytes(16);
         $connection->localConnectionId = new ConnectionId(\substr($connectionIds, 0, 8));
         $connection->pathState->registerLocalConnectionId(0, $connection->localConnectionId);
@@ -212,6 +247,7 @@ final class QuicConnection
         }
 
         $connection->localTransportParameters = $parameters;
+        $connection->pathState->setActiveConnectionIdLimit($parameters->activeConnectionIdLimit);
         $connection->crypto->configureClient(
             $connection->originalDestinationId,
             $parameters,
@@ -229,10 +265,11 @@ final class QuicConnection
     }
 
     /**
+     * @param string|list<string> $certificate
      * @param OpenSSLAsymmetricKey|string $privateKey
      */
     public static function server(
-        string $certificate,
+        string|array $certificate,
         OpenSSLAsymmetricKey|string $privateKey,
         ?TransportParameters $parameters = null,
         int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
@@ -251,7 +288,7 @@ final class QuicConnection
             throw new \InvalidArgumentException('ALPN must not be empty');
         }
 
-        if ($certificate === '') {
+        if ($certificate === '' || $certificate === []) {
             throw new \InvalidArgumentException('Server certificate must not be empty');
         }
 
@@ -259,7 +296,7 @@ final class QuicConnection
             throw new \InvalidArgumentException('Retry token TTL must not be negative');
         }
 
-        $connection = new self(self::ROLE_SERVER);
+        $connection = new self(self::ROLE_SERVER, $clock);
         $connection->localConnectionId = $localConnectionId ?? new ConnectionId(\random_bytes(8));
         $connection->pathState->registerLocalConnectionId(0, $connection->localConnectionId);
         $connection->crypto->configureServer(
@@ -324,7 +361,7 @@ final class QuicConnection
         $this->outgoingDatagrams = [];
 
         if ($datagrams !== []) {
-            $this->lastActivityAt = $now ?? \microtime(true);
+            $this->lastActivityAt = $this->time($now);
         }
 
         return $datagrams;
@@ -335,7 +372,21 @@ final class QuicConnection
      */
     public function receiveDatagram(string $datagram, ?float $now = null): array
     {
-        if ($this->closed || $datagram === '') {
+        if ($this->closed) {
+            if ($datagram === '' || $this->draining) {
+                return [];
+            }
+
+            $sampleNow = $this->time($now);
+
+            if ($this->closingFrame === null || $this->closingDeadline === null || $sampleNow >= $this->closingDeadline) {
+                return [];
+            }
+
+            return $this->encodeClosingDatagram();
+        }
+
+        if ($datagram === '') {
             return [];
         }
 
@@ -345,6 +396,10 @@ final class QuicConnection
         foreach (PacketCodec::splitDatagram($datagram, $this->localConnectionId()->length()) as $packetBytes) {
             foreach ($this->receiveSinglePacket($packetBytes, $now) as $outgoingDatagram) {
                 $outgoing[] = $outgoingDatagram;
+            }
+
+            if ($this->isClosed()) {
+                break;
             }
         }
 
@@ -439,13 +494,24 @@ final class QuicConnection
             }
 
             $largestReceived = $this->ackState->largestReceived(self::packetNumberSpace($level));
-            $packet = PacketCipher::openRaw(
-                $datagram,
-                $keys,
-                0,
-                $this->peerConnectionId === null,
-                $largestReceived,
-            );
+
+            try {
+                $packet = PacketCipher::openRaw(
+                    $datagram,
+                    $keys,
+                    0,
+                    $this->peerConnectionId === null,
+                    $largestReceived,
+                );
+            } catch (QuicException $exception) {
+                if ($exception->transportErrorCode() !== null) {
+                    $this->abortWithError($level, $exception->transportErrorCode(), $exception->getMessage());
+
+                    return $this->flush($now);
+                }
+
+                throw $exception;
+            }
 
             if ($level === self::LEVEL_HANDSHAKE && $this->role === self::ROLE_SERVER) {
                 $this->addressValidated = true;
@@ -455,29 +521,24 @@ final class QuicConnection
                 $this->peerConnectionId ??= $packet['sourceConnectionId'];
             }
         } else {
-            $applicationSecrets = $this->crypto->applicationSecrets();
-            $keys = $this->role === self::ROLE_CLIENT
-                ? $applicationSecrets?->serverKeys
-                : $applicationSecrets?->clientKeys;
-
-            if ($keys === null) {
-                throw new QuicException('QUIC 1-RTT keys are not available');
-            }
-
             $level = self::LEVEL_APPLICATION;
             $largestReceived = $this->ackState->largestReceived(self::packetNumberSpace($level));
 
             try {
-                $packet = PacketCipher::openRaw(
+                $packet = $this->crypto->openPeerApplicationPacket(
                     $datagram,
-                    $keys,
                     $this->localConnectionId()->length(),
-                    false,
                     $largestReceived,
                 );
             } catch (QuicException $exception) {
                 if ($this->handleStatelessReset($datagram)) {
                     return $this->flush();
+                }
+
+                if ($exception->transportErrorCode() !== null) {
+                    $this->abortWithError($level, $exception->transportErrorCode(), $exception->getMessage());
+
+                    return $this->flush($now);
                 }
 
                 throw $exception;
@@ -492,11 +553,23 @@ final class QuicConnection
         }
 
         $this->packetsReceived++;
-        $this->lastActivityAt = $now ?? \microtime(true);
+        $this->lastActivityAt = $this->time($now);
 
         $payload = $packet['payload'];
 
-        $frames = FrameCodec::decodeAll($payload);
+        try {
+            $frames = FrameCodec::decodeAll($payload);
+        } catch (\Throwable $exception) {
+            $this->abortWithError(
+                $level,
+                $this->transportErrorCode($exception, self::TRANSPORT_ERROR_FRAME_ENCODING),
+                $exception->getMessage(),
+            );
+
+            return $this->flush($now);
+        }
+
+        $ackEliciting = false;
 
         foreach ($frames as $frame) {
             $violation = ConnectionFramePolicy::violation(
@@ -511,11 +584,15 @@ final class QuicConnection
 
                 return $this->flush($now);
             }
+
+            if (!$ackEliciting && ConnectionFramePolicy::isAckEliciting($frame)) {
+                $ackEliciting = true;
+            }
         }
 
         if (($level === self::LEVEL_APPLICATION
                 || ($level === self::LEVEL_EARLY && $this->handshakeComplete))
-            && ConnectionFramePolicy::framesAreAckEliciting($frames)) {
+            && $ackEliciting) {
             $this->ackPending = true;
 
             if ($this->ackDeadline === null && $now !== null) {
@@ -528,7 +605,33 @@ final class QuicConnection
                 break;
             }
 
-            $this->handleFrame($level, $frame, $now);
+            try {
+                $this->handleFrame($level, $frame, $now);
+            } catch (QuicException $exception) {
+                $this->abortWithError(
+                    $level,
+                    $this->transportErrorCode($exception, self::TRANSPORT_ERROR_PROTOCOL_VIOLATION),
+                    $exception->getMessage(),
+                );
+
+                if ($frame instanceof CryptoFrame) {
+                    throw $exception;
+                }
+
+                break;
+            } catch (\InvalidArgumentException|\ValueError $exception) {
+                $this->abortWithError(
+                    $level,
+                    self::TRANSPORT_ERROR_FRAME_ENCODING,
+                    $exception->getMessage(),
+                );
+
+                if ($frame instanceof CryptoFrame) {
+                    throw $exception;
+                }
+
+                break;
+            }
         }
 
         if ($this->sendScheduler->isEmpty() && !$this->ackPending) {
@@ -664,7 +767,8 @@ final class QuicConnection
             return StatelessReset::createToken($secret, $connectionId->bytes);
         }
 
-        return $this->peerTransportParameters()?->statelessResetToken;
+        return $this->pathState->activePeerToken()
+            ?? $this->peerTransportParameters()?->statelessResetToken;
     }
 
     public function resumptionTicket(): ?ClientResumptionTicket
@@ -728,8 +832,13 @@ final class QuicConnection
         $position = 0;
 
         while ($position < $length) {
-            $chunk = \substr($data, $position, 1000);
-            $chunkLength = \strlen($chunk);
+            $chunkLength = $length - $position;
+
+            if ($chunkLength > 1000) {
+                $chunkLength = 1000;
+            }
+
+            $chunk = $chunkLength === $length ? $data : \substr($data, $position, $chunkLength);
             $this->streamState->assertSendCapacity($streamId, $offset, $chunkLength);
 
             if ($level === self::LEVEL_EARLY) {
@@ -795,6 +904,31 @@ final class QuicConnection
     public function receivedStreamData(int $streamId): string
     {
         return $this->streamState->receivedStreamData($streamId);
+    }
+
+    public function consumeStreamData(int $streamId): string
+    {
+        $data = $this->streamState->consumeStreamData($streamId);
+
+        if ($data !== '' && $this->handshakeComplete && !$this->closed) {
+            $this->queuePacket(self::LEVEL_APPLICATION, []);
+        }
+
+        return $data;
+    }
+
+    public function closeReceiveStream(int $streamId): void
+    {
+        $this->streamState->closeReceiveStream($streamId);
+
+        if ($this->handshakeComplete && !$this->closed) {
+            $this->queuePacket(self::LEVEL_APPLICATION, []);
+        }
+    }
+
+    public function bufferedStreamBytes(): int
+    {
+        return $this->streamState->bufferedStreamBytes();
     }
 
     public function isStreamFinished(int $streamId): bool
@@ -868,14 +1002,21 @@ final class QuicConnection
     {
         $this->assertConnected();
         $issued = $this->pathState->issueLocalConnectionId();
+        $token = $this->statelessResetSecret !== null
+            ? StatelessReset::createToken($this->statelessResetSecret, $issued['connectionId']->bytes)
+            : \random_bytes(16);
         $this->queuePacket(self::LEVEL_APPLICATION, [
             new NewConnectionIdFrame(
                 $issued['sequence'],
                 0,
                 $issued['connectionId'],
-                \random_bytes(16),
+                $token,
             ),
         ]);
+
+        if ($this->connectionIdChangeListener !== null) {
+            ($this->connectionIdChangeListener)();
+        }
 
         return $issued['sequence'];
     }
@@ -898,6 +1039,24 @@ final class QuicConnection
         return $this->flush();
     }
 
+    public function setConnectionIdChangeListener(?callable $listener): void
+    {
+        $this->connectionIdChangeListener = $listener === null ? null : \Closure::fromCallable($listener);
+    }
+
+    public function isDrainingComplete(?float $now = null): bool
+    {
+        if (!$this->closed) {
+            return false;
+        }
+
+        if ($this->closingDeadline === null) {
+            return true;
+        }
+
+        return $this->time($now) >= $this->closingDeadline;
+    }
+
     /**
      * @return list<string>
      */
@@ -908,6 +1067,69 @@ final class QuicConnection
         $this->queuePacket(self::LEVEL_APPLICATION, [new PathChallengeFrame($challenge)]);
 
         return $this->flush();
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function initiatePathChallengeDatagram(?string $data = null, bool $trackLossRecovery = true): array
+    {
+        $this->assertConnected();
+        $challenge = $this->pathState->startPathChallenge($data);
+
+        return $this->encodePathChallengeDatagram($challenge, $trackLossRecovery);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function encodePathChallengeDatagram(?string $challenge = null, bool $trackLossRecovery = false): array
+    {
+        $challenge ??= $this->pathState->pendingPathChallenge();
+
+        if ($challenge === null) {
+            return [];
+        }
+
+        $this->assertConnected();
+        $payload = FrameCodec::encode(new PathChallengeFrame($challenge));
+        $packetNumber = $this->nextPacketNumber[self::LEVEL_APPLICATION];
+        $keys = $this->crypto->localKeys(self::LEVEL_APPLICATION);
+        $protected = $this->protectPacket(self::LEVEL_APPLICATION, $packetNumber, $payload, $keys);
+        $packetSize = \strlen($protected);
+
+        if ($this->exceedsAntiAmplificationLimit($packetSize)) {
+            return [];
+        }
+
+        $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
+        $this->lossRecovery->recordSentPacketNumber(self::LEVEL_APPLICATION, $packetNumber);
+
+        if ($trackLossRecovery) {
+            $this->lossRecovery->recordSent(
+                self::LEVEL_APPLICATION,
+                $packetNumber,
+                $this->time(),
+                $packetSize,
+                [new PathChallengeFrame($challenge)],
+                self::LEVEL_APPLICATION,
+            );
+        }
+
+        $this->bytesSent += $packetSize;
+        $this->packetsSent++;
+
+        return [$protected];
+    }
+
+    public function pendingPathChallenge(): ?string
+    {
+        return $this->pathState->pendingPathChallenge();
+    }
+
+    public function cancelPathChallenge(): void
+    {
+        $this->pathState->cancelPathChallenge();
     }
 
     public function isPathValidated(): bool
@@ -931,6 +1153,14 @@ final class QuicConnection
     }
 
     /**
+     * @return list<string>
+     */
+    public function localConnectionIds(): array
+    {
+        return $this->pathState->localConnectionIdBytes();
+    }
+
+    /**
      * Sends a TLS 1.3 KeyUpdate in 1-RTT CRYPTO stream and rotates this endpoint's send keys.
      *
      * @return list<string>
@@ -938,6 +1168,11 @@ final class QuicConnection
     public function sendKeyUpdate(bool $requestPeerUpdate = false): array
     {
         $this->assertConnected();
+
+        if ($this->crypto->isKeyUpdateAwaitingAck()) {
+            throw new QuicException('Previous KeyUpdate has not been acknowledged');
+        }
+
         $this->queueKeyUpdate($requestPeerUpdate);
 
         return $this->flush();
@@ -960,10 +1195,16 @@ final class QuicConnection
     public function nextTimeout(?float $now = null): ?float
     {
         if ($this->closed) {
-            return null;
+            if ($this->closingDeadline === null) {
+                return null;
+            }
+
+            $now ??= $this->time();
+
+            return \max(0.0, $this->closingDeadline - $now);
         }
 
-        $now ??= \microtime(true);
+        $now ??= $this->time();
 
         if ($this->ackPending && $this->ackDeadline === null) {
             $this->ackDeadline = $now + self::ACK_DELAY;
@@ -1016,11 +1257,18 @@ final class QuicConnection
      */
     public function onTimeout(?float $now = null): array
     {
+        $now ??= $this->time();
+
         if ($this->closed) {
+            if ($this->closingDeadline !== null && $now >= $this->closingDeadline) {
+                $this->closingFrame = null;
+                $this->closingDeadline = null;
+                $this->draining = false;
+            }
+
             return [];
         }
 
-        $now ??= \microtime(true);
         $idleDeadline = $this->idleDeadline();
 
         if ($idleDeadline !== null && $now >= $idleDeadline) {
@@ -1052,7 +1300,7 @@ final class QuicConnection
             return [];
         }
 
-        $now = \microtime(true) + 1_000_000_000.0;
+        $now = $this->time() + 1_000_000_000.0;
         $this->lossRecovery->onTimeout($now, $this->peerMaxAckDelay());
 
         if ($this->lossRecovery->ptoTimedOut()) {
@@ -1099,23 +1347,115 @@ final class QuicConnection
     /**
      * @return list<string>
      */
-    public function close(int $errorCode = 0, string $reason = ''): array
+    public function close(int $errorCode = 0, string $reason = '', bool $flush = true, bool $application = false): array
     {
         if ($this->closed) {
             return [];
         }
 
-        if ($this->handshakeComplete && $this->crypto->applicationSecrets() !== null) {
-            $this->queuePacket(self::LEVEL_APPLICATION, [
-                new ConnectionCloseFrame($errorCode, 0, $reason, false),
-            ]);
+        $level = $this->closingLevelForClose();
+
+        if ($level !== self::LEVEL_APPLICATION) {
+            $application = false;
         }
 
-        $this->closed = true;
+        $frame = new ConnectionCloseFrame($errorCode, 0, $reason, $application);
 
+        try {
+            $this->queuePacket($level, [$frame]);
+        } catch (\Throwable $error) {
+            \error_log(sprintf(
+                'QUIC %s failed to enqueue CONNECTION_CLOSE: %s: %s',
+                $this->role,
+                $error::class,
+                $error->getMessage(),
+            ));
+        }
+
+        $this->setClosingState($level, $frame, $errorCode, $reason, false);
         $this->listeners->notifyClose($this);
 
-        return $this->flush();
+        return $flush ? $this->flush() : [];
+    }
+
+    private function closingLevelForClose(): int
+    {
+        if ($this->handshakeComplete && $this->crypto->applicationSecrets() !== null) {
+            return self::LEVEL_APPLICATION;
+        }
+
+        if ($this->crypto->handshakeSecrets() !== null) {
+            return self::LEVEL_HANDSHAKE;
+        }
+
+        return self::LEVEL_INITIAL;
+    }
+
+    private function setClosingState(
+        int $level,
+        ?ConnectionCloseFrame $frame,
+        int $errorCode,
+        string $reason,
+        bool $draining,
+    ): void {
+        $this->closed = true;
+        $this->closeErrorCode = $errorCode;
+        $this->closeReason = $reason;
+        $this->closingFrame = $draining ? null : $frame;
+        $this->closingLevel = $level;
+        $this->draining = $draining;
+        $this->closingDeadline = $this->time()
+            + 3.0 * $this->lossRecovery->probeTimeout($this->peerMaxAckDelay());
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function encodeClosingDatagram(): array
+    {
+        $frame = $this->closingFrame;
+
+        if ($frame === null) {
+            return [];
+        }
+
+        try {
+            $payload = FrameCodec::encode($frame);
+            $packetNumber = $this->nextPacketNumber[self::packetNumberSpace($this->closingLevel)];
+            $keys = $this->crypto->localKeys($this->closingLevel);
+            $protected = $this->protectPacket($this->closingLevel, $packetNumber, $payload, $keys);
+        } catch (\Throwable $error) {
+            \error_log(sprintf(
+                'QUIC %s failed to encode closing datagram: %s: %s',
+                $this->role,
+                $error::class,
+                $error->getMessage(),
+            ));
+
+            return [];
+        }
+
+        if ($this->exceedsAntiAmplificationLimit(\strlen($protected))) {
+            return [];
+        }
+
+        $closingSpace = self::packetNumberSpace($this->closingLevel);
+        $this->lossRecovery->recordSentPacketNumber($closingSpace, $packetNumber);
+        $this->nextPacketNumber[$closingSpace]++;
+        $this->bytesSent += \strlen($protected);
+        $this->packetsSent++;
+
+        return [$protected];
+    }
+
+    public function closeErrorCode(): ?int
+    {
+        return $this->closeErrorCode;
+    }
+
+    public function closeReason(): string
+    {
+        return $this->closeReason;
     }
 
     /**
@@ -1134,19 +1474,33 @@ final class QuicConnection
         }
 
         $frame = new ConnectionCloseFrame($errorCode, 0, $reason, false);
+        $sendLevel = $level;
 
-        try {
-            if ($level === self::LEVEL_INITIAL || $level === self::LEVEL_HANDSHAKE) {
-                $this->queuePacket($level, [$frame]);
-            } elseif ($this->handshakeComplete && $this->crypto->applicationSecrets() !== null) {
-                $this->queuePacket(self::LEVEL_APPLICATION, [$frame]);
+        if ($level === self::LEVEL_APPLICATION) {
+            if (!$this->handshakeComplete || $this->crypto->applicationSecrets() === null) {
+                $sendLevel = $this->crypto->handshakeSecrets() !== null
+                    ? self::LEVEL_HANDSHAKE
+                    : self::LEVEL_INITIAL;
             }
-        } catch (QuicException) {
-            // Connection is closing; failure to queue the close frame is ignored.
+        } elseif ($level === self::LEVEL_HANDSHAKE && $this->crypto->handshakeSecrets() === null) {
+            $sendLevel = self::LEVEL_INITIAL;
+        } elseif ($level === self::LEVEL_EARLY) {
+            $sendLevel = self::LEVEL_INITIAL;
         }
 
-        $this->closed = true;
+        try {
+            $this->queuePacket($sendLevel, [$frame]);
+        } catch (\Throwable $error) {
+            \error_log(sprintf(
+                'QUIC %s failed to enqueue error CONNECTION_CLOSE (%d): %s: %s',
+                $this->role,
+                $errorCode,
+                $error::class,
+                $error->getMessage(),
+            ));
+        }
 
+        $this->setClosingState($sendLevel, $frame, $errorCode, $reason, false);
         $this->listeners->notifyClose($this);
     }
 
@@ -1191,7 +1545,14 @@ final class QuicConnection
         }
 
         if ($frame instanceof AckFrame) {
-            $this->lossRecovery->acknowledge(self::packetNumberSpace($level), $frame, $now);
+            $this->lossRecovery->acknowledge(
+                self::packetNumberSpace($level),
+                $frame,
+                $now,
+                $this->peerAckDelayExponent(),
+                $this->peerMaxAckDelay(),
+            );
+            $this->handleKeyUpdateAcknowledged($frame);
 
             return;
         }
@@ -1203,6 +1564,7 @@ final class QuicConnection
 
             if ($newData !== '') {
                 $this->processTlsData($newData);
+                $this->crypto->releaseCryptoData($level);
             }
 
             return;
@@ -1246,7 +1608,11 @@ final class QuicConnection
         }
 
         if ($this->pathState->applyControlFrame($frame)) {
-            return;
+            $this->syncPathEvents();
+
+            if ($this->connectionIdChangeListener !== null && $frame instanceof RetireConnectionIdFrame) {
+                ($this->connectionIdChangeListener)();
+            }
         }
 
         if ($frame instanceof PathChallengeFrame) {
@@ -1256,9 +1622,87 @@ final class QuicConnection
         }
 
         if ($frame instanceof ConnectionCloseFrame) {
-            $this->closed = true;
+            $draining = $frame->application;
+            $this->setClosingState(
+                $frame->application ? self::LEVEL_APPLICATION : $level,
+                null,
+                $frame->errorCode,
+                $frame->reason,
+                true,
+            );
             $this->listeners->notifyClose($this);
         }
+    }
+
+    private function handleKeyUpdateAcknowledged(AckFrame $ack): void
+    {
+        $through = $this->crypto->keyUpdateAwaitingPacketNumber();
+
+        if ($through !== null && self::acknowledgesPacketNumber($ack, $through)) {
+            $this->crypto->acknowledgeKeyUpdate($through);
+
+            if ($this->pendingKeyUpdateResponse) {
+                $this->pendingKeyUpdateResponse = false;
+
+                try {
+                    $this->queueKeyUpdate(false);
+                } catch (QuicException) {
+                    $this->pendingKeyUpdateResponse = true;
+                }
+            }
+        }
+    }
+
+    private static function acknowledgesPacketNumber(AckFrame $ack, int $packetNumber): bool
+    {
+        if ($packetNumber > $ack->largestAcknowledged) {
+            return false;
+        }
+
+        $lowest = $ack->largestAcknowledged - $ack->firstAckRange;
+
+        if ($packetNumber >= $lowest) {
+            return true;
+        }
+
+        $nextLargest = $lowest - 2;
+
+        foreach ($ack->ackRanges as $range) {
+            $rangeLargest = $nextLargest - $range['gap'];
+            $rangeSmallest = $rangeLargest - $range['length'];
+
+            if ($packetNumber >= $rangeSmallest && $packetNumber <= $rangeLargest) {
+                return true;
+            }
+
+            if ($rangeSmallest < 0) {
+                break;
+            }
+
+            $nextLargest = $rangeSmallest - 2;
+        }
+
+        return false;
+    }
+
+    private function syncPathEvents(): void
+    {
+        foreach ($this->pathState->takeRetiredPeerSequences() as $sequence) {
+            $this->queuePacket(self::LEVEL_APPLICATION, [new RetireConnectionIdFrame($sequence)]);
+        }
+
+        $change = $this->pathState->takeActivePeerChange();
+
+        if ($change !== null) {
+            $this->peerConnectionId = $change['connectionId'];
+        }
+    }
+
+    private function peerAckDelayExponent(): int
+    {
+        $parameters = $this->peerTransportParameters();
+
+        return $parameters === null ? 3 : $parameters->ackDelayExponent;
     }
 
     private function processTlsData(string $data): void
@@ -1281,9 +1725,48 @@ final class QuicConnection
             $this->retrySourceId,
         );
 
-        if ($this->handshakeComplete && $this->crypto->consumeKeyUpdateRequest()) {
-            $this->queueKeyUpdate(false);
+        if ($this->role === self::ROLE_SERVER && $this->peerConnectionId !== null) {
+            $this->crypto->validateClientTransportParameters($this->peerConnectionId);
         }
+
+        $this->registerPeerConnectionState();
+        $this->initializePeerResetToken();
+
+        if ($this->handshakeComplete && $this->crypto->consumeKeyUpdateRequest()) {
+            try {
+                $this->queueKeyUpdate(false);
+            } catch (QuicException) {
+                $this->pendingKeyUpdateResponse = true;
+            }
+        }
+    }
+
+    private function registerPeerConnectionState(): void
+    {
+        $peerConnectionId = $this->peerConnectionId;
+
+        if ($peerConnectionId === null || $this->peerConnectionRegistered) {
+            return;
+        }
+
+        $this->peerConnectionRegistered = true;
+        $this->pathState->registerActivePeerConnection($peerConnectionId, null);
+    }
+
+    private function initializePeerResetToken(): void
+    {
+        if ($this->role !== self::ROLE_CLIENT || $this->peerResetTokenInitialized || $this->peerConnectionId === null) {
+            return;
+        }
+
+        $token = $this->peerTransportParameters()?->statelessResetToken;
+
+        if ($token === null) {
+            return;
+        }
+
+        $this->peerResetTokenInitialized = true;
+        $this->pathState->registerActivePeerConnection($this->peerConnectionId, $token);
     }
 
     private function handleTlsOutput(HandshakeOutput $output): void
@@ -1365,28 +1848,35 @@ final class QuicConnection
      */
     private function sendPacket(int $level, array $frames, ?float $now = null, ?bool $ackEliciting = null): bool
     {
-        $retransmittable = ConnectionFramePolicy::retransmittableFrames($frames);
-        $ackEliciting ??= ConnectionFramePolicy::framesAreAckEliciting($frames);
+        $flowFrames = [];
+        $pendingMaxData = $this->streamState->pendingMaxData();
+
+        if ($pendingMaxData !== null) {
+            $flowFrames[] = new MaxDataFrame($pendingMaxData);
+        }
+
+        foreach ($this->streamState->pendingMaxStreamData() as $streamId => $maxData) {
+            $flowFrames[] = new MaxStreamDataFrame($streamId, $maxData);
+        }
+
+        $trackedFrames = $flowFrames === [] ? $frames : [...$frames, ...$flowFrames];
+        $retransmittable = ConnectionFramePolicy::retransmittableFrames($trackedFrames);
+        $ackEliciting = ($ackEliciting ?? ConnectionFramePolicy::framesAreAckEliciting($frames))
+            || $flowFrames !== [];
         $numberSpace = self::packetNumberSpace($level);
         $needsTimestamp = $ackEliciting
             && ($numberSpace !== self::LEVEL_APPLICATION || $retransmittable !== []);
 
         if ($needsTimestamp && $now === null) {
-            $now = \microtime(true);
+            $now = $this->time();
         }
 
         $ackPayload = $this->ackState->buildPayload($level);
         $payload = $ackPayload ?? '';
         $flowPayload = '';
 
-        $pendingMaxData = $this->streamState->pendingMaxData();
-
-        if ($pendingMaxData !== null) {
-            $flowPayload .= FrameCodec::encode(new MaxDataFrame($pendingMaxData));
-        }
-
-        foreach ($this->streamState->pendingMaxStreamData() as $streamId => $maxData) {
-            $flowPayload .= FrameCodec::encode(new MaxStreamDataFrame($streamId, $maxData));
+        foreach ($flowFrames as $flowFrame) {
+            $flowPayload .= FrameCodec::encode($flowFrame);
         }
 
         foreach ($frames as $frame) {
@@ -1405,12 +1895,25 @@ final class QuicConnection
             $payload .= $flowPayload;
         }
 
-        if ($this->role === self::ROLE_CLIENT && $level === self::LEVEL_INITIAL) {
+        if ($level === self::LEVEL_INITIAL && ($this->role === self::ROLE_CLIENT || $ackEliciting)) {
+            if ($this->role === self::ROLE_CLIENT) {
+                $initialDestination = $this->initialDestinationId();
+                $initialToken = $this->initialToken;
+            } else {
+                $initialDestination = $this->peerConnectionId;
+
+                if ($initialDestination === null) {
+                    return false;
+                }
+
+                $initialToken = '';
+            }
+
             $payload = PacketProtection::padClientInitialPayload(
                 $payload,
-                $this->initialDestinationId(),
+                $initialDestination,
                 $this->localConnectionId(),
-                $this->initialToken,
+                $initialToken,
             );
         }
 
@@ -1428,9 +1931,17 @@ final class QuicConnection
         }
 
         $this->nextPacketNumber[$numberSpace]++;
+        $this->lossRecovery->recordSentPacketNumber($numberSpace, $packetNumber);
         $this->bytesSent += $packetSize;
         $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
+
+        foreach ($frames as $frame) {
+            if ($frame instanceof CryptoFrame && $this->crypto->isPendingKeyUpdateFrame($frame)) {
+                $this->crypto->confirmKeyUpdateSent($packetNumber);
+                break;
+            }
+        }
 
         if ($level === self::LEVEL_APPLICATION && $ackPayload !== null) {
             $this->ackPending = false;
@@ -1454,7 +1965,7 @@ final class QuicConnection
         $ackPayload = $this->ackState->buildPayload(self::LEVEL_APPLICATION);
         $payload = FrameCodec::encodePrefixed($frame, $ackPayload ?? '');
         $retransmittable = $frame instanceof StreamFrame;
-        $timestamp = $retransmittable ? \microtime(true) : null;
+        $timestamp = $retransmittable ? $this->time() : null;
 
         if (!$this->canSendApplicationPacket(\strlen($payload) + 64, $timestamp)) {
             return false;
@@ -1522,7 +2033,7 @@ final class QuicConnection
         $size = 64;
 
         foreach ($frames as $frame) {
-            $size += \strlen(FrameCodec::encode($frame));
+            $size += FrameCodec::encodedSize($frame);
         }
 
         return $size;
@@ -1545,7 +2056,7 @@ final class QuicConnection
                 return true;
             }
 
-            $now = \microtime(true);
+            $now = $this->time();
         }
 
         return $this->pacer->canSend($now, $bytes, $rate);
@@ -1564,7 +2075,7 @@ final class QuicConnection
 
     private function sendAckOnlyPacket(?float $now = null): void
     {
-        $now ??= \microtime(true);
+        $now ??= $this->time();
         $ackPayload = $this->ackState->buildPayload(self::LEVEL_APPLICATION);
 
         if ($ackPayload === null) {
@@ -1580,6 +2091,7 @@ final class QuicConnection
             return;
         }
 
+        $this->lossRecovery->recordSentPacketNumber(self::LEVEL_APPLICATION, $packetNumber);
         $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
         $this->bytesSent += $packetSize;
         $this->packetsSent++;
@@ -1636,6 +2148,9 @@ final class QuicConnection
             $retryValidated,
             $this->statelessResetSecret,
         );
+        $this->pathState->setActiveConnectionIdLimit($this->localTransportParameters->activeConnectionIdLimit);
+        $this->pathState->registerActivePeerConnection($clientSource, null);
+        $this->peerConnectionRegistered = true;
     }
 
     /**
@@ -1685,7 +2200,7 @@ final class QuicConnection
 
         if (!$this->retryTokens->hasIssuedToken() && $token === '') {
             $originalDestination = $headerInfo['destination'];
-            $token = $this->retryTokens->issueToken($originalDestination);
+            $token = $this->retryTokens->issueToken($originalDestination, $this->localConnectionId);
             $retry = RetryIntegrity::sign(
                 $originalDestination,
                 $headerInfo['source'],
@@ -1765,7 +2280,7 @@ final class QuicConnection
             return 0.025;
         }
 
-        return \min(0.1, $peerParameters->maxAckDelay / 1000.0);
+        return $peerParameters->maxAckDelay / 1000.0;
     }
 
     private function initializeSendLimits(): void
@@ -1887,6 +2402,15 @@ final class QuicConnection
             bytesReceived: $this->bytesReceived,
             pendingSendFrames: $this->sendScheduler->count(),
         );
+    }
+
+    private function transportErrorCode(\Throwable $exception, int $default): int
+    {
+        if ($exception instanceof QuicException) {
+            return $exception->transportErrorCode() ?? $default;
+        }
+
+        return $default;
     }
 
     private function assertConnected(): void

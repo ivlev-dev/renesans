@@ -1,0 +1,92 @@
+name: Release
+
+"on":
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Существующий SemVer-тег монорепозитория (vX.Y.Z)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Проверка версии и GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Получить репозиторий
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Проверить SemVer-тег, манифесты, CHANGELOG и LICENSE пакетов
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ ! -f LICENSE ]; then echo "Нет корневого LICENSE"; exit 1; fi
+          for pkg in packages/*; do
+            if [ ! -f "$pkg/LICENSE" ] || [ ! -f "$pkg/CHANGELOG.md" ] || [ ! -f "$pkg/README.md" ]; then
+              echo "Неполный пакет: $pkg (нужны LICENSE, CHANGELOG.md, README.md)"; exit 1
+            fi
+            if [ ! -f "$pkg/composer.json" ]; then echo "Нет composer.json в $pkg"; exit 1; fi
+          done
+          python3 - <<'PY'
+          import json, os, re, sys
+          tag = os.environ['RELEASE_TAG']
+          if re.fullmatch(r'v\d+\.\d+\.\d+', tag) is None:
+              sys.exit(f'Тег должен иметь формат SemVer vX.Y.Z: {tag}')
+          version = tag[1:]
+          manifests = ['composer.json', 'skeleton/composer.json', 'benchmarks/composer.json']
+          for manifest in manifests:
+              data = json.load(open(manifest, encoding='utf-8'))
+              versions = {
+                  dependency: package_version
+                  for repository in data.get('repositories', [])
+                  if isinstance(repository, dict)
+                  for dependency, package_version in (repository.get('options', {}).get('versions', {}) or {}).items()
+              }
+              if not versions:
+                  sys.exit(f'{manifest}: не найдены repositories.options.versions')
+              wrong = {name: value for name, value in versions.items() if value != version}
+              if wrong:
+                  sys.exit(f'{manifest}: версии не совпадают с тегом {tag}: {wrong}')
+          changelog = open('CHANGELOG.md', encoding='utf-8').read()
+          if f'## [{version}]' not in changelog:
+              sys.exit(f'CHANGELOG.md: нет раздела ## [{version}]')
+          print(f'SemVer-тег {tag} подтверждён для {len(manifests)} манифестов и CHANGELOG.md')
+          PY
+
+      - name: Валидировать composer-манифесты
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e sh -c '
+            set -e
+            for manifest in composer.json skeleton/composer.json packages/*/composer.json benchmarks/composer.json; do
+              composer validate --strict --no-interaction "$manifest"
+            done
+          '
+
+      - name: Создать GitHub Release (monorepo policy, без split/Packagist)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="$(mktemp)"
+          cat > "$notes" <<EOF
+          Renesans — монорепозиторий Composer-пакетов. Пакеты не публикуются отдельно в Packagist: подключайте их через path-репозиторий \`packages/*\` или git-тег монорепозитория; у каждого пакета есть \`LICENSE\` (MIT) и \`CHANGELOG.md\` со ссылкой на корневой журнал.
+
+          Журнал изменений: https://github.com/ivlev-dev/renesans/blob/${RELEASE_TAG}/CHANGELOG.md
+          EOF
+          gh release create "$RELEASE_TAG" --verify-tag --title "Renesans $RELEASE_TAG" --notes-file "$notes"

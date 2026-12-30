@@ -70,6 +70,10 @@ final class WebSocketClient
             $path .= '?' . $parts['query'];
         }
 
+        if ($path[0] !== '/' || \preg_match('/[\x00-\x20\x7F#]/', $path) === 1) {
+            throw new HandshakeException('Invalid WebSocket URL path');
+        }
+
         $hostHeader = $host . ($port === $defaultPort ? '' : ':' . $port);
         $key = \base64_encode(\random_bytes(16));
         [$request, $offeredProtocols] = self::buildRequest($hostHeader, $path, $key, $headers, $options);
@@ -169,6 +173,10 @@ final class WebSocketClient
                 $values = [];
 
                 foreach ($value as $item) {
+                    if (!self::isString($item)) {
+                        throw new HandshakeException('HTTP header value must be a string or list of strings');
+                    }
+
                     self::assertValidHeaderValue($item);
                     $values[] = $item;
                 }
@@ -204,10 +212,30 @@ final class WebSocketClient
         return [$request . "\r\n", $offered];
     }
 
+    private static function isString(mixed $value): bool
+    {
+        return \is_string($value);
+    }
+
     private static function assertValidHeaderValue(string $value): void
     {
         if (\str_contains($value, "\r") || \str_contains($value, "\n")) {
             throw new HandshakeException('HTTP header value must not contain CR or LF');
+        }
+
+        $length = \strlen($value);
+
+        if ($length > 0) {
+            $first = $value[0];
+            $last = $value[$length - 1];
+
+            if ($first === ' ' || $first === "\t" || $last === ' ' || $last === "\t") {
+                throw new HandshakeException('HTTP header value must not have leading or trailing whitespace');
+            }
+        }
+
+        if (\preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $value) === 1) {
+            throw new HandshakeException('HTTP header value must not contain control characters');
         }
     }
 
@@ -336,6 +364,10 @@ final class WebSocketClient
             $position = \strpos($buffer, "\r\n\r\n");
 
             if ($position !== false) {
+                if ($position + 4 > self::MAX_HEADER_BYTES) {
+                    throw new HandshakeException('WebSocket handshake response headers are too large');
+                }
+
                 return [
                     \substr($buffer, 0, $position),
                     \substr($buffer, $position + 4),
@@ -390,8 +422,8 @@ final class WebSocketClient
         $version = $matches[1];
         $status = (int) $matches[2];
 
-        if (\version_compare($version, '1.1', '<')) {
-            throw new HandshakeException('WebSocket handshake response must use HTTP/1.1 or higher');
+        if ($version !== '1.1') {
+            throw new HandshakeException('WebSocket handshake response must use HTTP/1.1');
         }
 
         if ($status !== 101) {
@@ -450,6 +482,10 @@ final class WebSocketClient
 
         if ($accept === null || !\hash_equals($expected, $accept)) {
             throw new HandshakeException('Handshake response has an invalid Sec-WebSocket-Accept header');
+        }
+
+        if (isset($responseHeaders['sec-websocket-extensions'])) {
+            throw new HandshakeException('Handshake response contains unsupported Sec-WebSocket-Extensions');
         }
 
         $protocolValues = $responseHeaders['sec-websocket-protocol'] ?? [];

@@ -1,6 +1,6 @@
 # События и диспетчер
 
-Пакет: [`renesans/events`](../../packages/events/README.md). Пространство имён `Renesans\Events`.
+Пакет: [`renesans/events`](https://github.com/ivlev-dev/renesans/blob/main/packages/events/README.md). Пространство имён `Renesans\Events`.
 PSR-14-совместимый диспетчер с приоритетами, wildcard-событиями, подписчиками и корутиновой
 доставкой.
 

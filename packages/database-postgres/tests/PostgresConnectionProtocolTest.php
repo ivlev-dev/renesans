@@ -15,6 +15,7 @@ use Renesans\EventLoop\Loop;
 use Time\Duration;
 
 use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
 
 final class PostgresConnectionProtocolTest extends TestCase
 {
@@ -164,6 +165,68 @@ final class PostgresConnectionProtocolTest extends TestCase
         $retried = self::parseMessages($this->drain($server));
         self::assertSame(['P', 'B', 'D', 'E', 'S'], \array_column($retried, 'type'));
         self::assertSame('renesans_stmt_2', self::parseMessageName($retried[0]['payload']));
+    }
+
+    #[Test]
+    public function preservesDuplicateColumnNames(): void
+    {
+        [$connection, $server] = $this->openConnection(8);
+        $rowDescription = \pack('n', 2);
+
+        foreach (['a', 'a'] as $name) {
+            $rowDescription .= $name . "\0" . \pack('N', 0) . \pack('n', 0) . \pack('N', 23)
+                . \pack('n', 4) . \pack('N', 0xFFFFFFFF) . \pack('n', 0);
+        }
+
+        $dataRow = \pack('n', 2) . \pack('N', 1) . '1' . \pack('N', 1) . '2';
+        $response = Protocol::buildMessage('T', $rowDescription)
+            . Protocol::buildMessage('D', $dataRow)
+            . Protocol::buildMessage('C', "SELECT 2\0")
+            . Protocol::buildMessage('Z', 'I');
+        $this->prewrite($server, $response);
+
+        $result = $this->runCoroutine(fn () => $connection->query('SELECT 1 AS a, 2 AS a'));
+        self::assertSame([['a' => 1, 'a__2' => 2]], $result->rows());
+        $connection->close();
+    }
+
+    #[Test]
+    public function isolatesDirectTransactionBetweenCoroutines(): void
+    {
+        [$connection, $server] = $this->openConnection(8);
+        $this->prewrite(
+            $server,
+            Protocol::buildMessage('C', "BEGIN\0")
+            . Protocol::buildMessage('Z', 'T')
+            . Protocol::buildMessage('C', "ROLLBACK\0")
+            . Protocol::buildMessage('Z', 'I')
+            . self::selectResponse('42'),
+        );
+
+        $first = async(static function () use ($connection): void {
+            $connection->beginTransaction();
+            delay(0.05);
+            $connection->rollBack();
+        });
+        $second = async(static function () use ($connection): array {
+            delay(0.01);
+
+            return $connection->query('SELECT 42 AS v')->rows();
+        });
+
+        $deadline = \hrtime(true) + 2_000_000_000;
+
+        while (!$first->isSettled() || !$second->isSettled()) {
+            if (\hrtime(true) >= $deadline) {
+                self::fail('Coroutines did not finish in time');
+            }
+
+            $this->loop->runOnce(Duration::fromMilliseconds(2));
+        }
+
+        $first->await();
+        self::assertSame([['v' => 42]], $second->await());
+        $connection->close();
     }
 
     /**

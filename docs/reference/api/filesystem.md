@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Filesystem`, `Renesans\Filesystem\Exception`, `Renesans\Filesystem\S3`, `Renesans\Filesystem\Upload`. Публичных типов: 24.
+Namespace: `Renesans\Filesystem`, `Renesans\Filesystem\Exception`, `Renesans\Filesystem\S3`, `Renesans\Filesystem\Upload`. Публичных типов: 25.
 
 ## `Renesans\Filesystem\Exception\FileNotFoundException`
 
@@ -113,6 +113,14 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Filesystem\ExclusiveFilesystemInterface`
+
+**interface** · namespace `Renesans\Filesystem`
+
+**Methods**
+
+- `public function writeStreamExclusive(string $path, Psr\Http\Message\StreamInterface $stream, array $options = []): bool`
+
 ## `Renesans\Filesystem\FileMetadata`
 
 **final class** · namespace `Renesans\Filesystem`
@@ -160,7 +168,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Filesystem`
 
-- Реализует: `Renesans\Filesystem\FilesystemInterface`
+- Реализует: `Renesans\Filesystem\ExclusiveFilesystemInterface`, `Renesans\Filesystem\FilesystemInterface`
 
 **Methods**
 
@@ -184,6 +192,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function temporaryUrl(string $path, DateTimeInterface|int $expires): string`
 - `public function url(string $path, ?int $ttl = null): string`
 - `public function writeStream(string $path, Psr\Http\Message\StreamInterface $stream, array $options = []): void`
+- `public function writeStreamExclusive(string $path, Psr\Http\Message\StreamInterface $stream, array $options = []): bool`
 
 ## `Renesans\Filesystem\PathNormalizer`
 
@@ -199,7 +208,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Filesystem\S3`
 
-- Реализует: `Renesans\Filesystem\FilesystemInterface`
+- Реализует: `Renesans\Filesystem\ExclusiveFilesystemInterface`, `Renesans\Filesystem\FilesystemInterface`
 
 **Methods**
 
@@ -223,6 +232,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function temporaryUrl(string $path, DateTimeInterface|int $expires): string`
 - `public function url(string $path, ?int $ttl = null): string`
 - `public function writeStream(string $path, Psr\Http\Message\StreamInterface $stream, array $options = []): void`
+- `public function writeStreamExclusive(string $path, Psr\Http\Message\StreamInterface $stream, array $options = []): bool`
 
 ## `Renesans\Filesystem\S3\S3Options`
 

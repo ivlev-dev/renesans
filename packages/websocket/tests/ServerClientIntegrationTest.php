@@ -95,6 +95,32 @@ final class ServerClientIntegrationTest extends WebSocketTestCase
     }
 
     #[Test]
+    public function echoesMessageLargerThanOneMebibyteWithDefaultOptions(): void
+    {
+        [$http] = $this->startEchoServer();
+
+        $this->inCoroutine(function () use ($http): void {
+            $client = $this->connectWebSocket($http);
+            $payload = \str_repeat('Large payload with fragmentation. ', 40_000);
+            $this->assertGreaterThan(1_048_576, \strlen($payload));
+
+            $client->sendText($payload);
+            $response = $client->receive(3.0);
+            $this->assertNotNull($response);
+            $this->assertTrue($response->isText());
+            $this->assertSame($payload, $response->payload);
+
+            $binary = \str_repeat("\x00\xFF\xAA\x55", 300_000);
+            $client->sendBinary($binary);
+            $response = $client->receive(3.0);
+            $this->assertNotNull($response);
+            $this->assertTrue($response->isBinary());
+            $this->assertSame($binary, $response->payload);
+            $client->close();
+        });
+    }
+
+    #[Test]
     public function negotiatesSubprotocolAndFallsBackToNullWhenNoMatch(): void
     {
         [$http, $ws] = $this->createServer(new WebSocketOptions(subprotocols: ['chat', 'v2']));
@@ -408,6 +434,34 @@ final class ServerClientIntegrationTest extends WebSocketTestCase
             return \count($order) === 2;
         });
         $this->assertSame(['first:one', 'second:two'], $order);
+    }
+
+    #[Test]
+    public function serverHandlerExceptionClosesWithInternalErrorCode(): void
+    {
+        [$http, $ws] = $this->createServer();
+        $ws->onConnection(static function (WebSocketConnection $connection): void {
+            $message = $connection->receive(1.0);
+
+            if ($message !== null) {
+                throw new \RuntimeException('handler failure');
+            }
+        });
+        $http->start();
+
+        $this->inCoroutine(function () use ($http): void {
+            $raw = $this->connectRaw($http);
+            $raw->sendHandshake($http->getAddress());
+            $this->assertSame(101, $raw->readHttpResponse(false)['status']);
+            $raw->writeFrame(Opcode::Text, 'trigger', true, true);
+            $close = $raw->readFrame();
+            $this->assertSame(Opcode::Close, $close->opcode);
+            $this->assertSame(1011, self::closeCode($close->payload));
+        });
+
+        $http->stop(0.0);
+        $this->drainLoop();
+        $this->assertSame(0, $http->getConnectionCount());
     }
 
     #[Test]

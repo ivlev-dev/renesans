@@ -24,6 +24,7 @@ final class ClassMetadata
         public readonly array $properties = [],
         public readonly bool $idIsString = false,
         public readonly array $propertyDeclaringClass = [],
+        public readonly string $idType = 'object_id',
     ) {
     }
 
@@ -50,6 +51,11 @@ final class ClassMetadata
     public function isStringId(): bool
     {
         return $this->idIsString;
+    }
+
+    public function getIdType(): string
+    {
+        return $this->idType;
     }
 
     public function getFieldName(string $property): string

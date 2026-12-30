@@ -72,10 +72,27 @@ final class Query
 
     public function getOneOrNullResult(): ?object
     {
-        $result = $this->getResult();
+        $result = $this->executeResult($this->limitOneSql(), $this->parameters, $this->entitySelect);
         $first = $result[0] ?? null;
 
         return is_object($first) ? $first : null;
+    }
+
+    private function limitOneSql(): string
+    {
+        if (preg_match('/\bLIMIT\s+(\d+)/i', $this->sql, $matches, PREG_OFFSET_CAPTURE) === 1) {
+            $value = (int) $matches[1][0];
+
+            if ($value === 0 || $value === 1) {
+                return $this->sql;
+            }
+
+            $offset = $matches[1][1];
+
+            return substr($this->sql, 0, $offset) . '1' . substr($this->sql, $offset + strlen($matches[1][0]));
+        }
+
+        return $this->sql . ' LIMIT 1';
     }
 
     /**

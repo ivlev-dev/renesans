@@ -128,4 +128,22 @@ final class ResultDecoderTest extends TestCase
         $this->expectException(ProtocolException::class);
         ResultDecoder::decodeBinaryRow("\x00\x00\x01", $columns);
     }
+
+    #[Test]
+    public function preservesDuplicateColumnNamesWithStableSuffixes(): void
+    {
+        $columns = [
+            new ColumnDefinition('id', Protocol::TYPE_LONG, 0, 63),
+            new ColumnDefinition('id', Protocol::TYPE_LONG, 0, 63),
+            new ColumnDefinition('id', Protocol::TYPE_LONG, 0, 63),
+        ];
+        $payload = PacketCodec::encodeLenencString('1')
+            . PacketCodec::encodeLenencString('2')
+            . PacketCodec::encodeLenencString('3');
+
+        $row = ResultDecoder::decodeTextRow($payload, $columns);
+
+        self::assertSame(['id' => 1, 'id__2' => 2, 'id__3' => 3], $row);
+    }
+
 }

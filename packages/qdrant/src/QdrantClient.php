@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Qdrant;
 
 use JsonException;
+use Psr\Http\Client\ClientInterface;
 use Renesans\Http\Client\Exception\NetworkException;
 use Renesans\Http\Client\HttpClient;
 use Renesans\Http\Client\HttpClientOptions;
@@ -16,7 +17,7 @@ final class QdrantClient
 {
     private readonly string $baseUrl;
 
-    private readonly HttpClient $http;
+    private readonly ClientInterface $http;
 
     private readonly bool $ownsHttp;
 
@@ -29,13 +30,13 @@ final class QdrantClient
     public function __construct(
         string $baseUrl = 'https://qdrant:6333',
         private readonly ?string $apiKey = null,
-        ?HttpClient $http = null,
+        ?ClientInterface $http = null,
         ?HttpClientOptions $options = null,
         bool $allowInsecureHttp = false,
     ) {
         $this->baseUrl = self::validateBaseUrl($baseUrl, $allowInsecureHttp);
         $this->ownsHttp = $http === null;
-        $this->http = $http ?? new HttpClient($options ?? new HttpClientOptions());
+        $this->http = $http ?? new HttpClient(($options ?? new HttpClientOptions())->withRedirectsDisabled());
         $headers = [];
 
         if ($this->apiKey !== null && $this->apiKey !== '') {
@@ -87,9 +88,23 @@ final class QdrantClient
 
     public function close(): void
     {
-        if ($this->ownsHttp) {
+        if ($this->ownsHttp && $this->http instanceof HttpClient) {
             $this->http->close();
         }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function __debugInfo(): array
+    {
+        return [
+            'baseUrl' => $this->baseUrl,
+            'apiKey' => $this->apiKey === null || $this->apiKey === '' ? null : '[redacted]',
+            'headers' => self::redactHeaders($this->headers),
+            'jsonHeaders' => self::redactHeaders($this->jsonHeaders),
+            'ownsHttp' => $this->ownsHttp,
+        ];
     }
 
     /**
@@ -171,22 +186,19 @@ final class QdrantClient
      */
     public function upsert(string $collection, array $points, bool $wait = true): array
     {
-        if (isset($points['points']) && is_array($points['points'])) {
-            $prepared = array_is_list($points['points']) ? $points['points'] : array_values($points['points']);
-        } else {
-            $prepared = [];
+        $source = isset($points['points']) && is_array($points['points']) ? $points['points'] : $points;
+        $prepared = [];
 
-            foreach ($points as $point) {
-                if (!is_array($point)) {
-                    throw new QdrantException('Each point must be an array');
-                }
-
-                if (array_key_exists('payload', $point) && $point['payload'] === null) {
-                    unset($point['payload']);
-                }
-
-                $prepared[] = $point;
+        foreach ($source as $point) {
+            if (!is_array($point)) {
+                throw new QdrantException('Each point must be an array');
             }
+
+            if (array_key_exists('payload', $point) && $point['payload'] === null) {
+                unset($point['payload']);
+            }
+
+            $prepared[] = $point;
         }
 
         $response = $this->request(
@@ -211,7 +223,7 @@ final class QdrantClient
             'with_vector' => $options['with_vector'] ?? true,
         ];
 
-        unset($options['with_payload'], $options['with_vector']);
+        unset($options['with_payload'], $options['with_vector'], $options['ids']);
         $body = array_merge($body, $options);
 
         $response = $this->request(
@@ -266,7 +278,7 @@ final class QdrantClient
             $body['filter'] = $filter;
         }
 
-        unset($options['with_payload'], $options['with_vector']);
+        unset($options['with_payload'], $options['with_vector'], $options['vector'], $options['limit']);
         $body = array_merge($body, $options);
 
         $response = $this->request(
@@ -362,15 +374,16 @@ final class QdrantClient
         $rawBody = (string) $response->getBody();
 
         if ($status < 200 || $status >= 300) {
+            $summary = self::summarizeBody($rawBody);
             $message = sprintf(
                 'Qdrant request %s %s failed with status %d: %s',
                 $method,
                 $path,
                 $status,
-                $rawBody,
+                $summary,
             );
 
-            throw new QdrantException($message, $status, $rawBody);
+            throw new QdrantException($message, $status, $summary);
         }
 
         if ($status === 204 || strspn($rawBody, " \t\r\n\0\x0B") === strlen($rawBody)) {
@@ -408,5 +421,31 @@ final class QdrantClient
         }
 
         return $result;
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @return array<string, string>
+     */
+    private static function redactHeaders(array $headers): array
+    {
+        $redacted = [];
+
+        foreach ($headers as $name => $value) {
+            $redacted[$name] = preg_match('/api[-_]?key|token|auth|secret|password|cookie/i', $name) === 1
+                ? '[redacted]'
+                : $value;
+        }
+
+        return $redacted;
+    }
+
+    private static function summarizeBody(string $body): string
+    {
+        if (strlen($body) <= 512) {
+            return $body;
+        }
+
+        return substr($body, 0, 509) . '...';
     }
 }

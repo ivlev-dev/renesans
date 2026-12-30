@@ -54,7 +54,7 @@ final class DevServer
             }
 
             foreach ($command as $part) {
-                if ($part === '') {
+                if (!self::isString($part) || $part === '') {
                     throw new InvalidArgumentException('Command arguments must be non-empty strings');
                 }
             }
@@ -195,6 +195,7 @@ final class DevServer
             }
 
             $watcher->close();
+            $this->watcher = null;
             $this->restoreSignals($signalState);
         }
 
@@ -214,6 +215,11 @@ final class DevServer
     public function getPid(): ?int
     {
         return $this->process?->getPid();
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
     }
 
     private function startChild(): void

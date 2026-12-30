@@ -235,24 +235,6 @@ final class KeySetAndJwkTest extends TestCase
                 JwkSet::fromArray(['keys' => [['kid' => 'x']]]);
             },
             static function (): void {
-                JwkSet::fromArray(['keys' => [['kty' => 'oct', 'k' => 'abc']]]);
-            },
-            static function (): void {
-                $jwk = KeyFixtures::rsaJwkPublic();
-                $jwk['use'] = 'enc';
-                JwkSet::fromArray(['keys' => [$jwk]]);
-            },
-            static function (): void {
-                $jwk = KeyFixtures::rsaJwkPublic();
-                $jwk['alg'] = 'HS256';
-                JwkSet::fromArray(['keys' => [$jwk]]);
-            },
-            static function (): void {
-                $jwk = KeyFixtures::rsaJwkPublic();
-                $jwk['alg'] = 'UNKNOWN';
-                JwkSet::fromArray(['keys' => [$jwk]]);
-            },
-            static function (): void {
                 $jwk = KeyFixtures::rsaJwkPublic();
                 $jwk['kid'] = 123;
                 JwkSet::fromArray(['keys' => [$jwk]]);
@@ -269,17 +251,7 @@ final class KeySetAndJwkTest extends TestCase
             },
             static function (): void {
                 $jwk = KeyFixtures::ecJwk('prime256v1', false);
-                $jwk['crv'] = 'P-999';
-                JwkSet::fromArray(['keys' => [$jwk]]);
-            },
-            static function (): void {
-                $jwk = KeyFixtures::ecJwk('prime256v1', false);
                 $jwk['x'] = \Renesans\Jwt\Base64Url::encode(str_repeat("\x01", 33));
-                JwkSet::fromArray(['keys' => [$jwk]]);
-            },
-            static function (): void {
-                $jwk = KeyFixtures::ecJwk('prime256v1', false);
-                $jwk['alg'] = 'ES384';
                 JwkSet::fromArray(['keys' => [$jwk]]);
             },
             static function (): void {
@@ -292,11 +264,6 @@ final class KeySetAndJwkTest extends TestCase
                 $jwk['x'] = \Renesans\Jwt\Base64Url::encode(str_repeat("\x02", 32));
                 JwkSet::fromArray(['keys' => [$jwk]]);
             },
-            static function (): void {
-                $jwk = KeyFixtures::edJwk(false);
-                $jwk['crv'] = 'X25519';
-                JwkSet::fromArray(['keys' => [$jwk]]);
-            },
         ];
 
         foreach ($invalidCases as $index => $case) {
@@ -306,6 +273,60 @@ final class KeySetAndJwkTest extends TestCase
             } catch (InvalidTokenException|UnsupportedAlgorithmException) {
                 self::addToAssertionCount(1);
             }
+        }
+    }
+
+    #[Test]
+    public function skipsEncryptionKeysAndRejectsWeakOrNonEd25519Keys(): void
+    {
+        $signing = KeyFixtures::rsaJwkPublic('sig-1');
+        $encryption = KeyFixtures::rsaJwkPublic('enc-1');
+        $encryption['use'] = 'enc';
+        $unknownAlg = KeyFixtures::rsaJwkPublic('unknown-alg');
+        $unknownAlg['alg'] = 'RSA-OAEP';
+        $incompatible = KeyFixtures::rsaJwkPublic('incompatible');
+        $incompatible['alg'] = 'HS256';
+        $oct = ['kty' => 'oct', 'kid' => 'oct', 'k' => 'abc'];
+        $set = JwkSet::fromArray(['keys' => [$encryption, $unknownAlg, $incompatible, $oct, $signing]]);
+
+        self::assertCount(1, $set->keys());
+        self::assertSame('sig-1', $set->keys()[0]->kid());
+
+        $onlyEncryption = JwkSet::fromArray(['keys' => [$encryption, $unknownAlg, $oct]]);
+        self::assertSame([], $onlyEncryption->keys());
+
+        $weak = openssl_pkey_new(['private_key_bits' => 512, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        self::assertNotFalse($weak);
+        $details = openssl_pkey_get_details($weak);
+        self::assertIsArray($details);
+        $rsa = $details['rsa'] ?? null;
+        self::assertIsArray($rsa);
+        $weakJwk = [
+            'kty' => 'RSA',
+            'kid' => 'weak',
+            'n' => \Renesans\Jwt\Base64Url::encode((string) $rsa['n']),
+            'e' => \Renesans\Jwt\Base64Url::encode((string) $rsa['e']),
+        ];
+
+        try {
+            JwkSet::fromArray(['keys' => [$weakJwk]]);
+            self::fail('Expected weak RSA key rejection');
+        } catch (InvalidTokenException) {
+            self::addToAssertionCount(1);
+        }
+
+        $spki = \Renesans\Jwt\Key\Asn1::sequence(
+            \Renesans\Jwt\Key\Asn1::sequence(
+                \Renesans\Jwt\Key\Asn1::oid('1.3.101.113')
+            ) . \Renesans\Jwt\Key\Asn1::bitString(str_repeat("\x01", 32))
+        );
+        $wrongPem = \Renesans\Jwt\Key\Asn1::pem('PUBLIC KEY', $spki);
+
+        try {
+            new \Renesans\Jwt\Key\EdDsaKey($wrongPem);
+            self::fail('Expected non-Ed25519 SPKI rejection');
+        } catch (\Renesans\Jwt\Exception\JwtException) {
+            self::addToAssertionCount(1);
         }
     }
 

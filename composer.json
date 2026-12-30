@@ -241,7 +241,9 @@
             "Renesans\\Features\\Tests\\": "packages/features/tests/",
             "Renesans\\OpenApi\\Tests\\": "packages/openapi/tests/",
             "Renesans\\Testing\\Tests\\": "packages/testing/tests/",
-            "Renesans\\Security\\Tests\\": "packages/security/tests/"
+            "Renesans\\Security\\Tests\\": "packages/security/tests/",
+            "Renesans\\NetworkPolicy\\Tests\\": "packages/network-policy/tests/",
+            "Renesans\\Testing\\PhpUnit\\Tests\\": "packages/testing-phpunit/tests/"
         }
     },
     "scripts": {

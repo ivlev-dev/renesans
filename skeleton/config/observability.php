@@ -6,6 +6,9 @@ use App\Health\DatabaseHealthCheck;
 use App\Health\StorageHealthCheck;
 
 return [
+    'endpoints' => [
+        'public' => true,
+    ],
     'health' => [
         'checks' => [
             DatabaseHealthCheck::class,

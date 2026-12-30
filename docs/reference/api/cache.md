@@ -182,7 +182,7 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:cache:', array $allowedClasses = [])`
+- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:cache:', array $allowedClasses = [], int $lockTtlMs = self::LOCK_TTL_MS)`
 - `public function clear(): bool`
 - `public function delete(string $key): bool`
 - `public function deleteMany(array $keys): bool`
@@ -213,7 +213,7 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 
 **Methods**
 
-- `public function __construct(Psr\Cache\CacheItemPoolInterface $pool, string $indexPrefix = 'renesans_tag_')`
+- `public function __construct(Psr\Cache\CacheItemPoolInterface $pool, string $indexPrefix = 'renesans_tag_', ?int $indexTtlSeconds = null)`
 - `public function clear(): bool`
 - `public function commit(): bool`
 - `public function deleteItem(mixed $key): bool`

@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Renesans\MongoDb;
 
+use Renesans\MongoDb\Bson\Encoder;
 use Renesans\MongoDb\Bson\ObjectId;
 use Renesans\MongoDb\Exception\CommandException;
 use Renesans\MongoDb\Exception\MongoException;
 
 final class Collection
 {
+    private const MAX_BATCH_DOCUMENTS = 1000;
+
+    private const MAX_BATCH_BYTES = 12_000_000;
     public function __construct(
         private readonly MongoClient $client,
         private readonly string $database,
@@ -249,11 +253,37 @@ final class Collection
             $prepared[] = $document;
         }
 
-        $this->client->command($this->database, [
-            'insert' => $this->name,
-            'documents' => $prepared,
-            'ordered' => true,
-        ]);
+        $batch = [];
+        $batchBytes = 0;
+
+        foreach ($prepared as $document) {
+            $documentBytes = \strlen(Encoder::encodeDocument($document));
+
+            if ($documentBytes > self::MAX_BATCH_BYTES) {
+                throw new MongoException('MongoDB document exceeds maximum insert batch size');
+            }
+
+            if ($batch !== [] && (count($batch) >= self::MAX_BATCH_DOCUMENTS || $batchBytes + $documentBytes > self::MAX_BATCH_BYTES)) {
+                $this->client->command($this->database, [
+                    'insert' => $this->name,
+                    'documents' => $batch,
+                    'ordered' => true,
+                ]);
+                $batch = [];
+                $batchBytes = 0;
+            }
+
+            $batch[] = $document;
+            $batchBytes += $documentBytes;
+        }
+
+        if ($batch !== []) {
+            $this->client->command($this->database, [
+                'insert' => $this->name,
+                'documents' => $batch,
+                'ordered' => true,
+            ]);
+        }
 
         return $ids;
     }

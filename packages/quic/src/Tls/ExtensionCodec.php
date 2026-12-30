@@ -28,6 +28,7 @@ final class ExtensionCodec
     public static function decodeAll(string $data): array
     {
         $extensions = [];
+        $seen = [];
         $total = \strlen($data);
         $offset = 0;
 
@@ -44,6 +45,11 @@ final class ExtensionCodec
                 throw new QuicException('Truncated TLS structure');
             }
 
+            if (isset($seen[$type])) {
+                throw new QuicException('Duplicate TLS extension type: ' . $type);
+            }
+
+            $seen[$type] = true;
             $extensions[] = new TlsExtension($type, \substr($data, $offset, $length));
             $offset += $length;
         }

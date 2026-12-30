@@ -12,7 +12,7 @@ final class InMemoryRememberTokenStore implements RememberTokenStoreInterface
     private array $tokens = [];
 
     /**
-     * @var array<string, array{userId: string, expiresAt: int}>
+     * @var array<string, array{userId: string, validatorHash: string, expiresAt: int}>
      */
     private array $consumed = [];
 
@@ -39,6 +39,10 @@ final class InMemoryRememberTokenStore implements RememberTokenStoreInterface
                     return RememberTokenConsumeResult::rejected();
                 }
 
+                if (!hash_equals($consumed['validatorHash'], $validatorHash)) {
+                    return RememberTokenConsumeResult::rejected();
+                }
+
                 return RememberTokenConsumeResult::reused($consumed['userId']);
             }
 
@@ -58,6 +62,7 @@ final class InMemoryRememberTokenStore implements RememberTokenStoreInterface
         unset($this->tokens[$selector]);
         $this->consumed[$selector] = [
             'userId' => $token->getUserId(),
+            'validatorHash' => $token->getValidatorHash(),
             'expiresAt' => $token->getExpiresAt(),
         ];
 

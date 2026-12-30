@@ -33,7 +33,7 @@ final class IntrospectionEndpoint implements RequestHandlerInterface
         private readonly RefreshTokenStoreInterface $refreshTokens,
         private readonly ServerOptions $options = new ServerOptions(),
     ) {
-        $this->authenticator = new ClientAuthenticator($clients);
+        $this->authenticator = new ClientAuthenticator($clients, $this->options->clientSecretPepper);
         $this->tokens = new TokenService($accessTokens, $refreshTokens, $this->options);
     }
 
@@ -84,11 +84,19 @@ final class IntrospectionEndpoint implements RequestHandlerInterface
                     return ResponseFactory::json(['active' => false]);
                 }
 
+                if ($access->clientId !== $client->clientId && !$this->options->introspectionAllowCrossClient) {
+                    return ResponseFactory::json(['active' => false]);
+                }
+
                 return ResponseFactory::json($this->accessData($access));
             }
 
             if ($refresh !== null) {
                 if (!$refresh->isUsable($now)) {
+                    return ResponseFactory::json(['active' => false]);
+                }
+
+                if ($refresh->clientId !== $client->clientId && !$this->options->introspectionAllowCrossClient) {
                     return ResponseFactory::json(['active' => false]);
                 }
 

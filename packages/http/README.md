@@ -1,5 +1,7 @@
 # renesans/http
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Корутиновый HTTP/1.1 и HTTP/2-сервер для Renesans: PSR-15 middleware, роутер, статические файлы с кешированием и precompressed-сайдкарами, сжатие ответов (`gzip`/`deflate`/`zstd`/`br`), in-memory кеш ответов, WebSocket/произвольный `Upgrade`, потоковые запросы и ответы, Server-Sent Events (`Renesans\Http\Sse`), HTTP/2 Server Push, TLS с ALPN (`h2`/`http/1.1`), h2c (prior knowledge и `Upgrade: h2c`).
 
 Пространство имён: `Renesans\Http`.
@@ -137,6 +139,7 @@ new HttpServer(
 | `requestHeaderTimeout` | `10.0` | Таймаут чтения заголовков запроса, сек; `0.0` — без таймаута. |
 | `requestBodyTimeout` | `30.0` | Таймаут чтения тела запроса, сек; `0.0` — без таймаута. |
 | `maxLeadingEmptyLines` | `8` | Максимум пустых строк перед request line (защита от slowloris); превышение — `400`. |
+| `maxMultipartFieldBytes` | `1048576` | Максимум размера одного не-file поля `multipart/form-data` (1 MiB); превышение — `413` (`MultipartLimitExceededException`). `0` снимает отдельный лимит поля. |
 | `http2Enabled` | `true` | Включает HTTP/2: ALPN `h2` поверх TLS, h2c prior knowledge и `Upgrade: h2c` на plain TCP. При `false` TLS-соединение с выбранным ALPN `h2` закрывается, а h2c preface обрабатывается как HTTP/1.1 и даёт `505`. |
 | `http2MaxConcurrentStreams` | `100` | `SETTINGS_MAX_CONCURRENT_STREAMS`, которое объявляет сервер; лишние потоки отклоняются `REFUSED_STREAM`. |
 | `http2MaxFrameSize` | `16384` | `SETTINGS_MAX_FRAME_SIZE` и максимальный принимаемый размер payload фрейма (диапазон `16384..16777215`). |
@@ -151,7 +154,7 @@ new HttpServer(
 
 - `new Router(RequestHandlerInterface|callable|null $notFoundHandler = null, ?ControllerResolver $controllerResolver = null, ?ArgumentResolver $argumentResolver = null, ?ContentNegotiator $contentNegotiator = null)` — обработчик для несовпавших путей (по умолчанию `404`), а также опциональные резолверы/сериализатор.
 - `get/post/put/patch/delete/options/head/any(string $path, $handler, $middleware = []): self`, а также `addRoute(string $method, string $path, $handler, $middleware = [])`, где `ANY`/`*` соответствует любому методу. `$handler` — callable, PSR-15 `RequestHandlerInterface` или контроллер `[ClassName::class, 'method']` (также `[object, 'method']`, `'Class@method'`).
-- Параметры пути: `{name}` (сегмент без `/`) и `{name:regex}` — например `/users/{id:\d+}`, вложенные квантификаторы вроде `[A-Z]{2}\d{2}` поддерживаются. Значения декодируются `rawurldecode` и доступны как атрибуты запроса (`$request->getAttribute('id')`), плюс `_route_params` (массив) и `_route` (шаблон маршрута).
+- Параметры пути: `{name}` (сегмент без `/`) и `{name:regex}` — например `/users/{id:\d+}`, вложенные квантификаторы вроде `[A-Z]{2}\d{2}` поддерживаются. Имена параметров, начинающиеся с `_`, зарезервированы и запрещены (`InvalidArgumentException`); top-level параметры не перезаписывают уже установленные атрибуты запроса (кроме собственных `_route`/`_route_params`). Значения декодируются `rawurldecode` и доступны как атрибуты запроса (`$request->getAttribute('id')`), плюс `_route_params` (массив) и `_route` (шаблон маршрута).
 - Маршруты проверяются в порядке регистрации — побеждает первый совпавший. Совпадение путей строгое (trailing slash учитывается).
 - `HEAD` использует явный `HEAD`/`ANY`-маршрут, иначе fallback на `GET`.
 - При совпадении пути, но не метода возвращается `405` с заголовком `Allow`; для `GET` в `Allow` добавляется `HEAD`.
@@ -232,7 +235,7 @@ $server->use(new CorsMiddleware(new CorsOptions(
 - поля и файлы, вложенные имена `field[]`, `field[key]`, `field[key][]`, несколько файлов в одном поле;
 - бинарные файлы, `filename`, `Content-Type` части, `filename*` (RFC 5987);
 - `filename` очищается от путей (`..\..\evil.bin` → `evil.bin`), управляющие символы и невалидные имена отклоняются;
-- лимиты: `maxParts` (по умолчанию `1000`), `maxPartHeaderBytes` (`16384`), `maxFileBytes` (в сервере — `HttpServerOptions::maxBodyBytes`), `maxFieldBytes`; превышение → `MultipartLimitExceededException` (`413`), невалидный payload → `MalformedMultipartException` (`400`). Общий лимит тела `maxBodyBytes` продолжает действовать для всего multipart-запроса.
+- лимиты: `maxParts` (по умолчанию `1000`), `maxPartHeaderBytes` (`16384`), `maxFileBytes` (в сервере — `HttpServerOptions::maxBodyBytes`), `maxFieldBytes` (в сервере — `HttpServerOptions::maxMultipartFieldBytes`, по умолчанию 1 MiB); превышение → `MultipartLimitExceededException` (`413`), невалидный payload → `MalformedMultipartException` (`400`). Общий лимит тела `maxBodyBytes` продолжает действовать для всего multipart-запроса.
 
 ```php
 use Renesans\Http\Multipart\MultipartParser;
@@ -276,7 +279,9 @@ $router = new Router(contentNegotiator: $negotiator);
 
 [`ProblemDetails`](../http-core/src/Error/ProblemDetails.php) и [`ExceptionMapper`](../http-core/src/Error/ExceptionMapper.php) формируют RFC 9457 ответы `application/problem+json` с полями `type` (`about:blank`), `title`, `status`, `detail`, а для валидации — `errors` (field → список сообщений).
 
-Маппинг исключений: `ValidationException` → `422`, `AuthenticationException` → `401`, `AuthorizationException`/`ForbiddenException` → `403`, `NotFoundException`/`RouteNotFoundException` → `404`, `MethodNotAllowedException` → `405` (+ `Allow`), `HttpException` (публичный `Renesans\Http\Exception\HttpException` и совместимые исключения с `getStatusCode()`) → его статус/заголовки, `UnsupportedMediaTypeException` → `415`, `MalformedPayloadException`/`MappingException` → `400`, прочие → `500`.
+Маппинг исключений: `ValidationException` → `422`, `AuthenticationException` → `401`, `AuthorizationException`/`ForbiddenException` → `403`, `NotFoundException`/`RouteNotFoundException` → `404`, `MethodNotAllowedException` → `405` (+ `Allow`), `Renesans\Http\Exception\HttpException`/`HttpExceptionInterface` → статус и заголовки исключения, `UnsupportedMediaTypeException` → `415`, `MalformedPayloadException`/`MappingException` → `400`, прочие → `500` (в production `detail` generic, без сообщения/стектрейса; `setErrorDebug(true)` добавляет детали).
+
+> **BC-изменение `ExceptionMapper`:** framework-исключения маппятся по FQCN allowlist; short-name duck-typing удалён. Чужие исключения только с `getStatusCode()` получают лишь числовой статус (generic title/detail, без проброса `getMessage()`/`getHeaders()`); исключения с тем же именем класса из другого namespace больше не распознаются как framework-исключения.
 
 - Кастомный `setErrorHandler()` сохраняет приоритет и получает актуальный запрос; ответ затем проходит пост-обработку внешних middleware (security headers, session, tracing и т.д.).
 - `setProblemDetails(true)` включает Problem Details для generic `500`; без флага `500` остаётся `text/plain` (`Internal Server Error`) для обратной совместимости, если клиент не запросил JSON через `Accept`.
@@ -297,7 +302,7 @@ new StaticFileHandler(
 ```
 
 - Обслуживает `GET` и `HEAD`; для остальных методов вызывает `fallback` или возвращает `405` с `Allow: GET, HEAD`.
-- Каталог заменяется на `indexFile`, для файлов отдаются `Content-Type` (по расширению, иначе `application/octet-stream`), `Content-Length`, `Last-Modified`, `ETag`, `Accept-Ranges: bytes`, `Vary: Accept-Encoding` (если включено `varyAcceptEncoding`) и `Cache-Control` (по умолчанию `public, max-age=3600`).
+- Каталог заменяется на `indexFile`, для файлов отдаются `Content-Type` (по расширению, иначе `application/octet-stream`), `X-Content-Type-Options: nosniff` (новый дефолт; отключается `nosniff: false`), `Content-Length`, `Last-Modified`, `ETag`, `Accept-Ranges: bytes`, `Vary: Accept-Encoding` (если включено `varyAcceptEncoding`) и `Cache-Control` (по умолчанию `public, max-age=3600`).
 - Поддерживает условные запросы `If-None-Match` (включая `*` и weak-теги) и `If-Modified-Since` (`304` с `ETag`, `Last-Modified`, `Cache-Control`, `Vary` и, для precompressed-варианта, `Content-Encoding`), а также одиночный `Range: bytes=...` (`206`, `Content-Range`; невалидный диапазон — `416`). Множественные диапазоны не поддерживаются и отдаются как полный файл. `Range` обслуживается только для identity-варианта: precompressed-сайдкар при наличии `Range` не выбирается.
 - Автоматически отдаёт precompressed-сайдкары `<файл>.br`, `<файл>.zst`, `<файл>.gz` (с `Content-Encoding: br`/`zstd`/`gzip` и собственным `ETag`), если `Accept-Encoding` клиента их допускает и сайдкар не старше исходного файла; выбирается наиболее приоритетная по `Accept-Encoding` и `precompressedEncodings` кодировка. Если сайдкара нет, файл может сжиматься на лету штатным серверным сжатием.
 - Защита от path traversal: `..`, обратные слэши, NUL, `//`, выход symlink за корень отклоняются (`404`); отсутствующий файл уходит в `fallback` или `404`. Ответы `404`, `405`, `416` получают `Cache-Control` из `errorCacheControl` (по умолчанию `no-store`).
@@ -325,6 +330,7 @@ new StaticFileHandler(
 | `servePrecompressed` | `true` | Отдавать precompressed-сайдкары `.br`/`.zst`/`.gz`. |
 | `precompressedEncodings` | `['br', 'zstd', 'gzip']` | Разрешённые и приоритетные кодировки сайдкаров; `deflate` не поддерживается. |
 | `errorCacheControl` | `'no-store'` | Значение `Cache-Control` для `404`/`405`/`416`; пустая строка отключает заголовок. |
+| `nosniff` | `true` | Добавлять `X-Content-Type-Options: nosniff` к файлам, precompressed- и `304`-ответам; `false` — явный opt-out. |
 
 ```php
 <?php
@@ -608,6 +614,7 @@ $options = new HttpServerOptions(
 | `maxEntries` | `1000` | Максимум записей в хранилище; при переполнении вытесняется самая старая запись. |
 | `maxBodyBytes` | `1048576` | Максимальный размер тела для кеширования; тела больше лимита не кешируются. |
 | `respectCacheControl` | `true` | Учитывать заголовки `Cache-Control` запроса и ответа. |
+| `requireExplicitCacheability` | `true` | Кешировать ответ только при явном `public`, `max-age` или `s-maxage` в `Cache-Control` ответа; без них — `MISS` без сохранения. `false` возвращает прежнее поведение (кешировать по `defaultTtl`/`ttl`). |
 | `bypassWithAuthorization` | `true` | Не кешировать и не отдавать из кеша запросы с непустым `Authorization` (`BYPASS`). |
 | `bypassWithCookie` | `true` | То же для запросов с `Cookie`/cookie-параметрами (`BYPASS`). |
 | `addXCacheHeader` | `true` | Добавлять заголовок `X-Cache` со значением `HIT`/`MISS`/`BYPASS`. |
@@ -620,7 +627,7 @@ $options = new HttpServerOptions(
 Поведение:
 
 - Ключ записи — `METHOD scheme://authority/path?query` (схема и authority нормализуются в нижний регистр, пустые схема/authority дополняются `http` и `Host`). Заголовки `Vary` из ответа разделяют представления: значения запроса нормализуются (нижний регистр, схлопывание пробелов), `Vary: *` не кешируется.
-- При промахе ответ кешируется, если статус входит в `cacheableStatuses`, метод разрешён, `Vary` не `*`, тело имеет известный размер (`StreamInterface::getSize() !== null`) и укладывается в `maxBodyBytes`, а TTL больше нуля. Потоковые тела с неизвестным размером и тела сверх лимита не кешируются.
+- При промахе ответ кешируется, если статус входит в `cacheableStatuses`, метод разрешён, `Vary` не `*`, тело имеет известный размер (`StreamInterface::getSize() !== null`) и укладывается в `maxBodyBytes`, TTL больше нуля и (при `requireExplicitCacheability: true`, по умолчанию) ответ содержит явный `public`/`max-age`/`s-maxage`. Потоковые тела с неизвестным размером, тела сверх лимита и ответы без явной cacheability не кешируются. **BC:** раньше ответ без `Cache-Control` кешировался по `defaultTtl`; теперь для этого явно задайте `requireExplicitCacheability: false` или добавьте `Cache-Control: public, max-age=...`.
 - При `respectCacheControl: true` учитываются `Cache-Control` ответа: `no-store`, `private`, `no-cache` запрещают кеширование; `s-maxage` (приоритетно) или `max-age` переопределяют TTL (валидное целое число секунд, `max-age=0` не кешируется); невалидное значение `max-age` — ответ не кешируется. Также запросы с `Cache-Control: no-store`/`no-cache` получают `BYPASS`.
 - По умолчанию запросы с `Authorization` или `Cookie` обходят кеш (`BYPASS`), не читая и не записывая хранилище; это отключается опциями `bypassWithAuthorization: false` / `bypassWithCookie: false`.
 - `X-Cache` (`xCacheHeaderName`) выставляется для каждого ответа: `HIT` — отдан из кеша, `MISS` — обработан handler'ом (в том числе если ответ не подлежит кешированию), `BYPASS` — метод/авторизация/cookie/Cache-Control запроса обошли кеш. В кешируемые заголовки `X-Cache` не сохраняется и перезаписывается при выдаче. Отключается `addXCacheHeader: false` или `xCacheHeader: false`.

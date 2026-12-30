@@ -8,9 +8,11 @@ use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Renesans\Http\Internal\RequestContext;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Router;
+use Throwable;
 
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
@@ -84,6 +86,67 @@ final class RouterTest extends HttpTestCase
             $captured->getAttribute('_route_params'),
         );
         $this->assertSame('/users/{id}/posts/{slug}', $captured->getAttribute('_route'));
+    }
+
+    #[Test]
+    public function routeParametersDoNotOverwriteTrustedRequestAttributes(): void
+    {
+        $captured = null;
+        $router = new Router();
+        $router->get('/users/{user}', function (ServerRequestInterface $request) use (&$captured): ResponseInterface {
+            $captured = $request;
+
+            return $this->text('ok');
+        });
+
+        $request = (new ServerRequest('GET', 'http://localhost/users/attacker'))->withAttribute('user', 'trusted-user');
+        $response = $router->handle($request);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertNotNull($captured);
+        $this->assertSame('trusted-user', $captured->getAttribute('user'));
+        $this->assertSame(['user' => 'attacker'], $captured->getAttribute('_route_params'));
+    }
+
+    #[Test]
+    public function reservedRouteParameterNamesAreRejected(): void
+    {
+        $router = new Router();
+
+        foreach (['/{_route}', '/{_route_params}', '/{_id}'] as $path) {
+            try {
+                $router->get($path, fn (): ResponseInterface => $this->text('x'));
+                $this->fail('Expected InvalidArgumentException for ' . $path);
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
+    public function routeMiddlewarePostProcessesResolvedControllerErrors(): void
+    {
+        $router = new Router();
+        $router->get('/fail/{id}', static function (): ResponseInterface {
+            throw new \RuntimeException('boom');
+        }, static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            return $next->handle($request)->withHeader('X-Route-After', 'yes');
+        });
+
+        $context = new RequestContext(
+            new ServerRequest('GET', 'http://localhost/fail/7'),
+            static fn (Throwable $error): ResponseInterface => new Response(500, ['X-Resolved' => 'yes'], $error->getMessage()),
+        );
+        $request = (new ServerRequest('GET', 'http://localhost/fail/7'))
+            ->withAttribute(RequestContext::class, $context);
+        $response = $router->handle($request);
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertSame('yes', $response->getHeaderLine('X-Route-After'));
+        $this->assertSame('yes', $response->getHeaderLine('X-Resolved'));
+        $this->assertSame('boom', (string) $response->getBody());
+        $this->assertSame('/fail/{id}', $context->getRequest()->getAttribute('_route'));
+        $this->assertSame(['id' => '7'], $context->getRequest()->getAttribute('_route_params'));
     }
 
     #[Test]

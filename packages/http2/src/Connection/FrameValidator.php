@@ -145,10 +145,17 @@ final class FrameValidator
         $increment = ((int) $value['increment']) & WindowUpdate::MAX_INCREMENT;
 
         if ($increment === 0) {
-            throw new ConnectionError(
+            if ($streamId === 0) {
+                throw ConnectionError::connection(
+                    ErrorCode::PROTOCOL_ERROR,
+                    'Invalid WINDOW_UPDATE increment: must not be zero',
+                );
+            }
+
+            throw ConnectionError::stream(
+                $streamId,
                 ErrorCode::PROTOCOL_ERROR,
                 'Invalid WINDOW_UPDATE increment: must not be zero',
-                $streamId === 0 ? null : $streamId,
             );
         }
 
@@ -239,7 +246,7 @@ final class FrameValidator
             throw ConnectionError::connection(ErrorCode::PROTOCOL_ERROR, 'Truncated HEADERS priority fields');
         }
 
-        return self::decodePriorityPayload(\substr($payload, 0, 5), $streamId, false);
+        return self::decodePriorityPayload(\substr($payload, 0, 5), $streamId);
     }
 
     public static function encodePriorityPayload(

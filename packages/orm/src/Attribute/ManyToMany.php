@@ -15,6 +15,7 @@ final class ManyToMany
      * @param list<string> $joinColumns
      * @param list<string> $inverseJoinColumns
      * @param list<string> $cascade
+     * @param array<array-key, mixed> $orderBy
      */
     public function __construct(
         public readonly string $targetEntity,
@@ -25,6 +26,7 @@ final class ManyToMany
         public readonly array $inverseJoinColumns = [],
         public readonly array $cascade = [],
         public readonly string $fetch = 'lazy',
+        public readonly array $orderBy = [],
     ) {
         if (trim($targetEntity) === '') {
             throw new MappingException('ManyToMany targetEntity must not be empty');

@@ -1,5 +1,7 @@
 # renesans/http-server
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Корутиновый HTTP/1.1 и HTTP/2-сервер для Renesans: приём соединений, разбор запросов, сериализация ответов, keep-alive/pipelining, HTTP/2 (ALPN `h2`, h2c prior knowledge и `Upgrade: h2c`), Server Push, upgrade-handshake (WebSocket и произвольные протоколы), TLS/ALPN и graceful shutdown.
 
 Пакет зависит от [`renesans/http-core`](../http-core/README.md) и предоставляет транспортный слой поверх `renesans/server`, `renesans/event-loop` и `renesans/http2`. Обратной зависимости нет. Метапакет [`renesans/http`](../http/README.md) устанавливает оба пакета и сохраняет прежний публичный API.
@@ -66,6 +68,9 @@ $server->start();
 
 ## Безопасность протокола и логирование
 
+- `HttpServerOptions::maxMultipartFieldBytes` (по умолчанию `1048576` = 1 MiB) ограничивает размер
+  одного не-file поля `multipart/form-data` в HTTP/1.1 и HTTP/2; превышение даёт `413`
+  (`MultipartLimitExceededException`). `0` снимает отдельный лимит поля (остаётся `maxBodyBytes`).
 - HTTP/1.x: `Transfer-Encoding` в `HTTP/1.0` и сочетание `Transfer-Encoding` + `Content-Length`
   отклоняются `400`; `Content-Length` ответа сверяется с фактическим телом, при расхождении
   убирается и ответ переходит на chunked (HTTP/1.1) или close-delimited (HTTP/1.0); при

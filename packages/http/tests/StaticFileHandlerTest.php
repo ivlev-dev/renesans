@@ -13,6 +13,7 @@ use Renesans\Http\HttpServer;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\StaticFileHandler;
+use Renesans\Http\StaticFileHandlerOptions;
 
 require_once __DIR__ . '/HttpTestCase.php';
 
@@ -99,6 +100,7 @@ final class StaticFileHandlerTest extends HttpTestCase
         $this->assertSame('text/css', $response->getHeaderLine('Content-Type'));
         $this->assertSame('6', $response->getHeaderLine('Content-Length'));
         $this->assertSame('bytes', $response->getHeaderLine('Accept-Ranges'));
+        $this->assertSame('nosniff', $response->getHeaderLine('X-Content-Type-Options'));
         $this->assertSame(\gmdate('D, d M Y H:i:s', $mtime) . ' GMT', $response->getHeaderLine('Last-Modified'));
         $this->assertMatchesRegularExpression('/^"[0-9a-f]+-[0-9a-f]+"$/', $response->getHeaderLine('ETag'));
         $this->assertSame(\dechex($mtime) . '-' . \dechex(6), \trim($response->getHeaderLine('ETag'), '"'));
@@ -116,6 +118,14 @@ final class StaticFileHandlerTest extends HttpTestCase
         $empty = $this->handler()->handle($this->request('GET', '/empty.txt'));
         $this->assertSame('0', $empty->getHeaderLine('Content-Length'));
         $this->assertSame('', (string) $empty->getBody());
+
+        $withoutNosniff = new StaticFileHandler(
+            $this->root,
+            null,
+            'index.html',
+            new StaticFileHandlerOptions(nosniff: false),
+        );
+        $this->assertFalse($withoutNosniff->handle($this->request('GET', '/style.css'))->hasHeader('X-Content-Type-Options'));
     }
 
     #[Test]

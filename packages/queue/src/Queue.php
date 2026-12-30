@@ -39,6 +39,8 @@ final class Queue
         string $queue = 'default',
         int $delaySeconds = 0,
         ?int $maxAttempts = null,
+        ?float $timeout = null,
+        ?string $uniqueId = null,
     ): string {
         if ($job instanceof JobInterface) {
             $jobClass = $job::class;
@@ -87,6 +89,18 @@ final class Queue
             throw new InvalidJobException('Job max attempts must be at least 1');
         }
 
+        if ($timeout !== null && (!is_finite($timeout) || $timeout <= 0.0)) {
+            throw new InvalidJobException('Job timeout must be a positive finite number');
+        }
+
+        if ($uniqueId !== null && trim($uniqueId) === '') {
+            throw new InvalidJobException('Job unique id must not be empty');
+        }
+
+        if ($uniqueId !== null) {
+            $uniqueId = trim($uniqueId);
+        }
+
         $this->serializer->encodePayload($jobPayload);
 
         $now = $this->clock->now();
@@ -99,6 +113,8 @@ final class Queue
             maxAttempts: $attempts,
             availableAt: $now + $delaySeconds,
             createdAt: $now,
+            timeout: $timeout,
+            uniqueId: $uniqueId,
         );
 
         return $this->driver->push($message);

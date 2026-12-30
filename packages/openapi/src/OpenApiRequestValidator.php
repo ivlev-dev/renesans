@@ -102,7 +102,9 @@ final class OpenApiRequestValidator
         $pathItem = $match['pathItem'];
         $errors = [];
         $pathParams = $match['pathParams'];
-        $query = $this->parseQuery($request);
+        $queryData = $this->parseQuery($request);
+        $query = $queryData['values'];
+        $duplicateQuery = $queryData['duplicates'];
         $cookies = $this->parseCookies($request);
 
         foreach ($this->collectParameters($pathItem, $operation) as $parameter) {
@@ -111,6 +113,7 @@ final class OpenApiRequestValidator
                 $request,
                 $pathParams,
                 $query,
+                $duplicateQuery,
                 $cookies,
                 $errors,
             );
@@ -196,22 +199,14 @@ final class OpenApiRequestValidator
             );
         }
 
+        $warnings = [];
         $contentType = $this->baseMediaType($response->getHeaderLine('Content-Type'));
-
-        if (!$this->isJsonMediaType($contentType)) {
-            return new ResponseValidationResult(
-                true,
-                $this->operationId($operation),
-                $match['template'],
-                $match['method'],
-                $status,
-                [],
-            );
-        }
-
         $content = $responseSpec['content'] ?? null;
 
-        if (!is_array($content)) {
+        if (!is_array($content) || $content === []) {
+            $warnings[] = 'Response content schema is not documented for '
+                . $match['method'] . ' ' . $match['template'] . ' ' . $status;
+
             return new ResponseValidationResult(
                 true,
                 $this->operationId($operation),
@@ -219,13 +214,37 @@ final class OpenApiRequestValidator
                 $match['method'],
                 $status,
                 [],
+                $warnings,
             );
         }
 
-        $media = $this->selectMedia($contentType, $content, false);
-        $schema = $media !== null ? self::schemaArray($media['media']['schema'] ?? null) : null;
+        $media = $contentType === '' ? null : $this->selectMedia($contentType, $content, false);
 
-        if ($schema === null) {
+        if ($media === null) {
+            $errors[] = new ValidationError(
+                ValidationError::LOCATION_RESPONSE,
+                '/response/content-type',
+                'response.content-type',
+                'Response Content-Type "' . ($contentType === '' ? '(missing)' : $contentType)
+                    . '" is not documented for ' . $match['method'] . ' ' . $match['template']
+                    . '; expected one of: ' . implode(', ', array_keys($content)),
+            );
+
+            return new ResponseValidationResult(
+                true,
+                $this->operationId($operation),
+                $match['template'],
+                $match['method'],
+                $status,
+                $errors,
+                $warnings,
+            );
+        }
+
+        if (!$this->isJsonMediaType($media['mediaType'])) {
+            $warnings[] = 'Response media type "' . $media['mediaType']
+                . '" is not JSON; body schema validation was skipped';
+
             return new ResponseValidationResult(
                 true,
                 $this->operationId($operation),
@@ -233,6 +252,24 @@ final class OpenApiRequestValidator
                 $match['method'],
                 $status,
                 [],
+                $warnings,
+            );
+        }
+
+        $schema = self::schemaArray($media['media']['schema'] ?? null);
+
+        if ($schema === null) {
+            $warnings[] = 'Response media type "' . $media['mediaType']
+                . '" has no schema; body validation was skipped';
+
+            return new ResponseValidationResult(
+                true,
+                $this->operationId($operation),
+                $match['template'],
+                $match['method'],
+                $status,
+                [],
+                $warnings,
             );
         }
 
@@ -240,14 +277,21 @@ final class OpenApiRequestValidator
         $contents = $body['contents'];
 
         if ($contents === null) {
-            // Streaming / non-seekable response: do not consume or break it.
+            $errors[] = new ValidationError(
+                ValidationError::LOCATION_RESPONSE,
+                '/response/body',
+                'response.body',
+                'Response body stream is not seekable or readable; cannot validate response',
+            );
+
             return new ResponseValidationResult(
                 true,
                 $this->operationId($operation),
                 $match['template'],
                 $match['method'],
                 $status,
-                [],
+                $errors,
+                $warnings,
             );
         }
 
@@ -397,6 +441,7 @@ final class OpenApiRequestValidator
      * @param array<string, mixed> $parameter
      * @param array<string, string> $pathParams
      * @param array<string, list<string>> $query
+     * @param array<string, true> $duplicateQueryNames
      * @param array<string, string> $cookies
      * @param list<ValidationError> $errors
      */
@@ -405,6 +450,7 @@ final class OpenApiRequestValidator
         ServerRequestInterface $request,
         array $pathParams,
         array $query,
+        array $duplicateQueryNames,
         array $cookies,
         array &$errors,
     ): void {
@@ -440,6 +486,28 @@ final class OpenApiRequestValidator
         }
 
         $schema = self::schemaArray($parameter['schema'] ?? null);
+
+        if ($in === 'query' && isset($duplicateQueryNames[$name])) {
+            $duplicateIsArray = false;
+
+            if ($schema !== null) {
+                $duplicateResolved = $this->compiled->resolve($schema);
+                $duplicateTypes = self::schemaTypes($duplicateResolved);
+                $duplicateIsArray = in_array('array', $duplicateTypes, true)
+                    || (isset($duplicateResolved['items']) && is_array($duplicateResolved['items']));
+            }
+
+            if (!$duplicateIsArray) {
+                $errors[] = new ValidationError(
+                    $in,
+                    $pointer,
+                    $field,
+                    'Duplicate ' . $in . ' parameter "' . $name . '" is not allowed',
+                );
+
+                return;
+            }
+        }
 
         if ($schema === null) {
             $content = $parameter['content'] ?? null;
@@ -921,33 +989,11 @@ final class OpenApiRequestValidator
     }
 
     /**
-     * @return array<string, list<string>>
+     * @return array{values: array<string, list<string>>, duplicates: array<string, true>}
      */
     private function parseQuery(ServerRequestInterface $request): array
     {
-        $query = $request->getUri()->getQuery();
         $pairs = [];
-
-        if ($query !== '') {
-            foreach (explode('&', $query) as $part) {
-                if ($part === '') {
-                    continue;
-                }
-
-                $equals = strpos($part, '=');
-                $rawName = $equals === false ? $part : substr($part, 0, $equals);
-                $rawValue = $equals === false ? '' : substr($part, $equals + 1);
-                $name = urldecode($rawName);
-
-                if ($name === '') {
-                    continue;
-                }
-
-                $pairs[$name][] = urldecode($rawValue);
-            }
-
-            return $pairs;
-        }
 
         foreach ($request->getQueryParams() as $name => $value) {
             if (!is_string($name)) {
@@ -969,6 +1015,53 @@ final class OpenApiRequestValidator
             if (is_scalar($value)) {
                 $pairs[$name] = [(string) $value];
             }
+        }
+
+        $duplicates = [];
+        $raw = $this->parseRawQuery($request->getUri()->getQuery());
+
+        foreach ($raw as $name => $rawValues) {
+            if (count($rawValues) < 2 || !isset($pairs[$name])) {
+                continue;
+            }
+
+            $last = $rawValues[count($rawValues) - 1];
+
+            if (count($pairs[$name]) === 1 && $pairs[$name][0] === $last) {
+                $pairs[$name] = $rawValues;
+                $duplicates[$name] = true;
+            }
+        }
+
+        return ['values' => $pairs, 'duplicates' => $duplicates];
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    private function parseRawQuery(string $query): array
+    {
+        if ($query === '') {
+            return [];
+        }
+
+        $pairs = [];
+
+        foreach (explode('&', $query) as $part) {
+            if ($part === '') {
+                continue;
+            }
+
+            $equals = strpos($part, '=');
+            $rawName = $equals === false ? $part : substr($part, 0, $equals);
+            $rawValue = $equals === false ? '' : substr($part, $equals + 1);
+            $name = urldecode($rawName);
+
+            if ($name === '') {
+                continue;
+            }
+
+            $pairs[$name][] = urldecode($rawValue);
         }
 
         return $pairs;
@@ -1168,46 +1261,24 @@ final class OpenApiRequestValidator
     {
         $realPath = realpath($path);
         $sourcePath = $realPath !== false ? $realPath : $path;
+        $contents = file_get_contents($sourcePath);
+
+        if ($contents === false) {
+            throw new RuntimeException('Unable to read OpenAPI document: ' . $sourcePath);
+        }
+
+        $sourceHash = hash('sha256', $contents);
         $cacheFile = null;
 
         if ($cacheDirectory !== null && $cacheDirectory !== '') {
             $cacheFile = rtrim($cacheDirectory, "/\\")
                 . DIRECTORY_SEPARATOR
                 . 'openapi-' . sha1($sourcePath) . '.json';
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            $sourceMtime = @filemtime($sourcePath);
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            $cacheMtime = is_file($cacheFile) ? @filemtime($cacheFile) : false;
+            $cached = self::readCompiledCache($cacheFile, $sourceHash);
 
-            if (
-                $cacheMtime !== false
-                && $sourceMtime !== false
-                && $cacheMtime >= $sourceMtime
-                && self::isTrustedCacheFile($cacheFile)
-            ) {
-                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-                $cachedRaw = @file_get_contents($cacheFile);
-
-                if (is_string($cachedRaw)) {
-                    try {
-                        /** @var mixed $cached */
-                        $cached = json_decode($cachedRaw, true, 512, JSON_THROW_ON_ERROR);
-                    } catch (JsonException) {
-                        $cached = null;
-                    }
-
-                    if (is_array($cached)) {
-                        /** @var array<string, mixed> $cached */
-                        return $cached;
-                    }
-                }
+            if ($cached !== null) {
+                return $cached;
             }
-        }
-
-        $contents = file_get_contents($sourcePath);
-
-        if ($contents === false) {
-            throw new RuntimeException('Unable to read OpenAPI document: ' . $sourcePath);
         }
 
         try {
@@ -1227,62 +1298,283 @@ final class OpenApiRequestValidator
 
         /** @var array<string, mixed> $decoded */
         if ($cacheFile !== null) {
-            $directory = dirname($cacheFile);
-
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            if (!is_dir($directory)) {
-                @mkdir($directory, 0700, true);
-                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            }
-
-            @chmod($directory, 0700);
-
-            if (is_dir($directory) && is_writable($directory)) {
-                $temporary = $cacheFile . '.' . bin2hex(random_bytes(6)) . '.tmp';
-
-                try {
-                    // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-                    if (@file_put_contents($temporary, $contents, LOCK_EX) !== false) {
-                        @chmod($temporary, 0600);
-
-                        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-                        if (@rename($temporary, $cacheFile)) {
-                            @chmod($cacheFile, 0600);
-                            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-                        } else {
-                            @unlink($temporary);
-                        }
-                    }
-                } finally {
-                    // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-                    if (is_file($temporary)) {
-                        @unlink($temporary);
-                    }
-                }
-            }
+            self::writeCompiledCache($cacheFile, $sourceHash, $decoded);
         }
 
         return $decoded;
     }
 
-    private static function isTrustedCacheFile(string $path): bool
+    /**
+     * @return array<string, mixed>|null
+     */
+    private static function readCompiledCache(string $cacheFile, string $sourceHash): ?array
     {
-        if (!is_file($path)) {
+        $directory = dirname($cacheFile);
+
+        if (!self::isTrustedPrivateDirectory($directory) || is_link($cacheFile) || !is_file($cacheFile)) {
+            return null;
+        }
+
+        $stat = self::quietMixed(static fn (): mixed => lstat($cacheFile));
+
+        if (!is_array($stat) || !self::isTrustedCacheStat($stat)) {
+            return null;
+        }
+
+        $handle = self::quietMixed(static fn (): mixed => fopen($cacheFile, 'rb'));
+
+        if (!is_resource($handle)) {
+            return null;
+        }
+
+        try {
+            $openedStat = self::quietMixed(static fn (): mixed => fstat($handle));
+
+            if (
+                !is_array($openedStat)
+                || !self::isTrustedCacheStat($openedStat)
+                || (int) ($openedStat['ino'] ?? -1) !== (int) ($stat['ino'] ?? -2)
+                || (int) ($openedStat['dev'] ?? -1) !== (int) ($stat['dev'] ?? -2)
+            ) {
+                return null;
+            }
+
+            $contents = stream_get_contents($handle);
+        } finally {
+            fclose($handle);
+        }
+
+        if (!is_string($contents)) {
+            return null;
+        }
+
+        try {
+            /** @var mixed $envelope */
+            $envelope = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+
+        if (!is_array($envelope)) {
+            return null;
+        }
+
+        if (($envelope['format'] ?? null) !== 1 || !is_string($envelope['sourceSha256'] ?? null)) {
+            return null;
+        }
+
+        if (!hash_equals($envelope['sourceSha256'], $sourceHash)) {
+            return null;
+        }
+
+        $document = $envelope['document'] ?? null;
+
+        if (!is_array($document)) {
+            return null;
+        }
+
+        /** @var array<string, mixed> $document */
+        return $document;
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     */
+    private static function writeCompiledCache(string $cacheFile, string $sourceHash, array $document): void
+    {
+        $directory = dirname($cacheFile);
+
+        if (!self::ensurePrivateCacheDirectory($directory)) {
+            return;
+        }
+
+        try {
+            $encoded = json_encode([
+                'format' => 1,
+                'sourceSha256' => $sourceHash,
+                'document' => $document,
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        } catch (JsonException) {
+            return;
+        }
+
+        $temporary = $cacheFile . '.' . bin2hex(random_bytes(6)) . '.tmp';
+
+        try {
+            if (self::quietIntOrFalse(static fn (): int|false => file_put_contents($temporary, $encoded, LOCK_EX)) === false) {
+                return;
+            }
+
+            self::quietBool(static fn (): bool => chmod($temporary, 0600));
+            $tempStat = self::quietMixed(static fn (): mixed => lstat($temporary));
+
+            if (!is_array($tempStat) || !self::isTrustedCacheStat($tempStat)) {
+                return;
+            }
+
+            if (!self::quietBool(static fn (): bool => rename($temporary, $cacheFile))) {
+                return;
+            }
+
+            self::quietBool(static fn (): bool => chmod($cacheFile, 0600));
+        } finally {
+            if (is_file($temporary) || is_link($temporary)) {
+                self::quietBool(static fn (): bool => unlink($temporary));
+            }
+        }
+    }
+
+    private static function isTrustedPrivateDirectory(string $directory): bool
+    {
+        if (!self::hasNoSymlinkAncestors($directory) || is_link($directory) || !is_dir($directory)) {
             return false;
         }
 
-        if (function_exists('posix_geteuid')) {
-            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-            $owner = @fileowner($path);
+        $stat = self::quietMixed(static fn (): mixed => lstat($directory));
 
-            if ($owner === false || $owner !== posix_geteuid()) {
+        if (!is_array($stat)) {
+            return false;
+        }
+
+        if ((((int) ($stat['mode'] ?? 0)) & 0170000) !== 0040000) {
+            return false;
+        }
+
+        $uid = self::currentUserId();
+
+        if ($uid === null || (int) ($stat['uid'] ?? -1) !== $uid) {
+            return false;
+        }
+
+        return (((int) ($stat['mode'] ?? 0)) & 0077) === 0;
+    }
+
+    private static function ensurePrivateCacheDirectory(string $directory): bool
+    {
+        if (!self::hasNoSymlinkAncestors($directory) || is_link($directory)) {
+            return false;
+        }
+
+        if (!is_dir($directory) && !self::quietBool(static fn (): bool => mkdir($directory, 0700, true)) && !is_dir($directory)) {
+            return false;
+        }
+
+        $stat = self::quietMixed(static fn (): mixed => lstat($directory));
+
+        if (!is_array($stat) || (((int) ($stat['mode'] ?? 0)) & 0170000) !== 0040000) {
+            return false;
+        }
+
+        $uid = self::currentUserId();
+
+        if ($uid === null || (int) ($stat['uid'] ?? -1) !== $uid) {
+            return false;
+        }
+
+        if ((((int) ($stat['mode'] ?? 0)) & 0077) !== 0) {
+            self::quietBool(static fn (): bool => chmod($directory, 0700));
+            clearstatcache(true, $directory);
+            $stat = self::quietMixed(static fn (): mixed => lstat($directory));
+
+            if (!is_array($stat) || (((int) ($stat['mode'] ?? 0)) & 0077) !== 0) {
                 return false;
             }
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $perms = @fileperms($path);
+        return true;
+    }
 
-        return $perms === false || ($perms & 0022) === 0;
+    /**
+     * @param array<int|string, mixed> $stat
+     */
+    private static function isTrustedCacheStat(array $stat): bool
+    {
+        if ((((int) ($stat['mode'] ?? 0)) & 0170000) !== 0100000) {
+            return false;
+        }
+
+        $uid = self::currentUserId();
+
+        if ($uid === null || (int) ($stat['uid'] ?? -1) !== $uid) {
+            return false;
+        }
+
+        return (((int) ($stat['mode'] ?? 0)) & 0077) === 0;
+    }
+
+    private static function currentUserId(): ?int
+    {
+        if (function_exists('posix_geteuid')) {
+            return posix_geteuid();
+        }
+
+        if (function_exists('getmyuid')) {
+            $uid = getmyuid();
+
+            return is_int($uid) ? $uid : null;
+        }
+
+        return null;
+    }
+
+    private static function hasNoSymlinkAncestors(string $path): bool
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $isAbsolute = str_starts_with($normalized, '/');
+        $parts = explode('/', ltrim($normalized, '/'));
+        $current = $isAbsolute ? '' : null;
+
+        foreach ($parts as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+
+            if ($current === null) {
+                $current = $part;
+            } elseif ($current === '') {
+                $current = '/' . $part;
+            } else {
+                $current .= '/' . $part;
+            }
+
+            if (is_link($current)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        $result = self::quietMixed($operation);
+
+        return is_int($result) ? $result : false;
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            \restore_error_handler();
+        }
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        \set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            \restore_error_handler();
+        }
     }
 }

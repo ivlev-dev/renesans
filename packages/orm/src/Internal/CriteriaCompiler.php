@@ -239,7 +239,11 @@ final class CriteriaCompiler
             $operators[$operator] = $operand;
         }
 
-        if (!$hasOperator || $hasUnknown) {
+        if ($hasOperator && $hasUnknown) {
+            throw new MappingException('Criteria array mixes operators with unknown or non-operator keys');
+        }
+
+        if (!$hasOperator) {
             return null;
         }
 

@@ -241,6 +241,43 @@ final class DatabaseTokenStoreEncryptionTest extends AbstractDatabaseTestCase
     }
 
     #[Test]
+    public function hasMatchesGetForCorruptAndUndecryptablePayloads(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+            $encrypter = $this->encrypter();
+            $store = new DatabaseTokenStore(
+                $this->connection,
+                $this->tablePrefix,
+                $clock,
+                static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
+                static fn (string $ciphertext, string $aad): string => $encrypter->decrypt($ciphertext, $aad),
+            );
+            $store->save(new OAuth2Token('access', 'Bearer', 'refresh'), 'ok');
+            $store->save(new OAuth2Token('corrupt', 'Bearer', 'refresh'), 'corrupt');
+            $this->connection->execute(
+                'UPDATE ' . $this->quotedTable(TableNames::OAUTH2_CLIENT_TOKENS)
+                . ' SET payload = ? WHERE token_key = ?',
+                ['{"version":2,"ciphertext":""}', 'corrupt'],
+            );
+
+            self::assertTrue($store->has('ok'));
+            self::assertFalse($store->has('corrupt'));
+            self::assertNull($store->get('corrupt'));
+            self::assertFalse($store->has('missing'));
+
+            $store->save(new OAuth2Token('invalid', 'Bearer', null), 'invalid');
+            $this->connection->execute(
+                'UPDATE ' . $this->quotedTable(TableNames::OAUTH2_CLIENT_TOKENS)
+                . ' SET payload = ? WHERE token_key = ?',
+                ['not-json', 'invalid'],
+            );
+            self::assertFalse($store->has('invalid'));
+            self::assertNull($store->get('invalid'));
+        });
+    }
+
+    #[Test]
     public function cleanupKeepsEncryptedAndLegacyTokensAndRemovesCorruptRows(): void
     {
         $this->runCoroutine(function (): void {

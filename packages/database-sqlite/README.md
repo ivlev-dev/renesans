@@ -1,5 +1,7 @@
 # renesans/database-sqlite
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Корутино-совместимый драйвер SQLite для `renesans/database` без PDO: запросы выполняются в отдельном worker-процессе на `ext-sqlite3`, обмен идёт через неблокирующие pipes, поэтому event loop и таймеры продолжают работать во время запроса.
 
 ## Установка
@@ -57,15 +59,17 @@ $connection->close();
 | `database` / `options['path']` | `:memory:` | Путь к файлу БД или `:memory:`; пустое значение → `:memory:`. |
 | `options['busy_timeout']` | `5000` | `PRAGMA busy_timeout` в мс; целое/числовая строка, ≥ 0. |
 | `options['request_timeout']` | `30.0` | Таймаут запроса, сек.; положительное число. |
-| `options['journal_mode']` | `'WAL'` для файла, `null` для `:memory:` | Строка режима журнала; `null` — не менять. |
-| `options['foreign_keys']` | `true` | Включать `PRAGMA foreign_keys`. |
-| `options['synchronous']` | `'NORMAL'` при `journal_mode=WAL`, иначе `null` | Строка режима синхронизации; `null` — не менять. |
+| `options['journal_mode']` | `'WAL'` для файла, `null` для `:memory:` | `DELETE`/`TRUNCATE`/`PERSIST`/`MEMORY`/`WAL`/`OFF`; `null` — не менять; иное значение → `InvalidArgumentException`. |
+| `options['foreign_keys']` | `true` | Включать `PRAGMA foreign_keys`; булево значение (строки `false`/`true` допустимы). |
+| `options['synchronous']` | `'NORMAL'` при `journal_mode=WAL`, иначе `null` | `OFF`/`NORMAL`/`FULL`/`EXTRA`/`0`/`1`/`2`/`3`; `null` — не менять; иное значение → `InvalidArgumentException`. |
 
 Неверные типы/значения опций дают `InvalidArgumentException`.
 
 ## Поведение
 
 - Поддерживаются позиционные `?` и именованные `:name` параметры; значения `int`, `float`, `string`, `bool` (0/1), `null`. `lastInsertId` возвращается строкой и обновляется на соединении; `affectedRows()` — для DML.
+- Несколько SQL-операторов в одном запросе без параметров выполняются через `SQLite3::exec`; для row-returning запросов (`SELECT`/`WITH`/`EXPLAIN`/`PRAGMA`) несколько операторов отклоняются. Файл БД создаётся/используется с правами `0600`, symlink-пути отклоняются.
+- `:memory:` база живёт в одном worker; `ConnectionPool` для `:memory:` использует одно физическое соединение на все корутины. Для разделяемой БД между соединениями используйте файл.
 - Все запросы и транзакционные операции (`query`, `execute`, `transaction`, `beginTransaction`, `commit`, `rollBack`) требуют корутину, иначе `CoroutineRequiredException`.
 - Запросы на одном соединении сериализуются мьютексом (worker обрабатывает один запрос за раз), но несколько соединений к одному файлу работают параллельно в корутинах. Во время запроса event loop не блокируется.
 - Транзакции: `BEGIN`, вложенные — `SAVEPOINT sp_<depth>` / `RELEASE` / `ROLLBACK TO`. `transaction($callback)` фиксирует при успехе, откатывает все вложенные уровни при исключении и передаёт в колбэк `$this`.

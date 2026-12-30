@@ -93,6 +93,7 @@ final class ValueNormalizerTest extends TestCase
         self::assertFalse(ValueNormalizer::isSensitiveKey('monkey'));
         self::assertFalse(ValueNormalizer::isSensitiveKey('bypass'));
         self::assertFalse(ValueNormalizer::isSensitiveKey('key_id'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('key'));
     }
 
     #[Test]
@@ -116,15 +117,15 @@ final class ValueNormalizerTest extends TestCase
         $elapsed = microtime(true) - $startedAt;
 
         self::assertLessThan(1.0, $elapsed);
-        self::assertSame(20, substr_count($encoded, '"[recursion]"'));
-        self::assertSame(1, substr_count($encoded, '"leaf"'));
+        self::assertSame(0, substr_count($encoded, '"[recursion]"'));
+        self::assertGreaterThanOrEqual(1, substr_count($encoded, '"leaf"'));
 
         $decoded = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
         $cursor = $decoded['root'];
 
         for ($level = 19; $level >= 0; $level--) {
             self::assertSame('level-' . $level, $cursor['name']);
-            self::assertSame('[recursion]', $cursor['second']);
+            self::assertNotSame('[recursion]', $cursor['second']);
             $cursor = $cursor['first'];
         }
 
@@ -151,8 +152,8 @@ final class ValueNormalizerTest extends TestCase
         $encoded = ValueNormalizer::encode($node);
 
         self::assertSame(13, CountedDagNode::$expansions);
-        self::assertSame(12, substr_count($encoded, '"[recursion]"'));
-        self::assertSame(1, substr_count($encoded, '"leaf"'));
+        self::assertSame(0, substr_count($encoded, '"[recursion]"'));
+        self::assertGreaterThanOrEqual(1, substr_count($encoded, '"leaf"'));
     }
 
     #[Test]
@@ -178,9 +179,24 @@ final class ValueNormalizerTest extends TestCase
 
         $encoded = ValueNormalizer::encode(['a' => $dto, 'b' => $dto]);
 
-        self::assertSame('{"a":{"id":"1","name":"user"},"b":"[recursion]"}', $encoded);
+        self::assertSame('{"a":{"id":"1","name":"user"},"b":{"id":"1","name":"user"}}', $encoded);
         self::assertSame($encoded, ValueNormalizer::encode(['a' => $dto, 'b' => $dto]));
         self::assertSame('{"id":"1","name":"user"}', ValueNormalizer::encode($dto));
+    }
+
+    #[Test]
+    public function sensitiveKeyMatchingAvoidsSubstringFalsePositivesAndCoversCamelAndHeaderKeys(): void
+    {
+        self::assertFalse(ValueNormalizer::isSensitiveKey('compass'));
+        self::assertFalse(ValueNormalizer::isSensitiveKey('bypass'));
+        self::assertFalse(ValueNormalizer::isSensitiveKey('tokenizer'));
+        self::assertFalse(ValueNormalizer::isSensitiveKey('secretary'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('x-auth'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('X-Auth'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('clientSecret'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('refreshToken'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('apiKey'));
+        self::assertTrue(ValueNormalizer::isSensitiveKey('oauth_token'));
     }
 
     #[Test]

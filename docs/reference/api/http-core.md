@@ -109,6 +109,7 @@ Redis-backed response cache store for multi-worker deployments. Layout under the
 - `public readonly bool $addXCacheHeader`
 - `public readonly bool $bypassWithAuthorization`
 - `public readonly bool $bypassWithCookie`
+- `public readonly bool $requireExplicitCacheability`
 - `public readonly bool $respectCacheControl`
 - `public readonly int $maxBodyBytes`
 - `public readonly int $maxEntries`
@@ -118,7 +119,7 @@ Redis-backed response cache store for multi-worker deployments. Layout under the
 
 **Methods**
 
-- `public function __construct(int|float $defaultTtl = 60, array $cacheableStatuses = self::DEFAULT_STATUSES, array $cacheableMethods = self::DEFAULT_METHODS, int $maxEntries = 1000, int $maxBodyBytes = 1048576, bool $respectCacheControl = true, bool $bypassWithAuthorization = true, bool $bypassWithCookie = true, bool $addXCacheHeader = true, string $xCacheHeaderName = 'X-Cache', int|float|null $ttl = null, ?bool $xCacheHeader = null)`
+- `public function __construct(int|float $defaultTtl = 60, array $cacheableStatuses = self::DEFAULT_STATUSES, array $cacheableMethods = self::DEFAULT_METHODS, int $maxEntries = 1000, int $maxBodyBytes = 1048576, bool $respectCacheControl = true, bool $bypassWithAuthorization = true, bool $bypassWithCookie = true, bool $addXCacheHeader = true, string $xCacheHeaderName = 'X-Cache', int|float|null $ttl = null, ?bool $xCacheHeader = null, bool $requireExplicitCacheability = true)`
 
 ## `Renesans\Http\Cache\ResponseCacheStoreInterface`
 
@@ -140,6 +141,7 @@ Redis-backed response cache store for multi-worker deployments. Layout under the
 
 **Methods**
 
+- `public static function isIdentityAcceptable(array $headerValues): bool`
 - `public static function negotiate(array $headerValues, Renesans\Http\Compression\CompressionOptions $options, ?array $algorithms = null): ?Renesans\Http\Compression\CompressionAlgorithm`
 - `public static function negotiateTokens(array $headerValues, array $availableTokens, array $priorityTokens): ?string`
 
@@ -199,6 +201,7 @@ Redis-backed response cache store for multi-worker deployments. Layout under the
 - `public function encode(string $chunk): string`
 - `public static function encodeAll(Renesans\Http\Compression\CompressionAlgorithm $algorithm, Renesans\Http\Compression\CompressionOptions $options, string $data): string`
 - `public function finish(): string`
+- `public static function isAvailable(Renesans\Http\Compression\CompressionAlgorithm $algorithm): bool`
 
 ## `Renesans\Http\Compression\CompressionOptions`
 
@@ -410,7 +413,7 @@ Builds RFC 9457 Problem Details responses (application/problem+json).
 **class** · namespace `Renesans\Http\Exception`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -423,7 +426,7 @@ Builds RFC 9457 Problem Details responses (application/problem+json).
 Base HTTP exception carrying a status code and optional response headers.
 
 - Наследует: `RuntimeException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -436,7 +439,7 @@ Base HTTP exception carrying a status code and optional response headers.
 **class** · namespace `Renesans\Http\Exception`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -448,7 +451,7 @@ Base HTTP exception carrying a status code and optional response headers.
 **class** · namespace `Renesans\Http\Exception`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -459,7 +462,7 @@ Base HTTP exception carrying a status code and optional response headers.
 **class** · namespace `Renesans\Http\Exception`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -470,7 +473,7 @@ Base HTTP exception carrying a status code and optional response headers.
 **class** · namespace `Renesans\Http\Exception`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -481,7 +484,7 @@ Base HTTP exception carrying a status code and optional response headers.
 **class** · namespace `Renesans\Http\Exception`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -559,7 +562,7 @@ Configuration for MaintenanceMiddleware.
 **final class** · namespace `Renesans\Http\Multipart`
 
 - Наследует: `Renesans\Http\Exception\BadRequestException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -570,7 +573,7 @@ Configuration for MaintenanceMiddleware.
 **final class** · namespace `Renesans\Http\Multipart`
 
 - Наследует: `Renesans\Http\Exception\HttpException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -588,6 +591,7 @@ Streaming-independent (in-memory) parser for multipart/form-data payloads. Suppo
 - `public static function extractBoundary(string $contentType): ?string`
 - `public static function isMultipartFormData(string $contentType): bool`
 - `public function parse(string $contentType, string $body): Renesans\Http\Multipart\MultipartResult`
+- `public function parseFromStream(string $contentType, Psr\Http\Message\StreamInterface $body): Renesans\Http\Multipart\MultipartResult`
 
 ## `Renesans\Http\Multipart\MultipartResult`
 
@@ -659,7 +663,9 @@ Resolves controller arguments from the current request: - route parameters (with
 - `public function getBodyMapper(): mixed`
 - `public function getServiceResolver(): ?Renesans\Http\Routing\ServiceResolverInterface`
 - `public function getValidator(): mixed`
+- `public function plan(ReflectionFunctionAbstract $function): array`
 - `public function resolve(ReflectionFunctionAbstract $function, Psr\Http\Message\ServerRequestInterface $request): array`
+- `public function resolveWithPlan(array $plan, Psr\Http\Message\ServerRequestInterface $request): array`
 - `public function setBodyMapper(mixed $bodyMapper): Renesans\Http\Routing\ArgumentResolver`
 - `public function setServiceResolver(?Renesans\Http\Routing\ServiceResolverInterface $services): Renesans\Http\Routing\ArgumentResolver`
 - `public function setValidator(mixed $validator): Renesans\Http\Routing\ArgumentResolver`
@@ -692,7 +698,7 @@ Resolves callables, \[ClassName::class, 'method'\] pairs and "Class@method" stri
 **final class** · namespace `Renesans\Http\Routing\Exception`
 
 - Наследует: `Renesans\Http\Exception\BadRequestException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -714,7 +720,7 @@ Resolves callables, \[ClassName::class, 'method'\] pairs and "Class@method" stri
 **final class** · namespace `Renesans\Http\Routing\Exception`
 
 - Наследует: `Renesans\Http\Exception\NotFoundException`
-- Реализует: `Stringable`, `Throwable`
+- Реализует: `Renesans\Http\Message\HttpExceptionInterface`, `Stringable`, `Throwable`
 
 **Methods**
 
@@ -896,6 +902,7 @@ Factory and helpers for Server-Sent Events responses.
 - `public readonly bool $lastModified`
 - `public readonly bool $noCache`
 - `public readonly bool $noStore`
+- `public readonly bool $nosniff`
 - `public readonly bool $private`
 - `public readonly bool $public`
 - `public readonly bool $servePrecompressed`
@@ -905,7 +912,7 @@ Factory and helpers for Server-Sent Events responses.
 
 **Methods**
 
-- `public function __construct(int $maxAge = 3600, bool $public = true, bool $private = false, bool $immutable = false, bool $noCache = false, bool $noStore = false, ?int $staleWhileRevalidate = null, array $extraCacheControl = [], bool $etag = true, bool $lastModified = true, bool $conditionalRequests = true, bool $varyAcceptEncoding = true, bool $servePrecompressed = true, array $precompressedEncodings = self::DEFAULT_PRECOMPRESSED_ENCODINGS, string $errorCacheControl = 'no-store')`
+- `public function __construct(int $maxAge = 3600, bool $public = true, bool $private = false, bool $immutable = false, bool $noCache = false, bool $noStore = false, ?int $staleWhileRevalidate = null, array $extraCacheControl = [], bool $etag = true, bool $lastModified = true, bool $conditionalRequests = true, bool $varyAcceptEncoding = true, bool $servePrecompressed = true, array $precompressedEncodings = self::DEFAULT_PRECOMPRESSED_ENCODINGS, string $errorCacheControl = 'no-store', bool $nosniff = true)`
 - `public function cacheControlHeader(): string`
 
 ## `Renesans\Http\StreamingBody`

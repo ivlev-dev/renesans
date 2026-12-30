@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Client\Internal\Http2;
 
+use Renesans\Http\Client\Internal\HeaderValidator;
 use Renesans\Http\Client\Internal\ProtocolException;
 
 final class Http2PushPromiseHeaders
@@ -128,14 +129,14 @@ final class Http2PushPromiseHeaders
             throw new ProtocolException('Connection-specific HTTP/2 header is not allowed: te');
         }
 
-        if (strcspn($value, "\r\n\0") !== strlen($value)) {
+        if (!HeaderValidator::isValidValue($value)) {
             throw new ProtocolException('Invalid HTTP/2 pushed request header value for: ' . $name);
         }
     }
 
     private static function validateAuthority(string $authority): void
     {
-        if (strcspn($authority, " \t\r\n\0") !== strlen($authority)) {
+        if (strcspn($authority, " \t\r\n") !== strlen($authority) || !HeaderValidator::isValidValue($authority)) {
             throw new ProtocolException('Invalid HTTP/2 :authority value');
         }
 
@@ -160,7 +161,7 @@ final class Http2PushPromiseHeaders
             throw new ProtocolException('Invalid HTTP/2 :path value');
         }
 
-        if (strcspn($path, " \t\r\n\0\x01\x02\x03\x04\x05\x06\x07\x08\x0B\x0C\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F#") !== strlen($path)) {
+        if (!HeaderValidator::isValidRequestTarget($path) || str_contains($path, '#')) {
             throw new ProtocolException('Invalid HTTP/2 :path value');
         }
     }

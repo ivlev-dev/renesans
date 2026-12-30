@@ -10,11 +10,22 @@ final class ForwardedHeader
 
     private const string UNQUOTED_VALUE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#\$%&'*+-.^_`|~:[]";
 
+    private const int CACHE_LIMIT = 64;
+
+    /**
+     * @var array<string, list<ForwardedElement>>
+     */
+    private static array $parseCache = [];
+
     /**
      * @return list<ForwardedElement>
      */
     public static function parse(string $header): array
     {
+        if (strlen($header) <= 512 && isset(self::$parseCache[$header])) {
+            return self::$parseCache[$header];
+        }
+
         if (preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $header) === 1) {
             throw new ForwardedHeaderException('Forwarded header contains control characters.');
         }
@@ -75,6 +86,14 @@ final class ForwardedHeader
                 $parameters['proto'] ?? null,
                 $parameters['host'] ?? null,
             );
+        }
+
+        if (strlen($header) <= 512) {
+            if (count(self::$parseCache) >= self::CACHE_LIMIT) {
+                unset(self::$parseCache[array_key_first(self::$parseCache)]);
+            }
+
+            self::$parseCache[$header] = $elements;
         }
 
         return $elements;

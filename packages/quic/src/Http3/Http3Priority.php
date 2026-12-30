@@ -46,10 +46,16 @@ final readonly class Http3Priority
             return self::default();
         }
 
+        try {
+            $members = self::splitDictionary($header);
+        } catch (Http3Exception) {
+            return self::default();
+        }
+
         $urgency = self::DEFAULT_URGENCY;
         $incremental = false;
 
-        foreach (self::splitDictionary($header) as $member) {
+        foreach ($members as $member) {
             $member = \trim($member);
 
             if ($member === '') {
@@ -62,7 +68,7 @@ final readonly class Http3Priority
             $key = \strtolower(\trim($keyPart));
 
             if ($key === '') {
-                throw new Http3Exception('Malformed HTTP priority header');
+                continue;
             }
 
             if ($valuePart !== null) {
@@ -76,17 +82,11 @@ final readonly class Http3Priority
             }
 
             if ($key === 'u') {
-                if ($valuePart === null || \preg_match('/^\d+$/', $valuePart) !== 1) {
-                    throw new Http3Exception('Invalid HTTP priority urgency value');
+                if ($valuePart === null || \preg_match('/^[0-7]$/', $valuePart) !== 1) {
+                    continue;
                 }
 
-                $parsed = (int) $valuePart;
-
-                if ($parsed < self::MIN_URGENCY || $parsed > self::MAX_URGENCY) {
-                    throw new Http3Exception('HTTP priority urgency must be between 0 and 7');
-                }
-
-                $urgency = $parsed;
+                $urgency = (int) $valuePart;
 
                 continue;
             }
@@ -106,11 +106,7 @@ final readonly class Http3Priority
 
                 if ($valuePart === '?0') {
                     $incremental = false;
-
-                    continue;
                 }
-
-                throw new Http3Exception('Invalid HTTP priority incremental value');
             }
         }
 
@@ -134,8 +130,6 @@ final readonly class Http3Priority
     }
 
     /**
-     * Splits an RFC 8941 dictionary while respecting quoted strings.
-     *
      * @return list<string>
      */
     private static function splitDictionary(string $header): array

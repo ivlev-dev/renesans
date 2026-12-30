@@ -135,10 +135,22 @@ final class StreamTransport implements Transport
             $remaining = self::remaining($deadline);
 
             if ($remaining !== null && $remaining <= 0.0) {
+                if ($offset > 0) {
+                    $this->close();
+                }
+
                 throw new TimeoutException('Write timed out');
             }
 
-            Io::await(false, $stream, $remaining, 'Write timed out');
+            try {
+                Io::await(false, $stream, $remaining, 'Write timed out');
+            } catch (TimeoutException $error) {
+                if ($offset > 0) {
+                    $this->close();
+                }
+
+                throw $error;
+            }
         }
     }
 

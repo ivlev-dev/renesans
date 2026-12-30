@@ -194,9 +194,15 @@ adds migration commands. All providers/commands live in `Renesans\Bindings\<Doma
 packages contain classes only. Queue/auth SQL schemas: `QueueSchema` and `AuthSchema`
 (SQLite/PostgreSQL/MySQL DDL). `AuthSchema` core lives in `renesans/auth-storage`; SQL stores are
 split into `renesans/auth-storage-auth`, `-oauth2-server`, `-oauth2-client`, `-oidc`, `-webauthn`,
-`-two-factor`, `-rate-limit` with BC aliases for old `Renesans\AuthStorage\Database*` names
-(the schema includes `auth_remember_token_consumed`; re-run it for existing databases). Remote
-MongoDB/Redis also default to verified TLS; Qdrant/Manticore/S3 require HTTPS by default.
+`-two-factor`, `-rate-limit` with BC aliases for old `Renesans\AuthStorage\Database*` names.
+For existing databases run the idempotent `AuthSchema::upgrade($connection)` (creates the missing
+`auth_remember_token_consumed`, adds `dpop_jkt`/`jwks`/`require_pushed_authorization_requests`/`email`/
+`validator_hash` and unique indexes; duplicate `user_id` rows are preserved with a warning unless
+`deduplicateUniqueIndexes: true` is passed explicitly) and `QueueSchema::upgrade($connection)` /
+`create()` (adds the `metadata` column and unique/index DDL; duplicate `(queue, unique_id)` rows are
+kept with a warning). Before migration affected OAuth2/email stores fail closed and database queue
+`push()` fails on the legacy table. Remote MongoDB/Redis also default to verified TLS;
+Qdrant/Manticore/S3 require HTTPS by default.
 
 ## Limitations
 

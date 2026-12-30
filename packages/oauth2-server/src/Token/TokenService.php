@@ -92,6 +92,7 @@ final class TokenService
         ?string $familyId = null,
         ?string $parentTokenHash = null,
         ?string $dpopJkt = null,
+        ?int $authTime = null,
     ): IssuedRefreshToken {
         $now = $this->options->now();
         $raw = TokenGenerator::generate();
@@ -107,6 +108,7 @@ final class TokenService
             familyId: $familyId ?? $tokenHash,
             parentTokenHash: $parentTokenHash,
             dpopJkt: $dpopJkt !== '' ? $dpopJkt : null,
+            authTime: $authTime,
         );
 
         $this->refreshTokens->save($token);

@@ -191,6 +191,6 @@ final class ConsoleGlobalOptionsTest extends TestCase
 
         self::assertSame(1, $result['code']);
         self::assertSame('', $result['stdout']);
-        self::assertSame('boom' . PHP_EOL, $result['stderr']);
+        self::assertSame('Command failed with an internal error.' . PHP_EOL, $result['stderr']);
     }
 }

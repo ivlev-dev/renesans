@@ -109,13 +109,59 @@ final class H2cUpgradeNegotiator
         $serverParams['SERVER_PROTOCOL'] = 'HTTP/2.0';
 
         if (\method_exists($request, 'getHeaderMap')) {
-            $headers = $request->getHeaderMap();
+            $rawHeaders = $request->getHeaderMap();
         } else {
-            $headers = [];
+            $rawHeaders = [];
 
             foreach ($request->getHeaders() as $name => $values) {
-                $headers[\strtolower($name)] = ['name' => $name, 'values' => $values];
+                $rawHeaders[\strtolower($name)] = ['name' => $name, 'values' => $values];
             }
+        }
+
+        $forbidden = [
+            'connection' => true,
+            'keep-alive' => true,
+            'proxy-connection' => true,
+            'transfer-encoding' => true,
+            'upgrade' => true,
+            'http2-settings' => true,
+            'te' => true,
+        ];
+
+        foreach ($rawHeaders['connection']['values'] ?? [] as $connectionValue) {
+            foreach (\explode(',', $connectionValue) as $token) {
+                $normalized = \strtolower(\trim($token));
+
+                if ($normalized !== '') {
+                    $forbidden[$normalized] = true;
+                }
+            }
+        }
+
+        $headers = [];
+
+        foreach ($rawHeaders as $key => $header) {
+            $lower = \strtolower((string) $key);
+
+            if (isset($forbidden[$lower])) {
+                continue;
+            }
+
+            $values = [];
+
+            foreach ($header['values'] as $value) {
+                $values[] = (string) $value;
+            }
+
+            if ($values === []) {
+                continue;
+            }
+
+            $headers[$lower] = ['name' => $lower, 'values' => $values];
+        }
+
+        if (isset($headers['te'])) {
+            unset($headers['te']);
         }
 
         $http2Request = ServerRequest::fromTrustedParts(

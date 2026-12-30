@@ -65,12 +65,13 @@ Namespace: `Renesans\Http`. Публичных типов: 5.
 - `public readonly int $maxHeaderBytes`
 - `public readonly int $maxHeaderCount`
 - `public readonly int $maxLeadingEmptyLines`
+- `public readonly int $maxMultipartFieldBytes`
 - `public readonly int $maxRequestLineBytes`
 - `public readonly int $readChunkSize`
 
 **Methods**
 
-- `public function __construct(int $maxRequestLineBytes = 8192, int $maxHeaderBytes = 65536, int $maxHeaderCount = 100, int $maxBodyBytes = 16777216, float $keepAliveTimeout = 30.0, int $readChunkSize = 8192, bool $includeDateHeader = true, bool $http2Enabled = true, int $http2MaxConcurrentStreams = 100, int $http2MaxFrameSize = 16384, int $http2InitialWindowSize = 65535, Renesans\Http\Compression\CompressionOptions $compression = new \Renesans\Http\Compression\CompressionOptions(...), float $requestHeaderTimeout = 10.0, float $requestBodyTimeout = 30.0, int $maxLeadingEmptyLines = 8)`
+- `public function __construct(int $maxRequestLineBytes = 8192, int $maxHeaderBytes = 65536, int $maxHeaderCount = 100, int $maxBodyBytes = 16777216, float $keepAliveTimeout = 30.0, int $readChunkSize = 8192, bool $includeDateHeader = true, bool $http2Enabled = true, int $http2MaxConcurrentStreams = 100, int $http2MaxFrameSize = 16384, int $http2InitialWindowSize = 65535, Renesans\Http\Compression\CompressionOptions $compression = new \Renesans\Http\Compression\CompressionOptions(...), float $requestHeaderTimeout = 10.0, float $requestBodyTimeout = 30.0, int $maxLeadingEmptyLines = 8, int $maxMultipartFieldBytes = 1048576)`
 
 ## `Renesans\Http\PushRequest`
 

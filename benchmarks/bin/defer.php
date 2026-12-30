@@ -27,6 +27,12 @@ $notes = [
     'openswoole' => 'OpenSwoole\\Event::defer',
     'renesans' => 'Renesans\\EventLoop\\Loop::defer',
 ];
+$mechanisms = [
+    'revolt' => ['mechanism' => 'defer_queue', 'defer_equivalent' => true],
+    'workerman' => ['mechanism' => 'timer_zero_delay', 'defer_equivalent' => false],
+    'openswoole' => ['mechanism' => 'defer_queue', 'defer_equivalent' => true],
+    'renesans' => ['mechanism' => 'defer_queue', 'defer_equivalent' => true],
+];
 
 try {
     $fired = 0;
@@ -77,7 +83,7 @@ try {
     Result::emit('defer', $runtime, $ops, $seconds, [
         'fired' => $fired,
         'note' => $notes[$runtime] ?? 'deferred callback',
-    ]);
+    ] + ($mechanisms[$runtime] ?? ['mechanism' => 'unknown', 'defer_equivalent' => false]));
 } catch (Throwable $e) {
     Result::skipped('defer', $runtime, $e->getMessage());
 }

@@ -137,6 +137,33 @@ final class ProtocolParsingTest extends HttpTestCase
     }
 
     #[Test]
+    public function absoluteFormHostMismatchIsRejected(): void
+    {
+        $server = $this->createEchoServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            foreach ([
+                "GET http://tenant-a.example/path HTTP/1.1\r\nHost: tenant-b.example\r\n\r\n",
+                "GET http://tenant-a.example:8080/path HTTP/1.1\r\nHost: tenant-a.example\r\n\r\n",
+                "GET http://user@tenant-a.example/path HTTP/1.1\r\nHost: tenant-a.example\r\n\r\n",
+                "GET http://tenant{bad}.example/path HTTP/1.1\r\nHost: tenant{bad}.example\r\n\r\n",
+            ] as $raw) {
+                $client = $this->connect($server->getAddress());
+                $client->write($raw);
+                $response = $client->readResponse();
+                $this->assertSame(400, $response->status, $raw);
+                $this->assertSame('close', \strtolower((string) $response->getHeader('Connection')));
+            }
+
+            $client = $this->connect($server->getAddress());
+            $client->write("GET http://tenant-a.example:80/path HTTP/1.1\r\nHost: tenant-a.example\r\n\r\n");
+            $response = $client->readResponse();
+            $this->assertSame(200, $response->status);
+            $this->assertSame('tenant-a.example', $this->json($response)['host']);
+        });
+    }
+
+    #[Test]
     public function http10WithoutHostUsesLocalAddressAndClosesByDefault(): void
     {
         $server = $this->createEchoServer();
@@ -146,6 +173,7 @@ final class ProtocolParsingTest extends HttpTestCase
             $client->write("GET /old HTTP/1.0\r\n\r\n");
             $response = $client->readResponse();
             $this->assertSame(200, $response->status);
+            $this->assertSame('HTTP/1.0', $response->protocolVersion);
             $this->assertSame('close', \strtolower((string) $response->getHeader('Connection')));
             $payload = $this->json($response);
             $this->assertSame('1.0', $payload['protocol']);
@@ -165,12 +193,14 @@ final class ProtocolParsingTest extends HttpTestCase
             $client->write("GET /first HTTP/1.0\r\nConnection: keep-alive\r\n\r\n");
             $first = $client->readResponse();
             $this->assertSame(200, $first->status);
+            $this->assertSame('HTTP/1.0', $first->protocolVersion);
             $this->assertSame('keep-alive', \strtolower((string) $first->getHeader('Connection')));
             $this->assertSame('/first', $this->json($first)['path']);
 
             $client->write("GET /second HTTP/1.0\r\nConnection: keep-alive\r\n\r\n");
             $second = $client->readResponse();
             $this->assertSame(200, $second->status);
+            $this->assertSame('HTTP/1.0', $second->protocolVersion);
             $this->assertSame('/second', $this->json($second)['path']);
         });
     }
@@ -367,8 +397,10 @@ final class ProtocolParsingTest extends HttpTestCase
             $response = $client->readResponse();
             $this->assertSame(413, $response->status);
             $this->assertSame('close', \strtolower((string) $response->getHeader('Connection')));
-            $this->assertSame('Content Too Large', $response->body);
-            $this->assertSame('text/plain', $response->getHeader('Content-Type'));
+            $this->assertSame('application/problem+json', $response->getHeader('Content-Type'));
+            $payload = $this->json($response);
+            $this->assertSame(413, $payload['status']);
+            $this->assertSame('Content Too Large', $payload['detail']);
         });
     }
 
@@ -500,8 +532,10 @@ final class ProtocolParsingTest extends HttpTestCase
             $client->write($raw);
             $response = $client->readResponse();
             $this->assertSame(400, $response->status);
-            $this->assertSame('text/plain', $response->getHeader('Content-Type'));
+            $this->assertSame('application/problem+json', $response->getHeader('Content-Type'));
             $this->assertSame('close', \strtolower((string) $response->getHeader('Connection')));
+            $payload = $this->json($response);
+            $this->assertSame(400, $payload['status']);
             $this->assertStringNotContainsString('Stack trace', $response->body);
         });
     }

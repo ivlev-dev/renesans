@@ -34,6 +34,11 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
      */
     private array $decodedCache = [];
 
+    /**
+     * @var array<string, ProviderMetadata>
+     */
+    private array $validatedMetadata = [];
+
     private readonly string $prefix;
 
     /**
@@ -91,10 +96,14 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
             return null;
         }
 
+        $current = $now ?? $this->now();
+        $policyKey = hash('sha256', serialize([$allowedEndpointHosts, $allowInsecureHttp]));
+        $validatedKey = $key . "\0" . hash('sha256', $raw) . "\0" . $policyKey;
+        $validated = $this->validatedMetadata[$validatedKey] ?? null;
         $cached = $this->decodedCache[$key] ?? null;
 
         if ($cached !== null && $cached['raw'] === $raw) {
-            if ($cached['expiresAt'] <= ($now ?? $this->now())) {
+            if ($cached['expiresAt'] <= $current) {
                 unset($this->decodedCache[$key]);
                 $this->redis->del($key);
 
@@ -105,7 +114,7 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
         } else {
             $entry = $this->decode($raw);
 
-            if ($entry === null || $entry['expiresAt'] <= ($now ?? $this->now())) {
+            if ($entry === null || $entry['expiresAt'] <= $current) {
                 unset($this->decodedCache[$key]);
                 $this->redis->del($key);
 
@@ -122,6 +131,10 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
             return null;
         }
 
+        if ($validated !== null) {
+            return $validated;
+        }
+
         try {
             $metadata = ProviderMetadata::fromArray(
                 $entry['metadata'],
@@ -135,6 +148,12 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
 
             return null;
         }
+
+        if (count($this->validatedMetadata) >= self::DECODED_CACHE_LIMIT) {
+            $this->validatedMetadata = array_slice($this->validatedMetadata, 1, null, true);
+        }
+
+        $this->validatedMetadata[$validatedKey] = $metadata;
 
         return $metadata;
     }
@@ -156,12 +175,14 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
 
         $this->redis->setex($key, $remaining, $this->encodePayload($metadata, $expiry));
         unset($this->decodedCache[$key]);
+        $this->validatedMetadata = [];
     }
 
     public function delete(string $issuer): void
     {
         $key = $this->redisKey(rtrim($issuer, '/'));
         unset($this->decodedCache[$key]);
+        $this->validatedMetadata = [];
         $this->redis->del($key);
     }
 
@@ -210,6 +231,7 @@ final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
         } while ($cursor !== '0');
 
         $this->decodedCache = [];
+        $this->validatedMetadata = [];
     }
 
     private function encodePayload(ProviderMetadata $metadata, int $expiry): string

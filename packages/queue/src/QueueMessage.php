@@ -11,6 +11,7 @@ final readonly class QueueMessage
 {
     /**
      * @param array<string, mixed> $payload
+     * @param array<string, string> $metadata
      */
     public function __construct(
         public string $id,
@@ -24,6 +25,7 @@ final readonly class QueueMessage
         public ?float $timeout = null,
         public ?string $uniqueId = null,
         public ?string $reservationToken = null,
+        public array $metadata = [],
     ) {
         if (trim($this->id) === '') {
             throw new InvalidArgumentException('Queue message id must not be empty');
@@ -48,6 +50,21 @@ final readonly class QueueMessage
         if ($this->timeout !== null && (!is_finite($this->timeout) || $this->timeout <= 0.0)) {
             throw new InvalidArgumentException('Queue message timeout must be a positive finite number');
         }
+
+        if ($this->uniqueId !== null && trim($this->uniqueId) === '') {
+            throw new InvalidArgumentException('Queue message uniqueId must not be empty');
+        }
+
+        foreach ($this->metadata as $key => $value) {
+            if (!self::isString($key) || $key === '' || !self::isString($value)) {
+                throw new InvalidArgumentException('Queue message metadata must map non-empty strings to strings');
+            }
+        }
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
     }
 
     public static function generateId(): string
@@ -78,6 +95,7 @@ final readonly class QueueMessage
             timeout: $this->timeout,
             uniqueId: $this->uniqueId,
             reservationToken: $this->reservationToken,
+            metadata: $this->metadata,
         );
     }
 
@@ -95,6 +113,7 @@ final readonly class QueueMessage
             timeout: $this->timeout,
             uniqueId: $this->uniqueId,
             reservationToken: $reservationToken,
+            metadata: $this->metadata,
         );
     }
 
@@ -112,6 +131,7 @@ final readonly class QueueMessage
             timeout: $this->timeout,
             uniqueId: $this->uniqueId,
             reservationToken: $this->reservationToken,
+            metadata: $this->metadata,
         );
     }
 
@@ -129,6 +149,28 @@ final readonly class QueueMessage
             timeout: $this->timeout,
             uniqueId: $this->uniqueId,
             reservationToken: $this->reservationToken,
+            metadata: $this->metadata,
+        );
+    }
+
+    /**
+     * @param array<string, string> $metadata
+     */
+    public function withMetadata(array $metadata): self
+    {
+        return new self(
+            id: $this->id,
+            queue: $this->queue,
+            jobClass: $this->jobClass,
+            payload: $this->payload,
+            attempts: $this->attempts,
+            maxAttempts: $this->maxAttempts,
+            availableAt: $this->availableAt,
+            createdAt: $this->createdAt,
+            timeout: $this->timeout,
+            uniqueId: $this->uniqueId,
+            reservationToken: $this->reservationToken,
+            metadata: $metadata,
         );
     }
 
@@ -149,6 +191,7 @@ final readonly class QueueMessage
             'timeout' => $this->timeout,
             'uniqueId' => $this->uniqueId,
             'reservationToken' => $this->reservationToken,
+            'metadata' => $this->metadata,
         ];
     }
 
@@ -186,6 +229,22 @@ final readonly class QueueMessage
             $reservationToken = null;
         }
 
+        $metadata = $data['metadata'] ?? [];
+
+        if (!is_array($metadata)) {
+            throw new InvalidQueueMessageException('Queue message metadata must be an object');
+        }
+
+        $normalizedMetadata = [];
+
+        foreach ($metadata as $metaKey => $metaValue) {
+            if (!is_string($metaKey) || $metaKey === '' || !is_string($metaValue)) {
+                throw new InvalidQueueMessageException('Queue message metadata must map non-empty strings to strings');
+            }
+
+            $normalizedMetadata[$metaKey] = $metaValue;
+        }
+
         return new self(
             id: self::requireString($data, 'id'),
             queue: self::requireString($data, 'queue'),
@@ -198,6 +257,7 @@ final readonly class QueueMessage
             timeout: $timeout === null ? null : (float) $timeout,
             uniqueId: $uniqueId,
             reservationToken: $reservationToken,
+            metadata: $normalizedMetadata,
         );
     }
 

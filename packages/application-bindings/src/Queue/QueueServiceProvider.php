@@ -112,7 +112,7 @@ final class QueueServiceProvider implements ServiceProviderInterface
             !$container->isRegistered(HandlerRegistry::class)
             && !$container->isRegistered(JobHandlerResolverInterface::class)
         ) {
-            $container->singleton(HandlerRegistry::class, static fn (): HandlerRegistry => new HandlerRegistry(true));
+            $container->singleton(HandlerRegistry::class, static fn (): HandlerRegistry => new HandlerRegistry());
         }
 
         if (!$container->isRegistered(JobHandlerResolverInterface::class)) {

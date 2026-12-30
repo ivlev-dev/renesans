@@ -1,10 +1,10 @@
 # OAuth 2.0 и OpenID Connect
 
-Пакеты: [`renesans/oauth2-server`](../../packages/oauth2-server/README.md),
-[`renesans/oauth2-client`](../../packages/oauth2-client/README.md),
-[`renesans/oidc`](../../packages/oidc/README.md),
-[`renesans/jwt`](../../packages/jwt/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md) и SQL-адаптеры
+Пакеты: [`renesans/oauth2-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-server/README.md),
+[`renesans/oauth2-client`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-client/README.md),
+[`renesans/oidc`](https://github.com/ivlev-dev/renesans/blob/main/packages/oidc/README.md),
+[`renesans/jwt`](https://github.com/ivlev-dev/renesans/blob/main/packages/jwt/README.md),
+[`renesans/auth-storage`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md) и SQL-адаптеры
 `renesans/auth-storage-oauth2-server`, `-oauth2-client`, `-oidc`.
 
 ## OAuth2 server
@@ -97,13 +97,19 @@ $authEndpoint = AuthorizationEndpoint::withDecision(
   коды, точное сравнение `redirect_uri`;
 - `refresh_token` с атомарной ротацией через `RefreshTokenStoreInterface::consumeByHash()` и
   отзывом всего семейства при повторном или конкурентном использовании;
-- `client_credentials` только для confidential-клиентов;
+- `client_credentials` только для confidential-клиентов; при отсутствии `scope` выдаётся
+  пересечение `defaultScopes` (по умолчанию `[]` — least privilege) со scopes клиента;
 - `RevocationEndpoint` (RFC 7009) и `IntrospectionEndpoint` (RFC 7662, deny-by-default:
   интроспекция разрешена только `client_id` из явного allowlist `introspectionClients`; если
-  опция `null` или пуста — `403 unauthorized_client`);
+  опция `null` или пуста — `403 unauthorized_client`; по умолчанию видны только собственные
+  токены клиента, чужие требуют явный `introspectionAllowCrossClient: true`);
 - `BearerTokenMiddleware` с проверкой scopes, `401`/`403` и `WWW-Authenticate`;
 - опциональные JWT access-токены через `jwtManager`/`jwtAlgorithm` в `ServerOptions`;
-- discovery-документ RFC 8414 (`metadata()`/`ServerMetadata`).
+- discovery-документ RFC 8414 (`metadata()`/`ServerMetadata`);
+- device verification требует `csrf_token` для cookie-сессий (same-origin `Origin`/`Referer`),
+  PAR и device endpoints имеют rate-limit 60/60с по умолчанию; `requestObjectLeeway` по умолчанию
+  `0`; JARM-ответы требуют `typ`; секреты клиентов хешируются Argon2id (legacy sha256 читается),
+  `tokenEndpointAuthMethod` валидируется; отзыв refresh-токена отзывает всё семейство.
 
 В хранилище сохраняются только SHA-256 хеши кодов/токенов и `secretHash` клиентов. Production-хранилища:
 `RedisClientStore`, `RedisAuthorizationCodeStore`, `RedisAccessTokenStore`, `RedisRefreshTokenStore`
@@ -167,7 +173,11 @@ $response = $client->sendAuthorizedRequest(new Request('GET', 'https://api.examp
 `code_challenge`, state и сохраняет их для одноразового `consume()`. `sendAuthorizedRequest()`
 подставляет Bearer-токен, обновляет истёкший токен с учётом `leeway` и при `401` делает одно
 обновление и один повтор запроса. Для production доступны `RedisAuthorizationStateStore` и
-`RedisTokenStore`, а также SQL-реализации.
+`RedisTokenStore`, а также SQL-реализации. Endpoint'ы клиента требуют HTTPS (`http://` только
+loopback с явным `allowInsecureHttp: true`), PSR-18 клиент должен быть non-redirecting и
+address-filtering (иначе dev opt-in `allowUnsafeRedirectingClient: true`), ответы `3xx` запрещены;
+`RedisTokenStore` по умолчанию хранит refresh-токен с TTL 30 дней, Redis state/token stores
+поддерживают `encryptionKey` (fail-closed без ключа или явный `allowPlaintext: true`).
 
 ## OIDC relying party
 
@@ -204,7 +214,9 @@ $logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state
 
 `OidcClient` самостоятельно выполняет discovery (`${issuer}/.well-known/openid-configuration`) с
 кешем, генерирует `state`/`nonce`/PKCE, проверяет ID Token по JWKS (подпись, `iss`, `aud`/`azp`,
-`exp`/`iat`/`nbf`, `nonce`, `at_hash`/`c_hash`, `max_age`), загружает UserInfo и строит end-session
+`exp`/`iat`/`nbf`, `nonce`, `at_hash`/`c_hash`, `max_age`), загружает UserInfo (требует `sub` и
+его совпадение с `sub` ID Token/ожидаемым subject; отсутствие/несовпадение — `UserInfoException`
+вместо молчаливого принятия ответа) и строит end-session
 URL. При неизвестном `kid` выполняется одно принудительное обновление JWKS, после чего повторные
 force-refresh ограничиваются cooldown-интервалом `refreshCooldownSeconds` (по умолчанию 30 с):
 в пределах окна возвращается закешированный набор, а токен с неизвестным `kid` отклоняется
@@ -388,6 +400,6 @@ SQL-адаптеры разнесены по пакетам `renesans/auth-stora
 JSON (v1) при настроенных callbacks, а следующий `save()` перезаписывает запись в v2 (перестановка
 строки, неверный ключ или отсутствие `decrypt` дают `OAuth2ClientException` fail-closed).
 
-См. также [`packages/oidc/README.md`](../../packages/oidc/README.md),
-[`packages/oauth2-server/README.md`](../../packages/oauth2-server/README.md),
-[`packages/oauth2-client/README.md`](../../packages/oauth2-client/README.md).
+См. также [`packages/oidc/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/oidc/README.md),
+[`packages/oauth2-server/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-server/README.md),
+[`packages/oauth2-client/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-client/README.md).

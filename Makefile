@@ -7,7 +7,7 @@ ARGS ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help up down build php logs ps composer test test-skeleton analyse deps-check lint cs cs-fix docs-api bench-build bench-up bench-down bench-deps bench bench-quick bench-servers bench-servers-quick bench-http-client bench-http-client-quick bench-http2-client bench-http2-client-quick bench-http2 bench-http2-quick bench-http-features bench-http-features-quick bench-packages bench-packages-quick
+.PHONY: help up down build php logs ps composer test test-skeleton analyse deps-check hygiene size-check lint cs cs-fix docs-api bench-build bench-up bench-down bench-deps bench bench-quick bench-servers bench-servers-quick bench-http-client bench-http-client-quick bench-http2-client bench-http2-client-quick bench-http2 bench-http2-quick bench-http-features bench-http-features-quick bench-packages bench-packages-quick
 
 help:
 	@echo "Доступные цели:"
@@ -21,7 +21,9 @@ help:
 	@echo "  test        Запустить PHPUnit (ARGS='--filter=...')"
 	@echo "  test-skeleton Запустить PHPUnit для skeleton"
 	@echo "  analyse     Запустить PHPStan (ARGS='packages/...')"
-	@echo "  deps-check  Проверить зависимости пакетов (require, расширения, циклы, слои)"
+	@echo "  deps-check  Проверить зависимости пакетов (src/tests, require-dev, расширения, циклы, слои)"
+	@echo "  hygiene     Проверить гигиену кода (catch/@/eval/unserialize)"
+	@echo "  size-check  Проверить размеры пакетов (файлы/LOC/типы, baseline-лимиты)"
 	@echo "  lint        Проверить синтаксис всех PHP-файлов (php -l)"
 	@echo "  cs          Проверить стиль кода (php-cs-fixer, dry-run)"
 	@echo "  cs-fix      Автоформатировать стиль кода (php-cs-fixer)"
@@ -75,6 +77,12 @@ analyse:
 
 deps-check:
 	$(DC) exec php php scripts/check-package-dependencies.php
+
+hygiene:
+	$(DC) exec php php scripts/check-code-hygiene.php
+
+size-check:
+	$(DC) exec php php scripts/check-package-size.php
 
 test-skeleton:
 	@$(DC) exec php test -x vendor/bin/phpunit || (echo "PHPUnit не установлен. Выполните: make composer ARGS='install'" && exit 1)

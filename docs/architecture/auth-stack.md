@@ -1,26 +1,26 @@
 # Архитектура auth-стека
 
-Пакеты: [`renesans/auth`](../../packages/auth/README.md),
-[`renesans/auth-contracts`](../../packages/auth-contracts/README.md) (общие контракты
-`Renesans\Auth\Contracts\*`), [`renesans/auth-rbac`](../../packages/auth-rbac/README.md)
+Пакеты: [`renesans/auth`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth/README.md),
+[`renesans/auth-contracts`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-contracts/README.md) (общие контракты
+`Renesans\Auth\Contracts\*`), [`renesans/auth-rbac`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-rbac/README.md)
 (`Renesans\Auth\Rbac\*`: `Gate`, RBAC, `RbacSchema`),
-[`renesans/auth-audit`](../../packages/auth-audit/README.md),
-[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро схемы) и адаптеры
+[`renesans/auth-audit`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-audit/README.md),
+[`renesans/auth-passkeys`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-passkeys/README.md),
+[`renesans/auth-storage`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md) (ядро схемы) и адаптеры
 `renesans/auth-storage-auth`, `-oauth2-server`, `-oauth2-client`, `-oidc`, `-webauthn`,
 `-two-factor`, `-rate-limit`,
-[`renesans/password`](../../packages/password/README.md),
-[`renesans/jwt`](../../packages/jwt/README.md),
-[`renesans/cookie`](../../packages/cookie/README.md),
-[`renesans/session`](../../packages/session/README.md),
-[`renesans/csrf`](../../packages/csrf/README.md),
-[`renesans/rate-limit`](../../packages/rate-limit/README.md),
-[`renesans/two-factor`](../../packages/two-factor/README.md),
-[`renesans/webauthn`](../../packages/webauthn/README.md),
-[`renesans/oauth2-server`](../../packages/oauth2-server/README.md),
-[`renesans/oauth2-client`](../../packages/oauth2-client/README.md),
-[`renesans/oidc`](../../packages/oidc/README.md),
-[`renesans/security`](../../packages/security/README.md).
+[`renesans/password`](https://github.com/ivlev-dev/renesans/blob/main/packages/password/README.md),
+[`renesans/jwt`](https://github.com/ivlev-dev/renesans/blob/main/packages/jwt/README.md),
+[`renesans/cookie`](https://github.com/ivlev-dev/renesans/blob/main/packages/cookie/README.md),
+[`renesans/session`](https://github.com/ivlev-dev/renesans/blob/main/packages/session/README.md),
+[`renesans/csrf`](https://github.com/ivlev-dev/renesans/blob/main/packages/csrf/README.md),
+[`renesans/rate-limit`](https://github.com/ivlev-dev/renesans/blob/main/packages/rate-limit/README.md),
+[`renesans/two-factor`](https://github.com/ivlev-dev/renesans/blob/main/packages/two-factor/README.md),
+[`renesans/webauthn`](https://github.com/ivlev-dev/renesans/blob/main/packages/webauthn/README.md),
+[`renesans/oauth2-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-server/README.md),
+[`renesans/oauth2-client`](https://github.com/ivlev-dev/renesans/blob/main/packages/oauth2-client/README.md),
+[`renesans/oidc`](https://github.com/ivlev-dev/renesans/blob/main/packages/oidc/README.md),
+[`renesans/security`](https://github.com/ivlev-dev/renesans/blob/main/packages/security/README.md).
 
 ## Компоненты
 
@@ -311,8 +311,9 @@ Production-хранилища реализуют те же интерфейсы,
 при установленном адаптере). Device/PAR/DPoP replay-хранилища реализованы в Redis и in-memory
 вариантах. Схема создаётся идемпотентно через `AuthSchema::create($connection)` (с опциональным
 префиксом таблиц), включает таблицу `auth_remember_token_consumed` и может использоваться в
-миграции `renesans/migrations`; для существующих БД с прежней схемой перезапустите миграцию/
-`AuthSchema` (идемпотентно добавит новую таблицу).
+миграции `renesans/migrations`; для существующих БД с прежней схемой выполните `AuthSchema::upgrade()`
+(идемпотентно создаст отсутствующие таблицы/колонки/индексы, дубли `user_id` по умолчанию
+сохраняются с warning, явная дедупликация — `deduplicateUniqueIndexes: true`).
 
 ## Production-расширения auth-стека
 

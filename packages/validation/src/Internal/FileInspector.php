@@ -10,6 +10,8 @@ use Throwable;
 
 final class FileInspector
 {
+    private static ?\finfo $finfo = null;
+
     /** @var list<string> */
     private const IMAGE_EXTENSIONS = [
         'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'tif', 'tiff', 'avif', 'heic', 'heif', 'ico',
@@ -172,13 +174,10 @@ final class FileInspector
             }
 
             if ($mime === null) {
-                $mime = self::MIME_BY_EXTENSION[$extension ?? ''] ?? null;
-            }
-
-            if ($mime === null) {
-                $clientMediaType = $file->getClientMediaType();
-                if ($clientMediaType !== null && $clientMediaType !== '') {
-                    $mime = strtolower(trim($clientMediaType));
+                if ($sample === null || $sample === '') {
+                    $mime = 'application/octet-stream';
+                } else {
+                    $mime = self::MIME_BY_EXTENSION[$extension ?? ''] ?? 'application/octet-stream';
                 }
             }
         }
@@ -259,34 +258,35 @@ final class FileInspector
         return $extension === '' ? null : strtolower($extension);
     }
 
+    private static function finfo(): ?\finfo
+    {
+        if (!class_exists(\finfo::class)) {
+            return null;
+        }
+
+        return self::$finfo ??= new \finfo(FILEINFO_MIME_TYPE);
+    }
+
     private static function detectMimeFromBuffer(string $buffer): ?string
     {
-        if (!function_exists('finfo_open')) {
+        $finfo = self::finfo();
+        if ($finfo === null) {
             return null;
         }
 
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        if ($finfo === false) {
-            return null;
-        }
-
-        $detected = finfo_buffer($finfo, $buffer);
+        $detected = $finfo->buffer($buffer);
 
         return is_string($detected) && $detected !== '' ? strtolower($detected) : null;
     }
 
     private static function detectMimeFromFile(string $path): ?string
     {
-        if (!function_exists('finfo_open')) {
+        $finfo = self::finfo();
+        if ($finfo === null) {
             return null;
         }
 
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        if ($finfo === false) {
-            return null;
-        }
-
-        $detected = finfo_file($finfo, $path);
+        $detected = $finfo->file($path);
 
         return is_string($detected) && $detected !== '' ? strtolower($detected) : null;
     }

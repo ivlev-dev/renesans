@@ -29,6 +29,7 @@ use Renesans\OAuth2\Server\Store\InMemoryDeviceCodeStore;
 use Renesans\OAuth2\Server\Store\InMemoryPushedAuthorizationRequestStore;
 use Renesans\OAuth2\Server\Store\PushedAuthorizationRequestStoreInterface;
 use Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface;
+use Renesans\OAuth2\Server\Security\RateLimiterInterface;
 use Renesans\OAuth2\Server\Support\ServerMetadata;
 use Renesans\OAuth2\Server\Token\TokenService;
 
@@ -155,12 +156,13 @@ final class OAuth2Server
         );
     }
 
-    public function pushedAuthorizationEndpoint(): PushedAuthorizationEndpoint
+    public function pushedAuthorizationEndpoint(?RateLimiterInterface $rateLimiter = null): PushedAuthorizationEndpoint
     {
         return new PushedAuthorizationEndpoint(
             $this->clients,
             $this->pushedAuthorizationRequests,
             $this->options,
+            $rateLimiter,
         );
     }
 
@@ -169,21 +171,30 @@ final class OAuth2Server
         return new DeviceAuthorizationService($this->deviceCodes, $this->options);
     }
 
-    public function deviceAuthorizationEndpoint(): DeviceAuthorizationEndpoint
+    public function deviceAuthorizationEndpoint(?RateLimiterInterface $rateLimiter = null): DeviceAuthorizationEndpoint
     {
         return new DeviceAuthorizationEndpoint(
             $this->clients,
             $this->deviceCodes,
             $this->options,
+            null,
+            $rateLimiter,
         );
     }
 
-    public function deviceVerificationEndpoint(?DeviceUserCodeRateLimiterInterface $rateLimiter = null): DeviceVerificationEndpoint
-    {
+    public function deviceVerificationEndpoint(
+        ?DeviceUserCodeRateLimiterInterface $rateLimiter = null,
+        ?\Closure $csrfValidator = null,
+        ?string $csrfSecret = null,
+        bool $allowOriginlessBrowserRequests = false,
+    ): DeviceVerificationEndpoint {
         return new DeviceVerificationEndpoint(
             $this->deviceCodes,
             $this->options,
             $rateLimiter,
+            $csrfValidator,
+            $csrfSecret,
+            $allowOriginlessBrowserRequests,
         );
     }
 
@@ -233,6 +244,7 @@ final class OAuth2Server
      * @param list<string>|null $grantTypes
      * @param list<string>|null $responseModes
      * @param list<string>|null $authorizationSigningAlgValues
+     * @param list<string>|null $codeChallengeMethods
      */
     public function metadata(
         string $issuer,
@@ -249,7 +261,27 @@ final class OAuth2Server
         ?array $responseModes = null,
         bool $requirePushedAuthorizationRequests = false,
         ?array $authorizationSigningAlgValues = null,
+        ?array $codeChallengeMethods = null,
+        ?bool $requestParameterSupported = null,
+        ?bool $requestUriParameterSupported = null,
     ): ServerMetadata {
+        $jarmConfigured = $this->options->authorizationResponseJwtManager !== null;
+        $signingAlgorithms = $authorizationSigningAlgValues;
+
+        if ($signingAlgorithms === null) {
+            $signingAlgorithms = $jarmConfigured
+                ? [$this->options->authorizationResponseSigningAlgorithm ?? 'RS256']
+                : [];
+        }
+
+        $resolvedResponseModes = $responseModes;
+
+        if ($resolvedResponseModes === null) {
+            $resolvedResponseModes = $signingAlgorithms === []
+                ? ['query', 'fragment', 'form_post']
+                : ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt', 'form_post.jwt', 'jwt'];
+        }
+
         return new ServerMetadata(
             issuer: $issuer,
             authorizationEndpoint: $authorizationEndpoint,
@@ -267,8 +299,11 @@ final class OAuth2Server
                 'client_credentials',
                 'urn:ietf:params:oauth:grant-type:device_code',
             ],
-            responseModes: $responseModes ?? ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt', 'form_post.jwt', 'jwt'],
-            authorizationSigningAlgValues: $authorizationSigningAlgValues ?? [],
+            codeChallengeMethods: $codeChallengeMethods ?? ($this->options->allowPlainPkce ? ['S256', 'plain'] : ['S256']),
+            responseModes: $resolvedResponseModes,
+            requestParameterSupported: $requestParameterSupported ?? false,
+            requestUriParameterSupported: $requestUriParameterSupported ?? ($pushedAuthorizationEndpoint !== null),
+            authorizationSigningAlgValues: $signingAlgorithms,
             requirePushedAuthorizationRequests: $requirePushedAuthorizationRequests || $this->options->requirePushedAuthorizationRequests,
         );
     }

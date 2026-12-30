@@ -12,11 +12,15 @@ Namespace: `Renesans\Security`. Публичных типов: 22.
 
 **Cases / Constants**
 
+- `public const string HEADER_FORWARDED = 'forwarded'`
+- `public const string HEADER_STRICT = 'strict'`
+- `public const string HEADER_X_FORWARDED = 'x-forwarded'`
+- `public const string HEADER_X_REAL_IP = 'x-real-ip'`
 - `public const string UNKNOWN = 'unknown'`
 
 **Methods**
 
-- `public function __construct(Renesans\Security\TrustedProxies|array $trustedProxies = [])`
+- `public function __construct(Renesans\Security\TrustedProxies|array $trustedProxies = [], string $headerMode = self::HEADER_STRICT)`
 - `public function clientIp(Psr\Http\Message\ServerRequestInterface $request): string`
 - `public function host(Psr\Http\Message\ServerRequestInterface $request): string`
 - `public function isSecure(Psr\Http\Message\ServerRequestInterface $request): bool`

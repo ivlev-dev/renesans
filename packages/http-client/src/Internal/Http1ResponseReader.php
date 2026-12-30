@@ -157,10 +157,16 @@ final class Http1ResponseReader
             throw new ProtocolException('Invalid HTTP status code');
         }
 
+        $reason = $length > 13 ? substr($statusLine, 13) : '';
+
+        if (!HeaderValidator::isValidValue($reason)) {
+            throw new ProtocolException('Invalid HTTP reason phrase');
+        }
+
         return [
             'version' => $version,
             'status' => $status,
-            'reason' => $length > 13 ? substr($statusLine, 13) : '',
+            'reason' => $reason,
         ];
     }
 
@@ -220,6 +226,11 @@ final class Http1ResponseReader
             }
 
             $value = trim(substr($line, $colon + 1), " \t");
+
+            if (!HeaderValidator::isValidValue($value)) {
+                throw new ProtocolException('Invalid response header value');
+            }
+
             $lower = strtolower($name);
 
             if (isset($index[$lower])) {

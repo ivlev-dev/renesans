@@ -111,6 +111,10 @@ final class DatabaseRateLimitStore extends AbstractDatabaseStore implements Rate
                     if ($state === null) {
                         $computed = $this->compute($rule, $key, $now, null, true);
 
+                        if (!$computed['result']->isAllowed()) {
+                            return $computed['result'];
+                        }
+
                         try {
                             $this->insertState($storageHash, $rule, $computed['state']);
 
@@ -121,6 +125,11 @@ final class DatabaseRateLimitStore extends AbstractDatabaseStore implements Rate
                     }
 
                     $computed = $this->compute($rule, $key, $now, $state, true);
+
+                    if (!$computed['result']->isAllowed()) {
+                        return $computed['result'];
+                    }
+
                     $updated = $this->updateState(
                         $storageHash,
                         $rule,

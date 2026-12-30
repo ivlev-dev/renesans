@@ -6,7 +6,6 @@ namespace Renesans\Http\Client\Internal\Http2;
 
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
-use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Future;
@@ -19,6 +18,7 @@ use Renesans\Http\Client\Internal\Origin;
 use Renesans\Http\Client\Internal\ProtocolException;
 use Renesans\Http\Client\Internal\RequestBody;
 use Renesans\Http\Client\Internal\ResponseDecoder;
+use Renesans\Http\Client\Internal\TimeoutManager;
 use Renesans\Http\Client\Internal\TransportException;
 use Renesans\Http\Message\Request;
 use Renesans\Http\Message\Response;
@@ -30,13 +30,12 @@ use Renesans\Http2\Connection\FrameValidator;
 use Renesans\Http2\Connection\HeaderBlock;
 use Renesans\Http2\Connection\HeaderBlockAssembler;
 use Renesans\Http2\Connection\HeaderBlockType;
-use Renesans\Http2\Connection\HeaderValidator;
-use Renesans\Http2\Connection\HpackBlockScanner;
 use Renesans\Http2\Connection\Role;
 use Renesans\Http2\Connection\SettingsState;
 use Renesans\Http2\Connection\StreamRegistry;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Exception\CompressionException;
+use Renesans\Http2\Exception\HeaderListLimitException;
 use Renesans\Http2\Exception\Http2Exception;
 use Renesans\Http2\Flags;
 use Renesans\Http2\Frame;
@@ -64,6 +63,8 @@ final class Http2Connection
     private const int MAX_PUSH_BODY_BYTES = 1048576;
 
     private const int MAX_TOTAL_PUSH_BUFFER_BYTES = 4194304;
+
+    private const float DEFAULT_STREAM_SLOT_TIMEOUT = 30.0;
 
     private readonly HpackEncoder $encoder;
 
@@ -93,6 +94,11 @@ final class Http2Connection
     /** @var array<int, Deferred<mixed>> */
     private array $slotWaiters = [];
 
+    /** @var list<array{request: RequestInterface, status: int, headers: array<string, list<string>>, body: string, noBody: bool}> */
+    private array $pushQueue = [];
+
+    private bool $pushDispatchScheduled = false;
+
     private bool $closed = false;
 
     private bool $goawayReceived = false;
@@ -103,6 +109,8 @@ final class Http2Connection
 
     private bool $initialSettingsReceived = false;
 
+    private readonly TimeoutManager $timeouts;
+
     /**
      * @param (callable(RequestInterface, ResponseInterface): void)|null $pushHandler
      */
@@ -112,7 +120,9 @@ final class Http2Connection
         private readonly EventLoop $loop,
         ?callable $pushHandler = null,
         private readonly ?Origin $origin = null,
+        ?TimeoutManager $timeouts = null,
     ) {
+        $this->timeouts = $timeouts ?? new TimeoutManager($loop);
         $this->encoder = new HpackEncoder(4096);
         $this->decoder = new HpackDecoder(4096);
         $localSettings = self::createLocalSettings($options);
@@ -147,7 +157,7 @@ final class Http2Connection
         return new Settings(
             headerTableSize: 4096,
             enablePush: $options->http2Push,
-            maxConcurrentStreams: 0,
+            maxConcurrentStreams: $options->http2Push ? self::MAX_CONCURRENT_PUSH_STREAMS : 0,
             initialWindowSize: self::LOCAL_INITIAL_WINDOW,
             maxFrameSize: self::LOCAL_MAX_FRAME_SIZE,
             maxHeaderListSize: $options->maxHeaderBytes,
@@ -383,10 +393,23 @@ final class Http2Connection
         return new TransportException($error->getMessage(), false, $error);
     }
 
-    public function sendRequest(RequestInterface $request, RequestBody $body, ?int $deadline): Http2Response
-    {
+    /**
+     * @param list<string> $suppressedHeaders
+     */
+    public function sendRequest(
+        RequestInterface $request,
+        RequestBody $body,
+        ?int $deadline,
+        array $suppressedHeaders = [],
+    ): Http2Response {
         $length = $body->getLength();
-        $headers = Http2RequestSerializer::build($request, $this->options, $length, $this->origin);
+        $headers = Http2RequestSerializer::build(
+            $request,
+            $this->options,
+            $length,
+            $this->origin,
+            $suppressedHeaders,
+        );
 
         $this->waitForStreamSlot($deadline);
 
@@ -505,35 +528,34 @@ final class Http2Connection
             return await($future);
         }
 
-        $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
-
-        if ($remaining <= 0) {
+        if ($deadline <= hrtime(true)) {
             throw new TransportException('Request timed out', true);
         }
 
-        $source = new CancellationSource();
-        $timer = $this->loop->delay($remaining, static function () use ($source): void {
-            if (!$source->isCancelled()) {
-                $source->cancel(new TransportException('Request timed out', true));
+        $deferred = $future->getDeferred();
+        $timeoutId = $this->timeouts->add($deadline, static function () use ($deferred): void {
+            if (!$deferred->isSettled()) {
+                $deferred->reject(new TransportException('Request timed out', true));
             }
         });
 
         try {
-            return await($future, $source->getToken());
+            return await($future);
         } finally {
-            $timer->cancel();
+            $this->timeouts->remove($timeoutId);
         }
     }
 
     private function waitForStreamSlot(?int $deadline): void
     {
+        $slotDeadline = $this->slotDeadline($deadline);
+
         while (
             !$this->closed
             && !$this->closedToNew
-            && $this->settingsState->peer()->maxConcurrentStreams > 0
-            && $this->streams->count() >= $this->settingsState->peer()->maxConcurrentStreams
+            && $this->streams->activeLocalCount() >= $this->settingsState->peer()->maxConcurrentStreams
         ) {
-            if ($deadline !== null && $deadline <= hrtime(true)) {
+            if ($slotDeadline <= hrtime(true)) {
                 throw new TransportException('Request timed out', true);
             }
 
@@ -541,7 +563,7 @@ final class Http2Connection
             $this->slotWaiters[] = $deferred;
 
             try {
-                $this->awaitFuture($deferred->getFuture(), $deadline);
+                $this->awaitFuture($deferred->getFuture(), $slotDeadline);
             } finally {
                 foreach ($this->slotWaiters as $index => $candidate) {
                     if ($candidate === $deferred) {
@@ -557,6 +579,19 @@ final class Http2Connection
         if ($this->closed || $this->connection->isClosed() || $this->closedToNew) {
             throw new TransportException('HTTP/2 connection is closed');
         }
+    }
+
+    private function slotDeadline(?int $deadline): int
+    {
+        if ($deadline !== null) {
+            return $deadline;
+        }
+
+        $timeout = $this->options->requestTimeout > 0.0
+            ? $this->options->requestTimeout
+            : self::DEFAULT_STREAM_SLOT_TIMEOUT;
+
+        return hrtime(true) + (int) ($timeout * 1_000_000_000);
     }
 
     private function notifySlotWaiters(): void
@@ -1118,15 +1153,24 @@ final class Http2Connection
             throw new ProtocolException('Conflicting HTTP/2 PUSH_PROMISE promised stream ID');
         }
 
-        HpackBlockScanner::validate($block, 512);
-
         try {
-            $decoded = $this->decoder->decode($block);
+            $decoded = $this->decoder->decode($block, 512);
+        } catch (HeaderListLimitException $error) {
+            throw ConnectionError::connection(
+                ErrorCode::ENHANCE_YOUR_CALM,
+                $error->countExceeded
+                    ? 'Header list exceeds maximum header count'
+                    : 'Header list exceeds maximum size',
+            );
         } catch (CompressionException $error) {
-            throw new ProtocolException('HTTP/2 HPACK decoding failed: ' . $error->getMessage(), 0, $error);
+            throw ConnectionError::connection(
+                ErrorCode::COMPRESSION_ERROR,
+                'HTTP/2 HPACK decoding failed: ' . $error->getMessage(),
+                $error,
+            );
         }
 
-        if (HeaderValidator::headerListSize($decoded) > $this->options->maxHeaderBytes) {
+        if ($this->decoder->getLastHeaderSize() > $this->options->maxHeaderBytes) {
             throw new ProtocolException('Pushed request header size limit exceeded');
         }
 
@@ -1234,12 +1278,21 @@ final class Http2Connection
 
     private function finishHeaderBlock(int $streamId, string $block, bool $endStream): void
     {
-        HpackBlockScanner::validate($block, 512);
-
         try {
-            $decoded = $this->decoder->decode($block);
+            $decoded = $this->decoder->decode($block, 512);
+        } catch (HeaderListLimitException $error) {
+            throw ConnectionError::connection(
+                ErrorCode::ENHANCE_YOUR_CALM,
+                $error->countExceeded
+                    ? 'Header list exceeds maximum header count'
+                    : 'Header list exceeds maximum size',
+            );
         } catch (CompressionException $error) {
-            throw new ProtocolException('HTTP/2 HPACK decoding failed: ' . $error->getMessage(), 0, $error);
+            throw ConnectionError::connection(
+                ErrorCode::COMPRESSION_ERROR,
+                'HTTP/2 HPACK decoding failed: ' . $error->getMessage(),
+                $error,
+            );
         }
 
         $stream = $this->getStream($streamId);
@@ -1248,7 +1301,7 @@ final class Http2Connection
             return;
         }
 
-        if (HeaderValidator::headerListSize($decoded) > $this->options->maxHeaderBytes) {
+        if ($this->decoder->getLastHeaderSize() > $this->options->maxHeaderBytes) {
             $this->failStream(
                 $stream,
                 new ProtocolException('Response header size limit exceeded'),
@@ -1269,6 +1322,16 @@ final class Http2Connection
 
             $status = $parsed['status'];
 
+            if ($status === 101) {
+                $this->failStream(
+                    $stream,
+                    new ProtocolException('HTTP/2 does not permit 101 Switching Protocols'),
+                    ErrorCode::PROTOCOL_ERROR,
+                );
+
+                return;
+            }
+
             if ($status >= 100 && $status < 200) {
                 if ($endStream) {
                     $this->failStream(
@@ -1288,7 +1351,11 @@ final class Http2Connection
             $stream->expectedContentLength = $parsed['contentLength'];
             $stream->noBody = strtoupper($stream->method) === 'HEAD' || $status === 204 || $status === 304;
 
-            if ($stream->expectedContentLength !== null && $stream->expectedContentLength > $this->options->maxResponseBytes) {
+            if (
+                !$stream->noBody
+                && $stream->expectedContentLength !== null
+                && $stream->expectedContentLength > $this->options->maxResponseBytes
+            ) {
                 $this->failStream(
                     $stream,
                     new ProtocolException('Response body size limit exceeded'),
@@ -1502,15 +1569,11 @@ final class Http2Connection
                 $stream->creditOnRead = false;
             }
 
-            try {
-                if ($remaining > 0) {
-                    $this->creditConnection($remaining);
-                }
-
-                $this->flushConnectionPending(false);
-            } catch (\Throwable) {
-                // Best-effort flow-control flush; peer may have closed the connection.
+            if ($remaining > 0) {
+                $this->creditConnection($remaining);
             }
+
+            $this->flushConnectionPending(false);
         }
 
         if ($stream->bodyWaiter !== null) {
@@ -1539,28 +1602,81 @@ final class Http2Connection
         $status = $stream->status;
         $headers = $stream->headers;
         $body = $stream->noBody ? '' : $stream->bodyBuffer;
+        $noBody = $stream->noBody;
         $this->removeActiveStream($stream);
 
         if ($request === null || $this->pushHandler === null) {
             return;
         }
 
-        if (!$stream->noBody && ResponseDecoder::shouldDecode($headers, $this->options)) {
-            try {
-                $decoded = ResponseDecoder::decode($headers, $body, $this->options);
-                $headers = $decoded['headers'];
-                $body = $decoded['body'];
-            } catch (ProtocolException) {
-                return;
+        $this->pushQueue[] = [
+            'request' => $request,
+            'status' => $status,
+            'headers' => $headers,
+            'body' => $body,
+            'noBody' => $noBody,
+        ];
+
+        if (!$this->pushDispatchScheduled) {
+            $this->pushDispatchScheduled = true;
+            Coroutine::createOn($this->loop, $this->drainPushQueue(...));
+        }
+    }
+
+    private function drainPushQueue(): void
+    {
+        try {
+            while ($this->pushQueue !== []) {
+                $item = array_shift($this->pushQueue);
+                $handler = $this->pushHandler;
+
+                if ($handler === null) {
+                    continue;
+                }
+
+                $headers = $item['headers'];
+                $body = $item['body'];
+
+                $codings = $item['noBody']
+                    ? null
+                    : ResponseDecoder::codingsForResponse(
+                        $headers,
+                        $this->options,
+                        $item['request']->getMethod(),
+                        $item['status'],
+                    );
+
+                if ($codings !== null) {
+                    try {
+                        $decoded = ResponseDecoder::decodeWithCodings($headers, $body, $this->options, $codings);
+                        $headers = $decoded['headers'];
+                        $body = $decoded['body'];
+                    } catch (ProtocolException $error) {
+                        $this->reportError('pushed response decompression failed', $error);
+
+                        continue;
+                    }
+                }
+
+                try {
+                    $handler($item['request'], new Response($item['status'], $headers, $body, '2.0'));
+                } catch (\Throwable $error) {
+                    $this->reportError('push handler failed', $error);
+                }
+            }
+        } finally {
+            $this->pushDispatchScheduled = false;
+
+            if ($this->pushQueue !== []) {
+                $this->pushDispatchScheduled = true;
+                Coroutine::createOn($this->loop, $this->drainPushQueue(...));
             }
         }
+    }
 
-        try {
-            $response = new Response($status, $headers, $body, '2.0');
-            ($this->pushHandler)($request, $response);
-        } catch (\Throwable) {
-            // Push callback failure must not abort connection processing.
-        }
+    private function reportError(string $context, \Throwable $error): void
+    {
+        \error_log(sprintf('HTTP/2 %s: %s: %s', $context, $error::class, $error->getMessage()));
     }
 
     private function creditConnection(int $amount, bool $force = false, ?int $deadline = null): void
@@ -1652,8 +1768,8 @@ final class Http2Connection
         if ($active) {
             try {
                 $this->flushConnectionPending(true);
-            } catch (\Throwable) {
-                // Best-effort flush after stream release; peer may have closed.
+            } catch (\Throwable $error) {
+                $this->reportError('stream cleanup flush failed', $error);
             }
         }
 
@@ -1758,13 +1874,13 @@ final class Http2Connection
                 $this->settingsState->peer()->maxFrameSize,
             );
             $this->connection->writeAll($data, hrtime(true) + 100_000_000);
-        } catch (\Throwable) {
-            // Best-effort RST_STREAM write; peer may have closed the connection.
+        } catch (\Throwable $error) {
+            $this->reportError('RST_STREAM write failed', $error);
         } finally {
             try {
                 $this->writeMutex->unlock();
-            } catch (\Throwable) {
-                // Best-effort unlock in finally; the connection is closing.
+            } catch (\Throwable $error) {
+                $this->reportError('write mutex unlock failed', $error);
             }
         }
     }
@@ -1789,13 +1905,13 @@ final class Http2Connection
             $frame = GoAway::encode(0, $errorCode, substr($message, 0, 256));
             $data = FrameCodec::encode($frame, $this->settingsState->peer()->maxFrameSize);
             $this->connection->writeAll($data, hrtime(true) + 100_000_000);
-        } catch (\Throwable) {
-            // Best-effort GOAWAY write; peer may have closed the connection.
+        } catch (\Throwable $error) {
+            $this->reportError('GOAWAY write failed', $error);
         } finally {
             try {
                 $this->writeMutex->unlock();
-            } catch (\Throwable) {
-                // Best-effort unlock in finally; the connection is closing.
+            } catch (\Throwable $error) {
+                $this->reportError('write mutex unlock failed', $error);
             }
         }
     }

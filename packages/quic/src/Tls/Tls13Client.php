@@ -59,6 +59,10 @@ final class Tls13Client
 
     private ?PacketKeys $earlyKeys = null;
 
+    private ?string $clientHpKey = null;
+
+    private ?string $serverHpKey = null;
+
     private readonly ?string $clientCertificateDer;
 
     private bool $complete = false;
@@ -139,17 +143,26 @@ final class Tls13Client
         }
 
         $extensions[] = Tls13Extensions::quicTransportParameters($this->quicTransportParameters);
+        $resumptionTicket = $this->resumptionTicket;
 
-        if ($this->resumptionTicket !== null) {
+        if ($resumptionTicket !== null && $resumptionTicket->isExpired()) {
+            $resumptionTicket = null;
+        }
+
+        if ($resumptionTicket !== null) {
             $extensions[] = Tls13Extensions::pskKeyExchangeModes();
 
-            if ($this->resumptionTicket->maxEarlyDataSize > 0) {
+            if ($resumptionTicket->maxEarlyDataSize > 0) {
                 $extensions[] = Tls13Extensions::earlyData();
                 $this->earlyDataOffered = true;
             }
 
             $zeroBinder = \str_repeat("\0", 32);
-            $extensions[] = PreSharedKey::clientExtension($this->resumptionTicket->ticket, $zeroBinder);
+            $extensions[] = PreSharedKey::clientExtension(
+                $resumptionTicket->ticket,
+                $zeroBinder,
+                $resumptionTicket->obfuscatedAge(),
+            );
             $placeholderHello = new ClientHello(
                 random: $random,
                 sessionId: $this->sessionId,
@@ -164,7 +177,7 @@ final class Tls13Client
             }
 
             $truncated = \substr($placeholderBytes, 0, $truncatedLength);
-            $earlySecret = Tls13KeySchedule::earlySecret($this->resumptionTicket->psk);
+            $earlySecret = Tls13KeySchedule::earlySecret($resumptionTicket->psk);
             $this->earlySecret = $earlySecret;
             $binder = Tls13KeySchedule::binderWithEarlySecret($earlySecret, $truncated);
             $finalBytes = $truncated
@@ -182,8 +195,8 @@ final class Tls13Client
 
         $this->transcript->update($message->encode());
 
-        if ($this->earlyDataOffered && $this->resumptionTicket !== null) {
-            $earlySecret = $this->earlySecret ?? Tls13KeySchedule::earlySecret($this->resumptionTicket->psk);
+        if ($this->earlyDataOffered && $resumptionTicket !== null) {
+            $earlySecret = $this->earlySecret ?? Tls13KeySchedule::earlySecret($resumptionTicket->psk);
             $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecretWithEarlySecret(
                 $earlySecret,
                 $this->transcript->hash(),
@@ -207,58 +220,79 @@ final class Tls13Client
 
         $outputs = [];
 
-        foreach ($this->buffer->push($cryptoData) as $message) {
-            if ($this->state === 'complete') {
-                if ($message->type === HandshakeType::KEY_UPDATE) {
-                    $this->processPeerKeyUpdate(KeyUpdate::fromMessage($message));
+        try {
+            $messages = $this->buffer->push($cryptoData);
+        } catch (\InvalidArgumentException|\ValueError $exception) {
+            throw new QuicException($exception->getMessage(), 0x132);
+        }
+
+        try {
+            foreach ($messages as $message) {
+                if ($this->state === 'complete') {
+                    if ($message->type === HandshakeType::KEY_UPDATE) {
+                        $this->processPeerKeyUpdate(KeyUpdate::fromMessage($message));
+
+                        continue;
+                    }
+
+                    if ($message->type === HandshakeType::NEW_SESSION_TICKET) {
+                        $this->processNewSessionTicket(NewSessionTicket::fromMessage($message));
+
+                        continue;
+                    }
+
+                    throw new QuicException('Unexpected TLS handshake message after completion');
+                }
+
+                if ($this->state === 'server_hello') {
+                    $this->handleServerHello($message);
 
                     continue;
                 }
 
-                if ($message->type === HandshakeType::NEW_SESSION_TICKET) {
-                    $this->processNewSessionTicket(NewSessionTicket::fromMessage($message));
+                if ($this->state === 'encrypted_extensions') {
+                    $this->handleEncryptedExtensions($message);
 
                     continue;
                 }
 
-                throw new QuicException('Unexpected TLS handshake message after completion');
-            }
+                if ($this->state === 'after_encrypted_extensions') {
+                    if ($message->type === HandshakeType::CERTIFICATE_REQUEST) {
+                        $this->handleCertificateRequest($message);
+                    } else {
+                        $this->handleCertificate($message);
+                    }
 
-            if ($this->state === 'server_hello') {
-                $this->handleServerHello($message);
-
-                continue;
-            }
-
-            if ($this->state === 'encrypted_extensions') {
-                $this->handleEncryptedExtensions($message);
-
-                continue;
-            }
-
-            if ($this->state === 'after_encrypted_extensions') {
-                if ($message->type === HandshakeType::CERTIFICATE_REQUEST) {
-                    $this->handleCertificateRequest($message);
-                } else {
-                    $this->handleCertificate($message);
+                    continue;
                 }
 
-                continue;
+                if ($this->state === 'resumed_after_encrypted_extensions') {
+                    if ($message->type === HandshakeType::CERTIFICATE_REQUEST) {
+                        $this->handleCertificateRequest($message);
+                        $this->state = 'finished';
+                    } else {
+                        $this->handleServerFinished($message, $outputs);
+                    }
+
+                    continue;
+                }
+
+                if ($this->state === 'certificate_verify') {
+                    $this->handleCertificateVerify($message);
+
+                    continue;
+                }
+
+                if ($this->state === 'finished') {
+                    $this->handleServerFinished($message, $outputs);
+
+                    continue;
+                }
+
+                throw new QuicException('Unexpected TLS client handshake state');
             }
-
-            if ($this->state === 'certificate_verify') {
-                $this->handleCertificateVerify($message);
-
-                continue;
-            }
-
-            if ($this->state === 'finished') {
-                $this->handleServerFinished($message, $outputs);
-
-                continue;
-            }
-
-            throw new QuicException('Unexpected TLS client handshake state');
+        } catch (\InvalidArgumentException|\ValueError $exception) {
+            throw new QuicException($exception->getMessage(), 0x132);
         }
 
         return $outputs;
@@ -286,6 +320,21 @@ final class Tls13Client
 
         $this->clientApplicationSecret = Tls13KeySchedule::nextTrafficSecret($this->clientApplicationSecret);
         $this->refreshApplicationSecrets();
+    }
+
+    public function nextPeerApplicationKeys(): ?PacketKeys
+    {
+        if ($this->serverApplicationSecret === null) {
+            return null;
+        }
+
+        $secret = Tls13KeySchedule::nextTrafficSecret($this->serverApplicationSecret);
+
+        if ($this->serverHpKey === null) {
+            return Tls13KeySchedule::packetKeys($secret);
+        }
+
+        return Tls13KeySchedule::updatedPacketKeys($secret, $this->serverHpKey);
     }
 
     public function consumeKeyUpdateRequest(): bool
@@ -319,11 +368,21 @@ final class Tls13Client
             return;
         }
 
+        if ($this->clientHpKey === null || $this->serverHpKey === null) {
+            $clientKeys = Tls13KeySchedule::packetKeys($clientSecret);
+            $serverKeys = Tls13KeySchedule::packetKeys($serverSecret);
+            $this->clientHpKey = $clientKeys->hpKey;
+            $this->serverHpKey = $serverKeys->hpKey;
+        } else {
+            $clientKeys = Tls13KeySchedule::updatedPacketKeys($clientSecret, $this->clientHpKey);
+            $serverKeys = Tls13KeySchedule::updatedPacketKeys($serverSecret, $this->serverHpKey);
+        }
+
         $this->applicationSecrets = new TrafficSecrets(
             $clientSecret,
             $serverSecret,
-            Tls13KeySchedule::packetKeys($clientSecret),
-            Tls13KeySchedule::packetKeys($serverSecret),
+            $clientKeys,
+            $serverKeys,
         );
     }
 
@@ -390,11 +449,15 @@ final class Tls13Client
         }
 
         $psk = Tls13KeySchedule::resumptionPsk($resumptionMasterSecret, $ticket->nonce);
+        $issuedAt = \time();
         $this->newResumptionTicket = new ClientResumptionTicket(
             $ticket->ticket,
             $psk,
             $ticket->maxEarlyDataSize(),
             $this->peerTransportParameters,
+            $ticket->ageAdd,
+            $issuedAt + $ticket->lifetime,
+            $issuedAt,
         );
     }
 
@@ -405,6 +468,14 @@ final class Tls13Client
         }
 
         $hello = ServerHello::fromMessage($message);
+
+        if ($hello->legacyVersion !== ServerHello::LEGACY_VERSION) {
+            throw new QuicException('ServerHello legacy version must be TLS 1.2');
+        }
+
+        if ($hello->compressionMethod !== 0) {
+            throw new QuicException('ServerHello compression method must be null');
+        }
 
         if ($hello->selectedVersion() !== ExtensionType::VERSION_TLS_1_3) {
             throw new QuicException('Server did not select TLS 1.3');
@@ -493,9 +564,9 @@ final class Tls13Client
             throw new QuicException('EncryptedExtensions has no quic_transport_parameters extension');
         }
 
-        $this->peerTransportParameters = TransportParameters::decode($serverTransportParameters);
+        $this->peerTransportParameters = TransportParameters::decode($serverTransportParameters, 'server');
         $this->transcript->update($message->encode());
-        $this->state = $this->resumed ? 'finished' : 'after_encrypted_extensions';
+        $this->state = $this->resumed ? 'resumed_after_encrypted_extensions' : 'after_encrypted_extensions';
     }
 
     private function handleCertificateRequest(HandshakeMessage $message): void

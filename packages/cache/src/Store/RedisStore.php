@@ -7,9 +7,13 @@ namespace Renesans\Cache\Store;
 use Renesans\Cache\Exception\CacheException;
 use Renesans\Cache\Exception\RedisStoreException;
 use Renesans\Cache\Internal\ValueSerializer;
+use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Future;
 use Renesans\Redis\RedisClient;
 
+use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
 final class RedisStore implements BatchStoreInterface, LockingStoreInterface
@@ -29,6 +33,13 @@ end
 return 0
 LUA;
 
+    private const RENEW_LOCK_SCRIPT = <<<'LUA'
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+LUA;
+
     private const MAX_SCAN_ITERATIONS = 1000000;
 
     private const MAX_CACHED_KEYS = 512;
@@ -37,10 +48,14 @@ LUA;
 
     private readonly string $prefix;
 
+    private readonly string $namespace;
+
     private readonly ValueSerializer $serializer;
 
     /** @var array<string, string> */
     private array $redisKeys = [];
+
+    private readonly int $lockTtlMs;
 
     /**
      * @param array<array-key, mixed> $allowedClasses
@@ -49,8 +64,19 @@ LUA;
         private readonly RedisClient $redis,
         string $prefix = 'renesans:cache:',
         array $allowedClasses = [],
+        int $lockTtlMs = self::LOCK_TTL_MS,
     ) {
+        if (trim($prefix) === '') {
+            throw new RedisStoreException('Redis cache prefix must not be empty');
+        }
+
+        if ($lockTtlMs < 10) {
+            throw new RedisStoreException('Redis cache lock TTL must be at least 10 milliseconds');
+        }
+
+        $this->lockTtlMs = $lockTtlMs;
         $this->prefix = $prefix;
+        $this->namespace = $prefix . 'store:' . substr(hash('sha256', $prefix), 0, 16) . ':';
 
         try {
             $this->serializer = new ValueSerializer($allowedClasses);
@@ -258,12 +284,12 @@ LUA;
         $redisKeys = [];
 
         foreach ($keys as $key) {
-            $redisKeys[] = $this->redisKey($key);
+            $redisKeys[$this->redisKey($key)] = true;
         }
 
-        $deleted = $this->deleteRedisKeys($redisKeys);
+        $this->deleteRedisKeys(array_keys($redisKeys));
 
-        return $deleted === count($keys);
+        return true;
     }
 
     public function clear(): bool
@@ -317,7 +343,7 @@ LUA;
         $deadline = microtime(true) + self::LOCK_WAIT_TIMEOUT_SECONDS;
 
         while (true) {
-            $result = $this->executeCommand('SET', $lockKey, $token, 'NX', 'PX', self::LOCK_TTL_MS);
+            $result = $this->executeCommand('SET', $lockKey, $token, 'NX', 'PX', $this->lockTtlMs);
 
             if ($result === 'OK' || $result === true) {
                 break;
@@ -334,9 +360,67 @@ LUA;
             }
         }
 
+        $cancellation = null;
+        $watchdog = null;
+
+        if (Coroutine::getCurrent() !== null) {
+            $cancellation = new CancellationSource();
+            $cancellationToken = $cancellation->getToken();
+            $interval = max(0.02, $this->lockTtlMs / 3000.0);
+            $lockTtlMs = $this->lockTtlMs;
+
+            $watchdog = async(function () use ($lockKey, $token, $interval, $lockTtlMs, $cancellationToken): void {
+                try {
+                    while (!$cancellationToken->isCancelled()) {
+                        delay($interval, $cancellationToken);
+                        $renewed = $this->executeCommand(
+                            'EVAL',
+                            self::RENEW_LOCK_SCRIPT,
+                            1,
+                            $lockKey,
+                            $token,
+                            $lockTtlMs,
+                        );
+
+                        if ((int) $renewed !== 1) {
+                            return;
+                        }
+                    }
+                } catch (\Throwable) {
+                    return;
+                }
+            });
+        }
+
         try {
             return $callback();
         } finally {
+            if ($cancellation !== null) {
+                try {
+                    $cancellation->cancel();
+                } catch (\Throwable $error) {
+                    \error_log(sprintf(
+                        'Redis cache lock watchdog cancellation failed: %s: %s',
+                        $error::class,
+                        $error->getMessage(),
+                    ));
+                }
+            }
+
+            if ($watchdog instanceof Future) {
+                try {
+                    $watchdog->await();
+                } catch (OperationCancelledException) {
+                    $watchdog = null;
+                } catch (\Throwable $error) {
+                    \error_log(sprintf(
+                        'Redis cache lock watchdog failed: %s: %s',
+                        $error::class,
+                        $error->getMessage(),
+                    ));
+                }
+            }
+
             $this->executeCommand('EVAL', self::RELEASE_LOCK_SCRIPT, 1, $lockKey, $token);
         }
     }
@@ -412,7 +496,7 @@ LUA;
             return $this->redisKeys[$key];
         }
 
-        $redisKey = $this->prefix . hash('sha256', $key);
+        $redisKey = $this->namespace . hash('sha256', $key);
 
         if (count($this->redisKeys) >= self::MAX_CACHED_KEYS) {
             unset($this->redisKeys[array_key_first($this->redisKeys)]);
@@ -428,7 +512,7 @@ LUA;
 
     private function globPattern(): string
     {
-        $escaped = strtr($this->prefix, [
+        $escaped = strtr($this->namespace, [
             '\\' => '\\\\',
             '*' => '\\*',
             '?' => '\\?',

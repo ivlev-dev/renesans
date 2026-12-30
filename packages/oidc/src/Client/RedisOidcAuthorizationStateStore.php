@@ -7,11 +7,20 @@ namespace Renesans\Oidc\Client;
 use Closure;
 use InvalidArgumentException;
 use JsonException;
+use Renesans\OAuth2\Client\SensitivePayloadCipher;
 use Renesans\Redis\RedisClient;
 use Throwable;
 
-final class RedisOidcAuthorizationStateStore implements OidcAuthorizationStateStoreInterface
+final class RedisOidcAuthorizationStateStore implements PeekableOidcAuthorizationStateStoreInterface
 {
+    private const string CONSUME_SCRIPT = <<<'LUA'
+local value = redis.call('GET', KEYS[1])
+if value then
+    redis.call('DEL', KEYS[1])
+end
+return value
+LUA;
+
     private const int SCAN_COUNT = 200;
 
     private const int MAX_SCAN_ITERATIONS = 1000000;
@@ -19,11 +28,15 @@ final class RedisOidcAuthorizationStateStore implements OidcAuthorizationStateSt
     private const int CLEANUP_BATCH = 200;
 
     /**
-     * @var \WeakMap<OidcAuthorizationState, string>|null
+     * @var \WeakMap<OidcAuthorizationState, array<string, string>>|null
      */
     private static ?\WeakMap $payloadCache = null;
 
     private readonly string $prefix;
+
+    private readonly ?string $encryptionKey;
+
+    private readonly string $cacheTag;
 
     /**
      * @var Closure(): int
@@ -37,12 +50,17 @@ final class RedisOidcAuthorizationStateStore implements OidcAuthorizationStateSt
         private readonly RedisClient $redis,
         string $prefix = 'renesans:oidc:state:',
         ?Closure $clock = null,
+        ?string $encryptionKey = null,
+        bool $allowPlaintext = false,
     ) {
         if (trim($prefix) === '') {
             throw new InvalidArgumentException('Redis state prefix must not be empty');
         }
 
+        SensitivePayloadCipher::validateConfiguration($encryptionKey, $allowPlaintext, 'RedisOidcAuthorizationStateStore');
         $this->prefix = $prefix;
+        $this->encryptionKey = $encryptionKey;
+        $this->cacheTag = $encryptionKey === null ? '' : hash('sha256', $encryptionKey);
         $this->clock = $clock ?? static fn (): int => time();
     }
 
@@ -61,10 +79,30 @@ final class RedisOidcAuthorizationStateStore implements OidcAuthorizationStateSt
         $this->redis->setex($key, $remaining, $this->encodePayload($state));
     }
 
+    public function peek(string $state, ?int $now = null): ?OidcAuthorizationState
+    {
+        $key = $this->redisKey($state);
+        $raw = $this->redis->get($key);
+
+        if (!is_string($raw)) {
+            return null;
+        }
+
+        $stored = $this->decode($raw);
+
+        if ($stored === null || $stored->isExpired($now)) {
+            $this->redis->del($key);
+
+            return null;
+        }
+
+        return $stored;
+    }
+
     public function consume(string $state, ?int $now = null): ?OidcAuthorizationState
     {
         $key = $this->redisKey($state);
-        $raw = $this->redis->command('GETDEL', $key);
+        $raw = $this->redis->eval(self::CONSUME_SCRIPT, [$key], []);
 
         if (!is_string($raw)) {
             return null;
@@ -187,12 +225,14 @@ final class RedisOidcAuthorizationStateStore implements OidcAuthorizationStateSt
         }
 
         $cached = self::$payloadCache[$state] ?? null;
+        $tag = $this->cacheTag;
+        $cachedPayload = is_array($cached) ? ($cached[$tag] ?? null) : null;
 
-        if (is_string($cached)) {
-            return $cached;
+        if (is_string($cachedPayload)) {
+            return $cachedPayload;
         }
 
-        $payload = json_encode([
+        $json = json_encode([
             'state' => $state->state,
             'code_verifier' => $state->codeVerifier,
             'redirect_uri' => $state->redirectUri,
@@ -202,16 +242,28 @@ final class RedisOidcAuthorizationStateStore implements OidcAuthorizationStateSt
             'expires_at' => $state->expiresAt,
             'max_age' => $state->maxAge,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $payload = SensitivePayloadCipher::encode($json, $this->encryptionKey);
 
-        self::$payloadCache[$state] = $payload;
+        if (!is_array($cached)) {
+            $cached = [];
+        }
+
+        $cached[$tag] = $payload;
+        self::$payloadCache[$state] = $cached;
 
         return $payload;
     }
 
     private function decode(string $payload): ?OidcAuthorizationState
     {
+        $plain = SensitivePayloadCipher::decode($payload, $this->encryptionKey);
+
+        if ($plain === null) {
+            return null;
+        }
+
         try {
-            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($plain, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return null;
         }

@@ -44,6 +44,11 @@ abstract class AbstractDatabaseStore
     private array $sqlCache = [];
 
     /**
+     * @var array<string, true>
+     */
+    private array $uniqueIndexCache = [];
+
+    /**
      * @param (Closure(): int)|null $clock
      */
     public function __construct(
@@ -94,21 +99,65 @@ abstract class AbstractDatabaseStore
         return $this->sqlCache[$key] ??= $builder();
     }
 
+    protected function hasUniqueIndex(string $logicalTable, string $column): bool
+    {
+        $key = $logicalTable . ':' . $column;
+
+        if (isset($this->uniqueIndexCache[$key])) {
+            return true;
+        }
+
+        $indexName = $this->tablePrefix . $logicalTable . '_' . $column . '_uidx';
+        $tableName = $this->rawTable($logicalTable);
+
+        if ($this->driverName === 'sqlite') {
+            $rows = $this->connection->query(
+                'PRAGMA index_list(' . Dialect::quoteIdentifier($tableName, $this->driverName) . ')',
+            )->rows();
+        } elseif ($this->driverName === 'pgsql') {
+            $rows = $this->connection->query(
+                'SELECT indexname AS name FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ?',
+                [$tableName],
+            )->rows();
+        } else {
+            $rows = $this->connection->query(
+                'SELECT index_name AS name FROM information_schema.statistics'
+                . ' WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?',
+                [$tableName, $indexName],
+            )->rows();
+        }
+
+        foreach ($rows as $row) {
+            $name = $row['name'] ?? $row['NAME'] ?? $row['index_name'] ?? $row['INDEX_NAME'] ?? null;
+
+            if ($name === $indexName) {
+                $this->uniqueIndexCache[$key] = true;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param list<string> $insertColumns
      * @param list<mixed> $insertValues
      * @param list<string>|null $updateColumns
+     * @param list<string>|null $conflictColumns
      */
     protected function upsert(
         string $logicalTable,
         array $insertColumns,
         array $insertValues,
         ?array $updateColumns = null,
+        ?array $conflictColumns = null,
     ): int {
+        $conflictKey = $conflictColumns === null ? '' : ':' . implode(',', $conflictColumns);
         $key = 'upsert:' . $logicalTable . ':' . implode(',', $insertColumns) . ':'
-            . ($updateColumns === null ? '*' : implode(',', $updateColumns));
+            . ($updateColumns === null ? '*' : implode(',', $updateColumns)) . $conflictKey;
 
-        $sql = $this->cachedSql($key, function () use ($logicalTable, $insertColumns, $updateColumns): string {
+        $sql = $this->cachedSql($key, function () use ($logicalTable, $insertColumns, $updateColumns, $conflictColumns): string {
             $table = $this->table($logicalTable);
             $columns = [];
 
@@ -119,13 +168,13 @@ abstract class AbstractDatabaseStore
             $placeholders = implode(', ', array_fill(0, count($insertColumns), '?'));
             $prefix = 'INSERT INTO ' . $table . ' (' . implode(', ', $columns) . ') VALUES (' . $placeholders . ')';
             $targets = $updateColumns;
+            $conflict = $conflictColumns ?? AuthSchema::primaryKey($logicalTable);
 
             if ($targets === null) {
-                $primary = AuthSchema::primaryKey($logicalTable);
                 $targets = [];
 
                 foreach ($insertColumns as $column) {
-                    if (!in_array($column, $primary, true)) {
+                    if (!in_array($column, $conflict, true)) {
                         $targets[] = $column;
                     }
                 }
@@ -142,10 +191,9 @@ abstract class AbstractDatabaseStore
                 return $prefix . ' ON DUPLICATE KEY UPDATE ' . implode(', ', $assignments);
             }
 
-            $primary = AuthSchema::primaryKey($logicalTable);
             $primaryColumns = [];
 
-            foreach ($primary as $column) {
+            foreach ($conflict as $column) {
                 $primaryColumns[] = $this->column($column);
             }
 
@@ -344,6 +392,27 @@ abstract class AbstractDatabaseStore
         return $value;
     }
 
+    /**
+     * @param array<string, mixed> $row
+     */
+    protected static function decodeRequiredField(array $row, string $field): mixed
+    {
+        if (!array_key_exists($field, $row)) {
+            throw new InvalidArgumentException(sprintf('Stored auth storage row is missing required field "%s".', $field));
+        }
+
+        return $row[$field];
+    }
+
+    protected static function decodeNullableBool(mixed $value, string $field): ?bool
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return self::decodeBool($value, $field);
+    }
+
     protected static function decodeInt(mixed $value, string $field): int
     {
         if (is_int($value)) {
@@ -373,7 +442,13 @@ abstract class AbstractDatabaseStore
         }
 
         if (is_int($value)) {
-            return $value !== 0;
+            if ($value === 0) {
+                return false;
+            }
+
+            if ($value === 1) {
+                return true;
+            }
         }
 
         if (is_string($value)) {

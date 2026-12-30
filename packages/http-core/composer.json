@@ -5,6 +5,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.6",
+        "ext-zlib": "*",
         "psr/event-dispatcher": "^1.0",
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
@@ -18,7 +19,14 @@
         }
     },
     "suggest": {
+        "ext-zstd": "Алгоритм сжатия zstd; при отсутствии расширения исключается из согласования Accept-Encoding",
+        "ext-brotli": "Алгоритм сжатия br; при отсутствии расширения исключается из согласования Accept-Encoding",
         "renesans/observability": "HtmlErrorRenderer извлекает trace_id из атрибутов Span/SpanContext по строковым именам классов (опционально)",
-        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется",
+        "renesans/validation": "ExceptionMapper распознаёт ValidationException по FQCN (422)",
+        "renesans/serializer": "ExceptionMapper распознаёт исключения сериализатора по FQCN (400/415)",
+        "renesans/auth": "ExceptionMapper распознаёт AuthenticationException/AuthorizationException по FQCN (401/403)",
+        "renesans/auth-contracts": "ExceptionMapper распознаёт контрактную AuthorizationException по FQCN (403)",
+        "renesans/orm": "ExceptionMapper распознаёт EntityNotFoundException по FQCN (404)"
     }
 }

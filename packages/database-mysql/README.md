@@ -1,5 +1,7 @@
 # renesans/database-mysql
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Асинхронный драйвер MySQL для `renesans/database`: собственный wire-протокол (handshake v10), аутентификация `mysql_native_password` и `caching_sha2_password`, `COM_QUERY` и prepared statements, декодирование типов, транзакции и savepoints.
 
 ## Установка
@@ -79,8 +81,8 @@ CoroutineRunner::run(static function () use ($options): void {
 | `options['sslkey']` (алиасы `ssl_key`, `ssl-key`) | — | Путь к приватному ключу клиента; требует `sslcert`. |
 | `options['sslpassword']` (алиас `ssl_passphrase`) | — | Пароль к приватному ключу клиента. |
 | `options['ssl_peer_name']` | хост (или `localhost` для Unix-сокета) | Ожидаемое имя сервера для `verify-full` и SNI. |
-| `options['connect_timeout']` | `5.0` | Таймаут подключения и handshake, сек. Неположительное → значение по умолчанию. |
-| `options['request_timeout']` | `30.0` | Таймаут запроса, сек. Неположительное → значение по умолчанию. |
+| `options['connect_timeout']` | `5.0` | Таймаут подключения и handshake, сек.; должно быть конечным положительным числом, иначе `ConnectionException`. |
+| `options['request_timeout']` | `30.0` | Таймаут запроса, сек.; должно быть конечным положительным числом, иначе `ConnectionException`. При таймауте соединение закрывается. |
 | `options['statement_cache_size']` | `128` | Размер LRU-кеша prepared statements; `0` отключает кеш (prepare/execute/close на каждый вызов). Отрицательное или нецелое значение — `ConnectionException`. |
 
 ## Поведение протокола
@@ -88,10 +90,10 @@ CoroutineRunner::run(static function () use ($options): void {
 - `query()` и `execute()` эквивалентны. Без параметров выполняется `COM_QUERY`; с параметрами — `COM_STMT_PREPARE` + `COM_STMT_EXECUTE`. Подготовленные выражения кэшируются по тексту SQL в LRU-кеше ограниченного размера; при вытеснении отправляется `COM_STMT_CLOSE` (ответа сервер не присылает), при ошибке выполнения выражение удаляется из кеша и закрывается, при `close()` закрываются все оставшиеся выражения.
 - TLS: при включённом `sslmode` после server handshake проверяется `CLIENT_SSL`; клиент отправляет 32-байтный SSLRequest с `CLIENT_SSL`, выполняет TLS 1.2+/1.3 handshake (`stream_socket_enable_crypto`) и затем отправляет HandshakeResponse41 с тем же набором capability flags.
 - Поддерживаются параметры `int`, `float`, `string`, `bool`, `null`; неподдерживаемые типы (например, объекты) отклоняются `InvalidArgumentException`. Результаты декодируются в `int`/`string`/`float`/`null` (буферные колонки и JSON — строки; `DECIMAL` — строка).
-- Аутентификация: `mysql_native_password`, `caching_sha2_password` (fast auth и full auth через RSA; для full auth нужно расширение `openssl`), переключение плагина через `AuthSwitchRequest`.
+- Аутентификация: `mysql_native_password`, `caching_sha2_password` (fast auth и full auth через RSA; для full auth нужно расширение `openssl`). Full auth по plaintext-соединению запрещён по умолчанию; безопасен через TLS или явный opt-in `options['allow_public_key_retrieval'] = true` (риск MITM).
 - `affectedRows()` и `lastInsertId()` заполняются из OK-пакета; `lastInsertId()` доступен и на соединении. SELECT/`RETURNING`-подобные ответы отдают строки, `affectedRows = 0`.
 - Транзакции: `beginTransaction()` при вложенности создаёт `SAVEPOINT sp_<depth>`; `commit()`/`rollBack()` соответствующим образом фиксируют/откатывают savepoint. `transaction($callback)` фиксирует при успехе и откатывает при исключении; в колбэк передаётся `$this`. `commit()`/`rollBack()` без активной транзакции — `QueryException`.
-- Ошибки протокола превращаются в `QueryException` с текстом запроса (исходная `ProtocolException` — в `getPrevious()`), при этом соединение помечается закрытым (`markBroken()`), подготовленные выражения сбрасываются и сокет закрывается, поэтому `ConnectionPool` не вернёт рассинхронизированное соединение в пул. Коды СУБД маппятся: `1062` → `UniqueConstraintViolationException`, `1451`/`1452` → `ForeignKeyConstraintViolationException`, `1213`/`1205` → `DeadlockException`, остальные → `QueryException`. При превышении `request_timeout` бросается `ConnectionException`.
+- Ошибки протокола превращаются в `QueryException` с текстом запроса (исходная `ProtocolException` — в `getPrevious()`), при этом соединение помечается закрытым (`markBroken()`), подготовленные выражения сбрасываются и сокет закрывается, поэтому `ConnectionPool` не вернёт рассинхронизированное соединение в пул. Коды СУБД маппятся: `1062` → `UniqueConstraintViolationException`, `1451`/`1452` → `ForeignKeyConstraintViolationException`, `1213`/`1205` → `DeadlockException`, остальные → `QueryException`. При превышении `request_timeout`, ошибке sequence-номеров или превышении лимита многопакетного ответа (64 МБ) соединение закрывается и бросается `ConnectionException`/`QueryException`.
 - `close()` идемпотентен, отправляет `COM_STMT_CLOSE` для подготовленных выражений и `COM_QUIT`; после закрытия запросы дают `ConnectionException`.
 
 ## Интеграция

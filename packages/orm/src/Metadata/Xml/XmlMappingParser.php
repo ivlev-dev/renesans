@@ -41,6 +41,12 @@ final class XmlMappingParser
 
         foreach ($this->paths as $path) {
             if (is_dir($path)) {
+                $directory = realpath($path);
+
+                if ($directory === false) {
+                    throw new MappingException("Unable to resolve XML mapping directory '{$path}'");
+                }
+
                 $found = glob(rtrim($path, '/\\') . DIRECTORY_SEPARATOR . '*.xml');
 
                 if ($found === false) {
@@ -50,10 +56,24 @@ final class XmlMappingParser
                 sort($found, SORT_STRING);
 
                 foreach ($found as $file) {
-                    $files[] = $file;
+                    if (is_link($file)) {
+                        throw new MappingException("XML mapping file '{$file}' must not be a symbolic link");
+                    }
+
+                    $real = realpath($file);
+
+                    if ($real === false || !str_starts_with($real, rtrim($directory, '/\\') . DIRECTORY_SEPARATOR)) {
+                        throw new MappingException("XML mapping file '{$file}' is outside the mapping directory");
+                    }
+
+                    $files[] = $real;
                 }
 
                 continue;
+            }
+
+            if (is_link($path)) {
+                throw new MappingException("XML mapping file '{$path}' must not be a symbolic link");
             }
 
             if (is_file($path)) {
@@ -88,6 +108,12 @@ final class XmlMappingParser
      */
     public function parseFile(string $file): array
     {
+        $size = self::quietIntOrFalse(fn (): int|false => filesize($file));
+
+        if ($size !== false && $size > 1_048_576) {
+            throw new MappingException("XML mapping file '{$file}' exceeds maximum size");
+        }
+
         // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $content = @file_get_contents($file);
 
@@ -150,7 +176,7 @@ final class XmlMappingParser
      */
     private function parseEntity(DOMElement $element, string $file): array
     {
-        $attributes = $this->reader->attributes($element, ['name', 'table'], $file);
+        $attributes = $this->reader->attributes($element, ['name', 'table', 'repository-class', 'repositoryClass'], $file);
         $name = ltrim($this->reader->requiredString($attributes, ['name'], 'entity', $file), '\\');
 
         if ($name === '' || preg_match('/\s/', $name) === 1) {
@@ -169,11 +195,37 @@ final class XmlMappingParser
         }
 
         $table ??= XmlMappingReader::tableFromClass($name);
+        $repositoryClass = $this->reader->optionalString(
+            $attributes,
+            ['repository-class', 'repositoryClass'],
+            'entity',
+            $file,
+        );
+
+        if ($repositoryClass !== null) {
+            $repositoryClass = ltrim(trim($repositoryClass), '\\');
+
+            if ($repositoryClass === '') {
+                throw new MappingException("Entity '{$name}' has an empty repository class in '{$file}'");
+            }
+        }
+
+        $softDeleteProperty = null;
         $properties = [];
         $associations = [];
         $usedNames = [];
 
         foreach ($this->reader->childElements($element, $file) as $child) {
+            if ($child->tagName === 'soft-delete') {
+                if ($softDeleteProperty !== null) {
+                    throw new MappingException("Entity '{$name}' declares multiple <soft-delete> elements in '{$file}'");
+                }
+
+                $softAttributes = $this->reader->attributes($child, ['field', 'name'], $file);
+                $softDeleteProperty = $this->reader->requiredString($softAttributes, ['field', 'name'], 'soft-delete', $file);
+                continue;
+            }
+
             if ($child->tagName === 'id' || $child->tagName === 'field' || $child->tagName === 'version') {
                 $property = $this->parseProperty($child, $file, $child->tagName);
                 $fieldName = $property['name'];
@@ -210,6 +262,8 @@ final class XmlMappingParser
         return [
             'name' => $name,
             'table' => $table,
+            'repositoryClass' => $repositoryClass,
+            'softDeleteProperty' => $softDeleteProperty,
             'properties' => $properties,
             'associations' => $associations,
         ];
@@ -548,5 +602,20 @@ final class XmlMappingParser
         }
 
         $inverseJoinColumns[] = $columnName;
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_int($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

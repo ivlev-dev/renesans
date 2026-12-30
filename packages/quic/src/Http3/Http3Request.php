@@ -8,6 +8,7 @@ final class Http3Request
 {
     /**
      * @param list<array{0: string, 1: string}> $headers
+     * @param list<array{0: string, 1: string}> $trailers
      */
     public function __construct(
         public readonly int $streamId,
@@ -22,6 +23,7 @@ final class Http3Request
         public bool $cancelled = false,
         public ?int $cancelErrorCode = null,
         public ?Http3Priority $priority = null,
+        public array $trailers = [],
     ) {
     }
 

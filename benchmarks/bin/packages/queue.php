@@ -61,40 +61,17 @@ $emitSkipped = static function (string $name, string $package, string $notes, st
     ]);
 };
 
-$runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit): void {
+$runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit, $quick): void {
     try {
-        for ($i = 0; $i < $warmup; $i++) {
-            $operation();
-        }
-
-        $ops = 0;
-        $elapsedNs = 0;
-        $chunk = 32;
-
-        while ($elapsedNs < (int) ($budget * 1_000_000_000)) {
-            $start = hrtime(true);
-
-            for ($i = 0; $i < $chunk; $i++) {
-                $operation();
-            }
-
-            $elapsedNs += hrtime(true) - $start;
-            $ops += $chunk;
-            $chunk = min($chunk * 2, 8192);
-        }
-
-        $seconds = $elapsedNs / 1_000_000_000;
         $emit([
             'benchmark' => $name,
             'package' => $package,
-            'ops' => $ops,
-            'seconds' => $seconds,
-            'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-            'rtt_avg_ms' => null,
-            'rtt_p99_ms' => null,
-            'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
-        ]);
+        ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+            'mode' => $quick ? 'quick' : 'full',
+            'budget' => $budget,
+            'warmup' => $warmup,
+        ]));
     } catch (Throwable $error) {
         $emitSkipped($name, $package, $notes, $error::class . ': ' . $error->getMessage());
     }

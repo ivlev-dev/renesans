@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\WebSocket\Broadcast;
 
-final class InMemoryBroadcastBridge implements PubSubBroadcastBridgeInterface
+final class InMemoryBroadcastBridge implements PubSubBroadcastBridgeInterface, ActiveSubscriptionBridgeInterface
 {
     /** @var list<array{channel: string, id: int}> */
     private array $subscriptions = [];
@@ -37,5 +37,16 @@ final class InMemoryBroadcastBridge implements PubSubBroadcastBridgeInterface
     public function getBroker(): InMemoryBroadcastBroker
     {
         return $this->broker;
+    }
+
+    public function hasActiveSubscription(string $channel): bool
+    {
+        foreach ($this->subscriptions as $subscription) {
+            if ($subscription['channel'] === $channel) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

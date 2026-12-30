@@ -357,6 +357,46 @@ abstract class AbstractRateLimitStoreTestCase extends AbstractDatabaseTestCase
     }
 
     #[Test]
+    public function rejectedAttemptsDoNotRewritePersistedState(): void
+    {
+        $this->runCoroutine(function (): void {
+            $store = new DatabaseRateLimitStore($this->connection, $this->tablePrefix);
+            $table = $this->quotedTable(TableNames::RATE_LIMIT_BUCKETS);
+
+            foreach (RateLimitAlgorithm::cases() as $algorithm) {
+                $rule = new RateLimitRule('no-write-' . $algorithm->value, 2, 60, $algorithm);
+                $key = 'subject-' . $algorithm->value;
+                self::assertTrue($store->attempt($rule, $key, 1000)->isAllowed());
+                self::assertTrue($store->attempt($rule, $key, 1000)->isAllowed());
+
+                $hash = hash('sha256', $algorithm->value . "\0" . $key);
+                $before = $this->connection->query(
+                    'SELECT version, used, timestamps FROM ' . $table . ' WHERE storage_key_hash = ?',
+                    [$hash],
+                )->first();
+                self::assertNotNull($before);
+
+                $rejected = $store->attempt($rule, $key, 1000);
+                self::assertFalse($rejected->isAllowed());
+                $after = $this->connection->query(
+                    'SELECT version, used, timestamps FROM ' . $table . ' WHERE storage_key_hash = ?',
+                    [$hash],
+                )->first();
+                self::assertSame($before, $after, $algorithm->value);
+
+                $costRule = new RateLimitRule('no-write-cost-' . $algorithm->value, 1, 60, $algorithm, 2);
+                $denied = $store->attempt($costRule, 'fresh-' . $algorithm->value, 1000);
+                self::assertFalse($denied->isAllowed());
+                $freshRow = $this->connection->query(
+                    'SELECT * FROM ' . $table . ' WHERE storage_key_hash = ?',
+                    [hash('sha256', $algorithm->value . "\0" . 'fresh-' . $algorithm->value)],
+                )->first();
+                self::assertNull($freshRow);
+            }
+        });
+    }
+
+    #[Test]
     public function rateLimitStoreIsAtomicUnderConcurrencyForAllAlgorithms(): void
     {
         $this->runCoroutine(function (): void {

@@ -9,6 +9,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Renesans\Http\Internal\PathNormalizer;
 use Renesans\Http\Maintenance\Internal\IpMatcher;
 use Renesans\Http\Message\Response;
 
@@ -46,22 +47,24 @@ final class MaintenanceMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        $path = $request->getUri()->getPath();
+        $rawPath = $request->getUri()->getPath();
 
-        if ($path === '') {
-            $path = '/';
+        if ($rawPath === '') {
+            $rawPath = '/';
         }
 
-        if ($this->isBypassed($request, $path)) {
+        $path = PathNormalizer::normalize($rawPath);
+
+        if ($this->isBypassed($request, $path, PathNormalizer::isSuspicious($rawPath))) {
             return $handler->handle($request);
         }
 
         return $this->maintenanceResponse($request);
     }
 
-    private function isBypassed(ServerRequestInterface $request, string $path): bool
+    private function isBypassed(ServerRequestInterface $request, string $path, bool $suspiciousPath = false): bool
     {
-        if ($this->isExceptedPath($request, $path)) {
+        if (!$suspiciousPath && $this->isExceptedPath($request, $path)) {
             return true;
         }
 
@@ -77,13 +80,16 @@ final class MaintenanceMiddleware implements MiddlewareInterface
     private function isExceptedPath(ServerRequestInterface $request, string $path): bool
     {
         $route = $request->getAttribute('_route');
+        $normalizedRoute = is_string($route) && $route !== ''
+            ? PathNormalizer::normalize($route)
+            : null;
 
         foreach ($this->options->exceptPaths as $pattern) {
             if (fnmatch($pattern, $path)) {
                 return true;
             }
 
-            if (is_string($route) && $route !== '' && fnmatch($pattern, $route)) {
+            if ($normalizedRoute !== null && fnmatch($pattern, $normalizedRoute)) {
                 return true;
             }
         }

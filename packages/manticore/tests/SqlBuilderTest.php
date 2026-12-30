@@ -105,6 +105,52 @@ final class SqlBuilderTest extends TestCase
     }
 
     #[Test]
+    public function rejectsUnsafeRawOptionStringsAndEscapesControlCharacters(): void
+    {
+        foreach ([
+            "morphology='x' -- comment",
+            "morphology='x'; DROP TABLE t",
+            "`morphology`='x'",
+            "morphology=\"x\"",
+            "morphology='line\nbreak'",
+            "morphology='x'/*y*/",
+            "bad option",
+        ] as $option) {
+            try {
+                SqlBuilder::createTable('docs', ['title' => 'text'], [$option]);
+                self::fail('Unsafe raw option must be rejected: ' . $option);
+            } catch (ManticoreException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        self::assertSame("a\\nb\\rc\\td\\0", SqlBuilder::escapeString("a\nb\rc\td\0"));
+        self::assertSame(
+            "CREATE TABLE docs (title text) morphology='stem_en' min_word_len='2'",
+            SqlBuilder::createTable('docs', ['title' => 'text'], ["morphology='stem_en'", "min_word_len='2'"]),
+        );
+    }
+
+    #[Test]
+    public function replaceRejectsLeadingZeroDocumentIds(): void
+    {
+        $client = new ManticoreClient('http://127.0.0.1:1', null, null, true);
+
+        try {
+            foreach (['00042', '0', '00', '123456789012345678901'] as $id) {
+                try {
+                    $client->replace('docs', ['id' => $id, 'title' => 'x']);
+                    self::fail('Invalid id must be rejected: ' . $id);
+                } catch (ManticoreException) {
+                    self::addToAssertionCount(1);
+                }
+            }
+        } finally {
+            $client->close();
+        }
+    }
+
+    #[Test]
     public function clientValidatesIdentifiersBeforeSendingRequest(): void
     {
         $client = new ManticoreClient('http://127.0.0.1:1', null, null, true);

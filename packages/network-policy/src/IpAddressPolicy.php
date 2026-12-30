@@ -58,9 +58,72 @@ final class IpAddressPolicy
         '5f00::/16',
     ];
 
+    private const int CACHE_LIMIT = 512;
+
+    /**
+     * @var array{0: list<array{binary: string, mask: string, label: string}>, 1: list<array{binary: string, mask: string, label: string}>}|null
+     */
+    private static ?array $parsedCidrs = null;
+
+    /**
+     * @var array<string, string|null>
+     */
+    private static array $resultCache = [];
+
     public static function isBlocked(string $ip): bool
     {
         return self::blockedRange($ip) !== null;
+    }
+
+    public static function normalize(string $ip): ?string
+    {
+        $binary = self::toBinary($ip);
+
+        if ($binary === null) {
+            return null;
+        }
+
+        $normalized = \inet_ntop($binary);
+
+        return $normalized === false ? null : $normalized;
+    }
+
+    public static function toBinary(string $ip): ?string
+    {
+        $ip = \trim($ip);
+
+        if ($ip === '') {
+            return null;
+        }
+
+        $binary = \inet_pton($ip);
+
+        if ($binary === false) {
+            return null;
+        }
+
+        if (\strlen($binary) === 16) {
+            $mapped = self::mappedToIpv4($binary);
+
+            if ($mapped !== null) {
+                return $mapped;
+            }
+        }
+
+        return $binary;
+    }
+
+    public static function mappedToIpv4(string $binary): ?string
+    {
+        if (\strlen($binary) !== 16) {
+            return null;
+        }
+
+        if (\substr($binary, 0, 12) !== "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff") {
+            return null;
+        }
+
+        return \substr($binary, 12, 4);
     }
 
     public static function isPublicUnicast(string $ip): bool
@@ -89,6 +152,25 @@ final class IpAddressPolicy
      */
     public static function blockedRange(string $ip): ?string
     {
+        if (array_key_exists($ip, self::$resultCache)) {
+            return self::$resultCache[$ip];
+        }
+
+        $result = self::blockedRangeUncached($ip);
+
+        if (\strlen($ip) <= 128) {
+            if (\count(self::$resultCache) >= self::CACHE_LIMIT) {
+                unset(self::$resultCache[array_key_first(self::$resultCache)]);
+            }
+
+            self::$resultCache[$ip] = $result;
+        }
+
+        return $result;
+    }
+
+    private static function blockedRangeUncached(string $ip): ?string
+    {
         $packed = \inet_pton($ip);
 
         if ($packed === false) {
@@ -96,11 +178,19 @@ final class IpAddressPolicy
         }
 
         $length = \strlen($packed);
+        $parsed = self::$parsedCidrs ??= [
+            self::parseCidrs(self::BLOCKED_IPV4_CIDRS),
+            self::parseCidrs(self::BLOCKED_IPV6_CIDRS),
+        ];
 
         if ($length === 4) {
-            foreach (self::BLOCKED_IPV4_CIDRS as $cidr) {
-                if (self::inCidr($packed, $cidr)) {
-                    return $cidr;
+            foreach ($parsed[0] as $entry) {
+                if (\strlen($entry['binary']) !== 4) {
+                    return $entry['label'];
+                }
+
+                if (($packed & $entry['mask']) === $entry['binary']) {
+                    return $entry['label'];
                 }
             }
 
@@ -119,50 +209,78 @@ final class IpAddressPolicy
             return 'outside 2000::/3';
         }
 
-        foreach (self::BLOCKED_IPV6_CIDRS as $cidr) {
-            if (self::inCidr($packed, $cidr)) {
-                return $cidr;
+        foreach ($parsed[1] as $entry) {
+            if (\strlen($entry['binary']) !== 16) {
+                return $entry['label'];
+            }
+
+            if (($packed & $entry['mask']) === $entry['binary']) {
+                return $entry['label'];
             }
         }
 
         return null;
     }
 
-    private static function inCidr(string $packed, string $cidr): bool
+    /**
+     * @param list<string> $cidrs
+     * @return list<array{binary: string, mask: string, label: string}>
+     */
+    private static function parseCidrs(array $cidrs): array
     {
-        $separator = \strpos($cidr, '/');
+        $parsed = [];
 
-        if ($separator === false) {
-            return true;
+        foreach ($cidrs as $cidr) {
+            $separator = \strpos($cidr, '/');
+
+            if ($separator === false) {
+                $parsed[] = ['binary' => '', 'mask' => '', 'label' => $cidr];
+                continue;
+            }
+
+            $network = \inet_pton(\substr($cidr, 0, $separator));
+            $bits = (int) \substr($cidr, $separator + 1);
+
+            if ($network === false) {
+                $parsed[] = ['binary' => '', 'mask' => '', 'label' => $cidr];
+                continue;
+            }
+
+            $length = \strlen($network);
+            $maxBits = $length * 8;
+
+            if ($bits < 0 || $bits > $maxBits) {
+                $parsed[] = ['binary' => '', 'mask' => '', 'label' => $cidr];
+                continue;
+            }
+
+            $mask = self::maskBytes($bits, $length);
+            $parsed[] = [
+                'binary' => $network & $mask,
+                'mask' => $mask,
+                'label' => $cidr,
+            ];
         }
 
-        // Static CIDR entry: malformed network is treated as fail-closed.
-        $network = \inet_pton(\substr($cidr, 0, $separator));
-        $bits = (int) \substr($cidr, $separator + 1);
-        $maxBits = \strlen($packed) * 8;
+        return $parsed;
+    }
 
-        if (
-            $network === false
-            || \strlen($network) !== \strlen($packed)
-            || $bits < 0
-            || $bits > $maxBits
-        ) {
-            return true;
-        }
-
+    private static function maskBytes(int $bits, int $length): string
+    {
         $fullBytes = \intdiv($bits, 8);
         $remainingBits = $bits % 8;
+        $mask = \str_repeat("\xFF", $fullBytes);
 
-        if ($fullBytes > 0 && \substr($packed, 0, $fullBytes) !== \substr($network, 0, $fullBytes)) {
-            return false;
+        if ($remainingBits > 0) {
+            $mask .= \chr((0xFF << (8 - $remainingBits)) & 0xFF);
         }
 
-        if ($remainingBits === 0) {
-            return true;
+        $missing = $length - \strlen($mask);
+
+        if ($missing > 0) {
+            $mask .= \str_repeat("\x00", $missing);
         }
 
-        $mask = (0xFF << (8 - $remainingBits)) & 0xFF;
-
-        return (\ord($packed[$fullBytes]) & $mask) === (\ord($network[$fullBytes]) & $mask);
+        return $mask;
     }
 }

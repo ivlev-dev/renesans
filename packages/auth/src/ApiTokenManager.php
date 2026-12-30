@@ -9,11 +9,11 @@ use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditLogInterface;
 use Renesans\Auth\Audit\AuditOutcome;
 use Renesans\Auth\Audit\AuditTrail;
+use Renesans\Jwt\Base64Url;
+use Renesans\Jwt\Exception\InvalidTokenException;
 
 final class ApiTokenManager
 {
-    private const string ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-
     /**
      * @var \Closure(): int
      */
@@ -71,8 +71,8 @@ final class ApiTokenManager
             throw new ApiTokenException('API token expiration timestamp must be in the future.');
         }
 
-        $selector = self::base64UrlEncode($this->randomBytes($options->selectorBytes));
-        $secret = self::base64UrlEncode($this->randomBytes($options->tokenBytes));
+        $selector = Base64Url::encode($this->randomBytes($options->selectorBytes));
+        $secret = Base64Url::encode($this->randomBytes($options->tokenBytes));
         $plainToken = $options->prefix . $selector . '.' . $secret;
         $fingerprint = $options->prefix . substr($selector, 0, 8) . '...';
 
@@ -285,26 +285,21 @@ final class ApiTokenManager
 
     private function isValidPart(string $part, int $bytes): bool
     {
-        $length = strlen($part);
-
-        if ($length === 0 || strspn($part, self::ALPHABET) !== $length || ($length & 3) === 1) {
+        if ($part === '') {
             return false;
         }
 
-        $normalized = strtr($part, '-_', '+/');
-        $remainder = $length & 3;
-
-        if ($remainder !== 0) {
-            $normalized .= $remainder === 2 ? '==' : '=';
-        }
-
-        $decoded = base64_decode($normalized, true);
-
-        if ($decoded === false || strlen($decoded) !== $bytes) {
+        try {
+            $decoded = Base64Url::decode($part);
+        } catch (InvalidTokenException) {
             return false;
         }
 
-        return self::base64UrlEncode($decoded) === $part;
+        if (strlen($decoded) !== $bytes) {
+            return false;
+        }
+
+        return Base64Url::encode($decoded) === $part;
     }
 
     private function randomBytes(int $length): string
@@ -314,10 +309,5 @@ final class ApiTokenManager
         }
 
         return random_bytes($length);
-    }
-
-    private static function base64UrlEncode(string $value): string
-    {
-        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
     }
 }

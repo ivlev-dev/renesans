@@ -1,6 +1,6 @@
 # Валидация DTO и значений
 
-Пакет: [`renesans/validation`](../../packages/validation/README.md). Пространство имён
+Пакет: [`renesans/validation`](https://github.com/ivlev-dev/renesans/blob/main/packages/validation/README.md). Пространство имён
 `Renesans\Validation`. Валидация объектов по PHP-атрибутам с группами, вложенностью и кастомными
 ограничениями.
 

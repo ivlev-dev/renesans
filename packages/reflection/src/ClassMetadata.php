@@ -8,6 +8,12 @@ use Renesans\Reflection\Exception\MetadataException;
 
 final class ClassMetadata
 {
+    /** @var array<string, MethodMetadata> */
+    private array $methodIndex = [];
+
+    /** @var array<string, PropertyMetadata> */
+    private array $propertyIndex = [];
+
     /**
      * @param list<string> $interfaces
      * @param list<string> $traits
@@ -34,36 +40,23 @@ final class ClassMetadata
         public readonly array $properties = [],
         public readonly array $attributes = [],
     ) {
+        foreach ($methods as $method) {
+            $this->methodIndex[strtolower($method->name)] = $method;
+        }
+
+        foreach ($properties as $property) {
+            $this->propertyIndex[strtolower($property->name)] = $property;
+        }
     }
 
     public function getMethod(string $name): ?MethodMetadata
     {
-        if ($this->methods === []) {
-            return null;
-        }
-
-        foreach ($this->methods as $method) {
-            if (strcasecmp($method->name, $name) === 0) {
-                return $method;
-            }
-        }
-
-        return null;
+        return $this->methodIndex[strtolower($name)] ?? null;
     }
 
     public function getProperty(string $name): ?PropertyMetadata
     {
-        if ($this->properties === []) {
-            return null;
-        }
-
-        foreach ($this->properties as $property) {
-            if (strcasecmp($property->name, $name) === 0) {
-                return $property;
-            }
-        }
-
-        return null;
+        return $this->propertyIndex[strtolower($name)] ?? null;
     }
 
     public function hasAttribute(string $name): bool
@@ -118,6 +111,10 @@ final class ClassMetadata
     {
         $methods = [];
         foreach ($this->methods as $key => $method) {
+            if ($this->constructor !== null && $method === $this->constructor) {
+                continue;
+            }
+
             $methods[$key] = $method->toArray();
         }
 
@@ -206,6 +203,10 @@ final class ClassMetadata
             $methods[$key] = MethodMetadata::fromArray($methodData, $allowedClasses);
         }
 
+        if ($constructor !== null && strcasecmp($constructor->declaringClass, $name) === 0 && !isset($methods[$constructor->name])) {
+            $methods[$constructor->name] = $constructor;
+        }
+
         $properties = [];
         $propertiesData = $data['properties'] ?? [];
         if (!is_array($propertiesData)) {
@@ -235,12 +236,12 @@ final class ClassMetadata
             $namespace,
             $shortName,
             $fileName,
-            (bool) ($data['isAbstract'] ?? false),
-            (bool) ($data['isFinal'] ?? false),
-            (bool) ($data['isInterface'] ?? false),
-            (bool) ($data['isTrait'] ?? false),
-            (bool) ($data['isEnum'] ?? false),
-            (bool) ($data['isInstantiable'] ?? false),
+            self::requireBool($data, 'isAbstract'),
+            self::requireBool($data, 'isFinal'),
+            self::requireBool($data, 'isInterface'),
+            self::requireBool($data, 'isTrait'),
+            self::requireBool($data, 'isEnum'),
+            self::requireBool($data, 'isInstantiable'),
             $parent,
             $interfaces,
             $traits,
@@ -249,6 +250,19 @@ final class ClassMetadata
             $properties,
             $attributes,
         );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function requireBool(array $data, string $field): bool
+    {
+        $value = $data[$field] ?? false;
+        if (!is_bool($value)) {
+            throw new MetadataException('Invalid ClassMetadata ' . $field);
+        }
+
+        return $value;
     }
 
     /**

@@ -69,11 +69,11 @@ final class CsrfMiddleware implements MiddlewareInterface
             }
 
             if (!str_contains($pattern, '*')) {
-                $exact[$pattern] = true;
+                $exact[self::normalizePath($pattern)] = true;
                 continue;
             }
 
-            $globs[] = '#^' . str_replace('\*', '.*', preg_quote($pattern, '#')) . '$#';
+            $globs[] = '#^' . str_replace('\*', '.*', preg_quote($pattern, '#')) . '$#D';
         }
 
         $this->exceptExact = $exact;
@@ -193,11 +193,7 @@ final class CsrfMiddleware implements MiddlewareInterface
         }
 
         if ($this->exceptExact !== [] || $this->exceptGlobs !== []) {
-            $path = $request->getUri()->getPath();
-
-            if ($path === '') {
-                $path = '/';
-            }
+            $path = self::normalizePath($request->getUri()->getPath());
 
             if (isset($this->exceptExact[$path])) {
                 return true;
@@ -345,20 +341,68 @@ final class CsrfMiddleware implements MiddlewareInterface
     private function bodyContents(ServerRequestInterface $request): string
     {
         $body = $request->getBody();
+        $position = null;
 
         if ($body->isSeekable()) {
             try {
                 $position = $body->tell();
             } catch (Throwable) {
-                $position = -1;
+                $position = null;
             }
 
-            if ($position !== 0) {
-                $body->rewind();
+            if ($position !== null && $position !== 0) {
+                try {
+                    $body->rewind();
+                } catch (Throwable $error) {
+                    \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+                }
             }
         }
 
-        return (string) $body;
+        try {
+            return (string) $body;
+        } finally {
+            if ($position !== null && $body->isSeekable()) {
+                try {
+                    $body->seek($position);
+                } catch (Throwable $error) {
+                    \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
+                }
+            }
+        }
+    }
+
+    private static function normalizePath(string $path): string
+    {
+        if ($path === '') {
+            return '/';
+        }
+
+        $decoded = str_replace('\\', '/', rawurldecode($path));
+        $trailingSlash = str_ends_with($decoded, '/');
+        $segments = [];
+        $parts = explode('/', $decoded);
+
+        foreach ($parts as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+
+            if ($part === '..') {
+                array_pop($segments);
+                continue;
+            }
+
+            $segments[] = $part;
+        }
+
+        $normalized = '/' . implode('/', $segments);
+
+        if ($trailingSlash && $normalized !== '/') {
+            $normalized .= '/';
+        }
+
+        return $normalized;
     }
 
     private function fail(ServerRequestInterface $request, ?string $providedToken, string $reason): ResponseInterface

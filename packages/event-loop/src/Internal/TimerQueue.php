@@ -28,8 +28,8 @@ final class TimerQueue
 
     private int $readyHead = 0;
 
-    /** @var array<int, array{expire: int, periodic: bool, interval: int}> */
-    private array $readyMeta = [];
+    /** @var array<int, int> */
+    private array $readyExpire = [];
 
     private int $nextId = 0;
 
@@ -70,13 +70,13 @@ final class TimerQueue
     public function cancel(int $id): bool
     {
         $active = isset($this->callbacks[$id]);
-        $pending = isset($this->readyMeta[$id]);
+        $pending = isset($this->readyExpire[$id]);
 
         if (!$active && !$pending) {
             return false;
         }
 
-        unset($this->callbacks[$id], $this->args[$id], $this->periods[$id], $this->readyMeta[$id]);
+        unset($this->callbacks[$id], $this->args[$id], $this->periods[$id], $this->readyExpire[$id]);
 
         if ($this->bucketEntries > \count($this->callbacks) * 2 + 64) {
             $this->compactHeap();
@@ -140,9 +140,9 @@ final class TimerQueue
         $callbacks = [];
         $argsList = [];
 
-        while (($entry = $this->takeNextDue()) !== null) {
-            $callbacks[] = $entry->callback;
-            $argsList[] = $entry->args;
+        while (($entry = $this->takeNextDueCallback()) !== null) {
+            $callbacks[] = $entry[0];
+            $argsList[] = $entry[1];
         }
 
         return [$callbacks, $argsList];
@@ -151,10 +151,12 @@ final class TimerQueue
     public function collectDue(int $now): void
     {
         if ($this->readyHead > 0) {
-            if ($this->readyHead >= \count($this->readyOrder)) {
+            $count = \count($this->readyOrder);
+
+            if ($this->readyHead >= $count) {
                 $this->readyOrder = [];
                 $this->readyHead = 0;
-            } else {
+            } elseif ($this->readyHead >= 1024 && $this->readyHead * 2 >= $count) {
                 $this->readyOrder = \array_slice($this->readyOrder, $this->readyHead);
                 $this->readyHead = 0;
             }
@@ -210,19 +212,21 @@ final class TimerQueue
         }
     }
 
-    public function takeNextDue(): ?TimerEntry
+    /**
+     * @return array{0: \Closure, 1: array<int, mixed>}|null
+     */
+    public function takeNextDueCallback(): ?array
     {
         $count = \count($this->readyOrder);
 
         while ($this->readyHead < $count) {
             $id = $this->readyOrder[$this->readyHead++];
-            $meta = $this->readyMeta[$id] ?? null;
 
-            if ($meta === null) {
+            if (!isset($this->readyExpire[$id])) {
                 continue;
             }
 
-            unset($this->readyMeta[$id]);
+            unset($this->readyExpire[$id]);
 
             if (!isset($this->callbacks[$id])) {
                 continue;
@@ -230,19 +234,60 @@ final class TimerQueue
 
             $callback = $this->callbacks[$id];
             $arguments = $this->args[$id] ?? [];
+            $period = $this->periods[$id] ?? 0;
 
-            if (!$meta['periodic']) {
+            if ($period === 0) {
+                unset($this->callbacks[$id], $this->args[$id], $this->periods[$id]);
+            }
+
+            return [$callback, $arguments];
+        }
+
+        $this->readyOrder = [];
+        $this->readyHead = 0;
+
+        if ($this->bucketEntries > \count($this->callbacks) * 2 + 64) {
+            $this->compactHeap();
+        }
+
+        return null;
+    }
+
+    public function takeNextDue(): ?TimerEntry
+    {
+        $count = \count($this->readyOrder);
+
+        while ($this->readyHead < $count) {
+            $id = $this->readyOrder[$this->readyHead++];
+
+            if (!isset($this->readyExpire[$id])) {
+                continue;
+            }
+
+            $expire = $this->readyExpire[$id];
+            unset($this->readyExpire[$id]);
+
+            if (!isset($this->callbacks[$id])) {
+                continue;
+            }
+
+            $callback = $this->callbacks[$id];
+            $arguments = $this->args[$id] ?? [];
+            $period = $this->periods[$id] ?? 0;
+            $periodic = $period > 0;
+
+            if (!$periodic) {
                 unset($this->callbacks[$id], $this->args[$id], $this->periods[$id]);
             }
 
             return new TimerEntry(
                 $id,
-                $meta['expire'],
-                $meta['periodic'],
-                $meta['interval'],
+                $expire,
+                $periodic,
+                $period,
                 $callback,
                 $arguments,
-                $meta['periodic'],
+                $periodic,
             );
         }
 
@@ -259,9 +304,8 @@ final class TimerQueue
     private function enqueueReady(int $id, int $expire, int $now): void
     {
         $period = $this->periods[$id] ?? 0;
-        $periodic = $period > 0;
 
-        if ($periodic) {
+        if ($period > 0) {
             $next = $expire + $period;
             $floor = $now + $period;
 
@@ -273,11 +317,7 @@ final class TimerQueue
         }
 
         $this->readyOrder[] = $id;
-        $this->readyMeta[$id] = [
-            'expire' => $expire,
-            'periodic' => $periodic,
-            'interval' => $period,
-        ];
+        $this->readyExpire[$id] = $expire;
     }
 
     private function nextReadyExpiration(): ?int
@@ -286,13 +326,12 @@ final class TimerQueue
 
         for ($i = $this->readyHead; $i < $count; $i++) {
             $id = $this->readyOrder[$i];
-            $meta = $this->readyMeta[$id] ?? null;
 
-            if ($meta === null || !isset($this->callbacks[$id])) {
+            if (!isset($this->readyExpire[$id]) || !isset($this->callbacks[$id])) {
                 continue;
             }
 
-            return $meta['expire'];
+            return $this->readyExpire[$id];
         }
 
         return null;

@@ -50,8 +50,6 @@ final class StateMachine
 
     private readonly int $maxTransitions;
 
-    private int $nestedTransitions = 0;
-
     public function __construct(
         StateGraph $graph,
         mixed $context = null,
@@ -230,7 +228,6 @@ final class StateMachine
     {
         $this->processing = true;
         $this->processingCoroutineId = Coroutine::getCurrentId();
-        $this->nestedTransitions = 0;
     }
 
     private function leaveProcessing(): void
@@ -254,19 +251,27 @@ final class StateMachine
 
     private function drainQueue(): void
     {
+        $drainedTransitions = 0;
+
         while ($this->queue !== []) {
             $key = \array_key_first($this->queue);
             $item = $this->queue[$key];
             unset($this->queue[$key]);
 
-            if ($item['nested'] && ++$this->nestedTransitions > $this->maxTransitions) {
-                throw new TransitionLimitExceededException(\sprintf(
+            if (++$drainedTransitions > $this->maxTransitions) {
+                $limitError = new TransitionLimitExceededException(\sprintf(
                     'Nested transition limit of %d exceeded while draining event \'%s\' in state \'%s\'. '
                     . 'A guard, action or onUnhandled handler fires the same machine recursively',
                     $this->maxTransitions,
                     $item['event'],
                     $this->state,
                 ));
+
+                if ($item['deferred'] !== null && !$item['deferred']->isSettled()) {
+                    $item['deferred']->reject($limitError);
+                }
+
+                throw $limitError;
             }
 
             try {

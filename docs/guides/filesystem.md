@@ -1,6 +1,6 @@
 # Файлы, S3/MinIO и загрузки
 
-Пакет: [`renesans/filesystem`](../../packages/filesystem/README.md). Единый `FilesystemInterface`,
+Пакет: [`renesans/filesystem`](https://github.com/ivlev-dev/renesans/blob/main/packages/filesystem/README.md). Единый `FilesystemInterface`,
 локальный драйвер, S3-совместимый драйвер (AWS S3/MinIO) через PSR-18, подписанные URL и
 безопасная загрузка файлов.
 

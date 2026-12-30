@@ -360,7 +360,8 @@ function emitResult(
 ): void {
     $safeSeconds = $seconds > 0.0 ? $seconds : 1e-9;
     [$avgMs, $p99Ms] = latencyStats($latenciesNs);
-    emit([
+    $latenciesMs = array_map(static fn (int $value): float => $value / 1_000_000, $latenciesNs);
+    emit(\Renesans\Benchmarks\BenchmarkRunner::adapterRecord([
         'benchmark' => $benchmark,
         'package' => 'renesans/orm',
         'ops' => $ops,
@@ -370,7 +371,7 @@ function emitResult(
         'rtt_p99_ms' => $p99Ms,
         'memory_peak_bytes' => memory_get_peak_usage(true),
         'notes' => $notes,
-    ]);
+    ], !empty($GLOBALS['benchQuick']) ? 'quick' : 'full', $latenciesMs));
 }
 
 function runScenario(string $benchmark, callable $callback): void
@@ -1026,6 +1027,7 @@ function networkDriverBenchmarks(
 }
 
 $quick = in_array('--quick', $argv ?? [], true);
+$GLOBALS['benchQuick'] = $quick;
 $tempPath = sys_get_temp_dir() . '/renesans-orm-bench-' . bin2hex(random_bytes(8)) . '.sqlite';
 $loop = new EventLoop();
 Loop::set($loop);

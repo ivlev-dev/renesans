@@ -19,7 +19,10 @@ final class FrameParser
 
     private int $frameStreamId = 0;
 
-    private string $payload = '';
+    /** @var list<string> */
+    private array $payloadChunks = [];
+
+    private int $payloadLength = 0;
 
     private string $pendingInput = '';
 
@@ -53,11 +56,9 @@ final class FrameParser
             if ($this->remaining > 0) {
                 $take = \min($this->remaining, $total - $offset);
 
-                if ($take === $this->remaining && $this->payload === '') {
-                    $this->payload = \substr($data, $offset, $take);
-                } else {
-                    $this->payload .= \substr($data, $offset, $take);
-                }
+                $chunk = \substr($data, $offset, $take);
+                $this->payloadChunks[] = $chunk;
+                $this->payloadLength += $take;
 
                 $offset += $take;
                 $this->remaining -= $take;
@@ -66,13 +67,17 @@ final class FrameParser
                     break;
                 }
 
+                $payload = \count($this->payloadChunks) === 1
+                    ? $this->payloadChunks[0]
+                    : \implode('', $this->payloadChunks);
+                $this->payloadChunks = [];
+                $this->payloadLength = 0;
                 $frames[] = new Frame(
                     $this->frameType,
                     $this->frameFlags,
                     $this->frameStreamId,
-                    $this->payload,
+                    $payload,
                 );
-                $this->payload = '';
 
                 continue;
             }
@@ -122,7 +127,8 @@ final class FrameParser
             $this->frameType = $type;
             $this->frameFlags = $flags;
             $this->frameStreamId = $streamId;
-            $this->payload = '';
+            $this->payloadChunks = [];
+            $this->payloadLength = 0;
             $this->remaining = $length;
         }
 
@@ -150,11 +156,8 @@ final class FrameParser
             if ($this->remaining > 0) {
                 $take = \min($this->remaining, $total - $offset);
 
-                if ($take === $this->remaining && $this->payload === '') {
-                    $this->payload = \substr($data, $offset, $take);
-                } else {
-                    $this->payload .= \substr($data, $offset, $take);
-                }
+                $this->payloadChunks[] = \substr($data, $offset, $take);
+                $this->payloadLength += $take;
 
                 $offset += $take;
                 $this->remaining -= $take;
@@ -163,8 +166,11 @@ final class FrameParser
                     break;
                 }
 
-                $payload = $this->payload;
-                $this->payload = '';
+                $payload = \count($this->payloadChunks) === 1
+                    ? $this->payloadChunks[0]
+                    : \implode('', $this->payloadChunks);
+                $this->payloadChunks = [];
+                $this->payloadLength = 0;
                 $continue = $onFrame($this->frameType, $this->frameFlags, $this->frameStreamId, $payload);
 
                 if ($continue === false) {
@@ -231,7 +237,8 @@ final class FrameParser
             $this->frameType = $type;
             $this->frameFlags = $flags;
             $this->frameStreamId = $streamId;
-            $this->payload = '';
+            $this->payloadChunks = [];
+            $this->payloadLength = 0;
             $this->remaining = $length;
         }
     }
@@ -239,7 +246,7 @@ final class FrameParser
     public function getBufferedBytes(): int
     {
         return (\strlen($this->header)
-            + \strlen($this->payload)
+            + $this->payloadLength
             + \strlen($this->pendingInput))
             + ($this->remaining > 0 ? FrameCodec::HEADER_SIZE : 0);
     }
@@ -247,7 +254,7 @@ final class FrameParser
     public function hasBufferedData(): bool
     {
         return $this->header !== ''
-            || $this->payload !== ''
+            || $this->payloadChunks !== []
             || $this->pendingInput !== ''
             || $this->remaining > 0;
     }
@@ -259,7 +266,8 @@ final class FrameParser
         $this->frameType = 0;
         $this->frameFlags = 0;
         $this->frameStreamId = 0;
-        $this->payload = '';
+        $this->payloadChunks = [];
+        $this->payloadLength = 0;
         $this->pendingInput = '';
     }
 }

@@ -16,6 +16,8 @@ final class TwoFactorManager
 {
     private readonly AuditTrail $audit;
 
+    private readonly ThrottleStoreInterface $throttle;
+
     public function __construct(
         private readonly TwoFactorOptions $options,
         private readonly TwoFactorStoreInterface $store,
@@ -23,8 +25,10 @@ final class TwoFactorManager
         private readonly TotpManager $totp,
         private readonly RecoveryCodeManager $recoveryCodes,
         AuditLogInterface|AuditTrail|null $audit = null,
+        ?ThrottleStoreInterface $throttle = null,
     ) {
         $this->audit = AuditTrail::resolve($audit, $options->clock);
+        $this->throttle = $throttle ?? new InMemoryThrottleStore();
     }
 
     public static function create(
@@ -34,6 +38,7 @@ final class TwoFactorManager
         PasswordHasher $hasher,
         ?TimeStepStoreInterface $timeStepStore = null,
         AuditLogInterface|AuditTrail|null $audit = null,
+        ?ThrottleStoreInterface $throttle = null,
     ): self {
         $totp = new Totp(
             $options->algorithm,
@@ -63,8 +68,9 @@ final class TwoFactorManager
             $store,
             $recoveryStore,
             $totpManager,
-            new RecoveryCodeManager($hasher, $options->recoveryOptions()),
+            new RecoveryCodeManager($hasher, $options->recoveryOptions(), $options->recoveryPepper),
             $audit,
+            $throttle,
         );
     }
 
@@ -121,6 +127,7 @@ final class TwoFactorManager
 
         $this->store->storePendingSecret($userId, $secret);
         $this->store->storePendingRecoveryCodes($userId, $codes->hashedCodes);
+        $this->throttle->clear($this->enrollmentKey($userId));
 
         return new EnrollmentResult($secret, $uri, $codes->plainCodes, $codes->hashedCodes);
     }
@@ -128,6 +135,13 @@ final class TwoFactorManager
     public function confirmEnrollment(string $userId, string $code, ?string $identifier = null): bool
     {
         self::assertUserId($userId);
+        $this->guardThrottle(
+            $this->enrollmentKey($userId),
+            $this->options->maxEnrollmentAttempts,
+            $this->options->enrollmentDecaySeconds,
+            $userId,
+            AuditAction::TWO_FACTOR_ENABLED,
+        );
         $pending = $this->store->getPendingSecret($userId);
 
         if ($pending === null) {
@@ -161,6 +175,7 @@ final class TwoFactorManager
         $this->store->enable($userId);
         $this->store->clearPendingSecret($userId);
         $this->store->clearPendingRecoveryCodes($userId);
+        $this->throttle->clear($this->enrollmentKey($userId));
 
         $this->audit->record(
             AuditAction::TWO_FACTOR_ENABLED,
@@ -212,6 +227,13 @@ final class TwoFactorManager
 
     public function verify(string $userId, string $code): bool
     {
+        $this->guardThrottle(
+            $this->verificationKey($userId),
+            $this->options->maxVerificationAttempts,
+            $this->options->verificationDecaySeconds,
+            $userId,
+            AuditAction::TWO_FACTOR_VERIFY_FAILED,
+        );
         $secret = $this->resolveEnabledSecret($userId);
 
         if ($secret === null) {
@@ -231,7 +253,9 @@ final class TwoFactorManager
                 $this->options->window,
             );
 
-            if (!$verified) {
+            if ($verified) {
+                $this->throttle->clear($this->verificationKey($userId));
+            } else {
                 $this->recordFailure(AuditAction::TWO_FACTOR_VERIFY_FAILED, $userId, 'invalid_code');
             }
 
@@ -240,7 +264,9 @@ final class TwoFactorManager
 
         $verified = $this->recoveryStore->consume($userId, $code);
 
-        if (!$verified) {
+        if ($verified) {
+            $this->throttle->clear($this->verificationKey($userId));
+        } else {
             $this->recordFailure(AuditAction::TWO_FACTOR_VERIFY_FAILED, $userId, 'invalid_code');
         }
 
@@ -249,6 +275,13 @@ final class TwoFactorManager
 
     public function verifyTotp(string $userId, string $code, ?int &$matchedStep = null): bool
     {
+        $this->guardThrottle(
+            $this->verificationKey($userId),
+            $this->options->maxVerificationAttempts,
+            $this->options->verificationDecaySeconds,
+            $userId,
+            AuditAction::TWO_FACTOR_VERIFY_FAILED,
+        );
         $secret = $this->resolveEnabledSecret($userId);
 
         if ($secret === null) {
@@ -257,7 +290,7 @@ final class TwoFactorManager
             return false;
         }
 
-        return $this->totp->verifyWithReplayProtection(
+        $verified = $this->totp->verifyWithReplayProtection(
             $userId,
             $secret,
             $code,
@@ -265,15 +298,35 @@ final class TwoFactorManager
             $this->options->window,
             $matchedStep,
         );
+
+        if ($verified) {
+            $this->throttle->clear($this->verificationKey($userId));
+        }
+
+        return $verified;
     }
 
     public function verifyRecoveryCode(string $userId, string $code): bool
     {
+        $this->guardThrottle(
+            $this->verificationKey($userId),
+            $this->options->maxVerificationAttempts,
+            $this->options->verificationDecaySeconds,
+            $userId,
+            AuditAction::TWO_FACTOR_VERIFY_FAILED,
+        );
+
         if (!$this->store->isEnabled($userId)) {
             return false;
         }
 
-        return $this->recoveryStore->consume($userId, $code);
+        $verified = $this->recoveryStore->consume($userId, $code);
+
+        if ($verified) {
+            $this->throttle->clear($this->verificationKey($userId));
+        }
+
+        return $verified;
     }
 
     public function regenerateRecoveryCodes(string $userId): ?RecoveryCodesResult
@@ -296,6 +349,32 @@ final class TwoFactorManager
     public function status(string $userId): bool
     {
         return $this->store->isEnabled($userId);
+    }
+
+    private function guardThrottle(
+        string $key,
+        int $maxAttempts,
+        int $decaySeconds,
+        string $userId,
+        string $action,
+    ): void {
+        $attempts = $this->throttle->hit($key, $decaySeconds, $this->options->now());
+
+        if ($attempts > $maxAttempts) {
+            $this->recordFailure($action, $userId, 'throttled');
+
+            throw new TooManyAttemptsException('Too many two-factor authentication attempts.');
+        }
+    }
+
+    private function verificationKey(string $userId): string
+    {
+        return 'verify:' . $userId;
+    }
+
+    private function enrollmentKey(string $userId): string
+    {
+        return 'enroll:' . $userId;
     }
 
     private function recordFailure(string $action, string $userId, string $reason): void

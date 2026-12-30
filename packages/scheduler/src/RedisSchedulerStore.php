@@ -10,7 +10,7 @@ use Renesans\Redis\RedisClient;
 use Renesans\Scheduler\Exception\InvalidSchedulerException;
 use Renesans\Scheduler\Exception\SchedulerStoreException;
 
-final class RedisSchedulerStore implements SchedulerStoreInterface
+final class RedisSchedulerStore implements SchedulerStoreInterface, SchedulerLockRenewalInterface
 {
     private const string CLAIM_SCRIPT = <<<'LUA'
 local current = redis.call('GET', KEYS[1])
@@ -28,6 +28,13 @@ LUA;
     private const string RELEASE_SCRIPT = <<<'LUA'
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
+end
+return 0
+LUA;
+
+    private const string RENEW_SCRIPT = <<<'LUA'
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('EXPIRE', KEYS[1], ARGV[2])
 end
 return 0
 LUA;
@@ -110,6 +117,25 @@ LUA;
         }
 
         return $result === 'OK' || $result === true;
+    }
+
+    public function renewLock(string $taskName, string $owner, int $ttlSeconds): bool
+    {
+        $this->assertTaskName($taskName);
+        $this->assertOwner($owner);
+        $this->assertTtl($ttlSeconds);
+
+        try {
+            $result = $this->client->eval(
+                self::RENEW_SCRIPT,
+                [$this->keyPrefix . 'lock:' . $taskName],
+                [$owner, $ttlSeconds],
+            );
+        } catch (RedisException|CoroutineRequiredException $error) {
+            throw new SchedulerStoreException('Scheduler Redis store command failed', 0, $error);
+        }
+
+        return (int) $result === 1;
     }
 
     public function releaseLock(string $taskName, string $owner): bool

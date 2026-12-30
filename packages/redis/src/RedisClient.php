@@ -338,7 +338,7 @@ final class RedisClient
     }
 
     /**
-     * @param array<int|string, mixed> $membersScores score => member
+     * @param array<int|string, mixed>|list<array{0: int|float, 1: string}> $membersScores score => member or list of [score, member] pairs
      */
     public function zadd(string $key, array $membersScores): int
     {
@@ -346,14 +346,79 @@ final class RedisClient
             return 0;
         }
 
+        if (array_is_list($membersScores) && is_array($membersScores[0] ?? null)) {
+            return $this->zaddPairs($key, $membersScores);
+        }
+
         $args = [$key];
 
         foreach ($membersScores as $score => $member) {
-            $args[] = (float) $score;
+            $args[] = self::normalizeScore($score);
             $args[] = $member;
         }
 
         return (int) $this->command('ZADD', ...$args);
+    }
+
+    /**
+     * @param array<string, int|float> $memberScores member => score
+     */
+    public function zaddMembers(string $key, array $memberScores): int
+    {
+        if ($memberScores === []) {
+            return 0;
+        }
+
+        $args = [$key];
+
+        foreach ($memberScores as $member => $score) {
+            $args[] = self::normalizeScore($score);
+            $args[] = $member;
+        }
+
+        return (int) $this->command('ZADD', ...$args);
+    }
+
+    /**
+     * @param list<array{0: int|float, 1: string}> $pairs list of [score, member] pairs
+     */
+    public function zaddPairs(string $key, array $pairs): int
+    {
+        if ($pairs === []) {
+            return 0;
+        }
+
+        $args = [$key];
+
+        foreach ($pairs as $pair) {
+            self::assertValidPair($pair);
+            $args[] = self::normalizeScore($pair[0]);
+            $args[] = $pair[1];
+        }
+
+        return (int) $this->command('ZADD', ...$args);
+    }
+
+    private static function assertValidPair(mixed $pair): void
+    {
+        if (!is_array($pair) || !array_key_exists(0, $pair) || !array_key_exists(1, $pair) || !is_string($pair[1])) {
+            throw new \InvalidArgumentException('ZADD pairs must be [score, member] arrays');
+        }
+    }
+
+    private static function normalizeScore(mixed $score): float
+    {
+        if (!is_int($score) && !is_float($score) && !is_numeric($score)) {
+            throw new \InvalidArgumentException('ZADD score must be numeric');
+        }
+
+        $value = (float) $score;
+
+        if (!is_finite($value)) {
+            throw new \InvalidArgumentException('ZADD score must be finite');
+        }
+
+        return $value;
     }
 
     /**

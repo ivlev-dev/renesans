@@ -1,5 +1,7 @@
 # renesans/http2
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 HTTP/2-кодек и общий переиспользуемый connection-слой для Renesans: фреймы, инкрементальный парсер потока фреймов, HPACK (кодирование/декодирование заголовков, Huffman, целочисленное кодирование, статическая таблица), служебные кадры управления, валидация заголовков, а также общие state machine-компоненты для HTTP/2-сервера, HTTP/2-клиента и WebTransport over HTTP/2. Без внешних зависимостей (только PHP 8.6) и без I/O — транспорт/PSR-диспетчеризация остаются в `renesans/http`, `renesans/http-client` и `renesans/quic`.
 
 Пространство имён: `Renesans\Http2` (кодек) и `Renesans\Http2\Connection` (общий connection-слой).
@@ -114,7 +116,8 @@ $parser->push(string $chunk): list<Frame>
 
 ### Служебные кадры
 
-- [`Settings`](src/Settings.php): неизменяемый объект с опциями `headerTableSize` (`4096`), `enablePush` (`true`), `maxConcurrentStreams` (`0`), `initialWindowSize` (`65535`), `maxFrameSize` (`16384`), `maxHeaderListSize` (`0`). `toFrame(bool $ack = false): Frame` — кодирует все параметры (при `ack: true` — пустой `SETTINGS` с флагом `ACK`). `Settings::fromFrame(Frame $frame): self` — строго проверяет тип, stream ID 0, отсутствие `ACK`, кратность payload 6 байтам и диапазоны значений (`ENABLE_PUSH` 0/1, `INITIAL_WINDOW_SIZE <= 2147483647`, `MAX_FRAME_SIZE` 16384..16777215); неизвестные идентификаторы игнорируются. `Settings::isAck(Frame $frame): bool`.
+- [`Settings`](src/Settings.php): неизменяемый объект с опциями `headerTableSize` (`4096`), `enablePush` (`true`), `maxConcurrentStreams` (`Settings::UNLIMITED = 4294967295` — изменилось с `0`), `initialWindowSize` (`65535`), `maxFrameSize` (`16384`), `maxHeaderListSize` (`0`). `toFrame(bool $ack = false): Frame` — кодирует все параметры (при `ack: true` — пустой `SETTINGS` с флагом `ACK`). `Settings::fromFrame(Frame $frame): self` — строго проверяет тип, stream ID 0, отсутствие `ACK` (`ACK` не несёт настроек и отклоняется исключением `ProtocolException`, раньше возвращались defaults/игнорировался), кратность payload 6 байтам (`FrameSizeException`) и диапазоны значений (`ENABLE_PUSH` 0/1, `INITIAL_WINDOW_SIZE <= 2147483647`, `MAX_FRAME_SIZE` 16384..16777215); неизвестные идентификаторы игнорируются. `Settings::isAck(Frame $frame): bool`.
+  - **BC:** проверяйте `Settings::isAck($frame)` до `Settings::fromFrame()`; дефолтный `maxConcurrentStreams` теперь `UNLIMITED` (`0xFFFFFFFF`), при необходимости явно ограничивайте его в `Settings`/`HttpServerOptions`.
 - [`Ping`](src/Ping.php): `encode(string $opaqueData = '', bool $ack = false): Frame` — пустая строка заменяется 8 нулевыми байтами, неверная длина — `InvalidArgumentException`. `decode(Frame $frame): array{opaqueData: string, ack: bool}` — проверяет тип, stream ID 0 и длину 8.
 - [`GoAway`](src/GoAway.php): `encode(int $lastStreamId, ErrorCode|int $errorCode, string $debugData = ''): Frame` (code — до `0xFFFFFFFF`); `decode(Frame $frame): array{lastStreamId: int, errorCode: int, debugData: string}` — stream ID 0, payload не меньше 8 байт.
 - [`RstStream`](src/RstStream.php): `encode(int $streamId, ErrorCode|int $errorCode): Frame` (stream ID `1..0x7FFFFFFF`); `decode(Frame $frame): int` — stream ID не 0, payload ровно 4 байта.
@@ -159,7 +162,7 @@ $frame = $core->settings->initialLocalFrame();
 
 - `new HpackEncoder(int $maxTableSize = 4096)` и `new HpackDecoder(int $maxTableSize = 4096)`; отрицательный размер — `InvalidArgumentException`.
 - `HpackEncoder::encode(array $headers): string` — применяет статическую таблицу (61 запись), динамическую таблицу с инкрементальной индексацией, эвристическое Huffman-кодирование (только если строка получается короче) и literal-представления. Заголовки `authorization`, `proxy-authorization`, `cookie` всегда кодируются literal without indexing и не попадают в динамическую таблицу. Значения чувствительных заголовков (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`) не помещаются в общий статический кеш строковых представлений. При изменённом максимальном размере таблицы первым в блоке выводится dynamic table size update.
-- `HpackDecoder::decode(string $headerBlock): array` — декодирует индексированные и литеральные поля, Huffman и не-Huffman строки, обновления размера динамической таблицы (только в начале блока, значение не больше разрешённого максимума; иначе `CompressionException`). Повреждённые/оборванные данные и выход за границы таблицы дают `CompressionException`.
+- `HpackDecoder::decode(string $headerBlock, ?int $maxFieldCount = null, ?int $maxHeaderListBytes = null): array` — декодирует индексированные и литеральные поля, Huffman и не-Huffman строки, обновления размера динамической таблицы (только в начале блока, значение не больше разрешённого максимума; иначе `CompressionException`). По умолчанию действуют лимиты `DEFAULT_MAX_FIELD_COUNT` (65536 полей) и `DEFAULT_MAX_HEADER_LIST_BYTES` (16 МиБ); их можно задать в конструкторе (`new HpackDecoder(int $maxTableSize = 4096, int $maxFieldCount = 65536, int $maxHeaderListBytes = 16777216)`), через `setLimits()` или аргументы `decode()` (0 — без лимита). Повреждённые/оборванные данные, выход за границы таблицы и превышение лимитов дают `CompressionException`; при ошибке состояние динамической таблицы и счётчики последнего блока откатываются к состоянию до вызова.
 - Управление таблицей: `setMaxTableSize(int $size): void`, `getMaxTableSize(): int`, `getTableSize(): int`, `getDynamicTable(): array`; у декодера дополнительно `reset(): void`. Размер записи считается как `strlen(name) + strlen(value) + 32` (`ENTRY_OVERHEAD`).
 - Экземпляры stateful: для каждого направления соединения (клиент→сервер и сервер→клиент) нужен свой encoder/decoder, сохраняющий динамическую таблицу между блоками заголовков.
 - Encoder **не** приводит имена к нижнему регистру и не валидирует их — это ответственность протокольного слоя.
@@ -178,11 +181,11 @@ $frame = $core->settings->initialLocalFrame();
 
 - каждая запись — `[string, string]`; имя не пустое, значение проверяется строго по RFC 9113 через общий `Connection\HeaderValidator` (без NUL/CR/LF/управляющих символов и ведущих/завершающих SP/HT);
 - псевдозаголовки `:method`, `:scheme`, `:authority`, `:path` допустимы только до обычных заголовков, не дублируются, неизвестные псевдозаголовки запрещены;
-- `:method` — непустой валидный token; `:scheme` — только `http` или `https`; `:path` — непустой, без пробелов/управляющих символов и `#`, начинается с `/`, либо ровно `*` для `OPTIONS`;
+- `:method` — непустой валидный token; `:scheme` — только `http` или `https` (для обычных и extended CONNECT запросов); `:path` — непустой, без пробелов/управляющих символов и `#`, начинается с `/`, либо ровно `*` для `OPTIONS`; поддерживаются CONNECT (только authority, без `:scheme`/`:path`) и extended CONNECT (`:protocol`-token + `:scheme` + `:path`);
 - обычные имена только в нижнем регистре и состоят из допустимых token-символов;
 - запрещены `connection`, `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`; `te` допускается только со значением `trailers`;
-- `content-length` — только цифры, ведущие нули нормализуются, конфликтующие значения запрещены;
-- authority берётся из `:authority` и/или `Host`; при наличии обоих они должны совпадать без учёта регистра; проверяется синтаксис host/port, включая IPv6 в `[...]`, порт `1..65535`; authority обязателен.
+- `content-length` — только цифры, ведущие нули нормализуются, конфликтующие значения и переполнение `int` запрещены;
+- authority берётся из `:authority` и/или единственного `Host`; дублирующиеся `Host` запрещены, при наличии обоих значения должны совпадать без учёта регистра и дефолтного порта схемы; проверяется синтаксис host/port, включая IPv6 в `[...]`, порт `1..65535`; authority обязателен.
 
 Любое нарушение бросает `HeaderException` (наследник `ProtocolException`).
 

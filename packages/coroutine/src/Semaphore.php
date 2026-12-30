@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace Renesans\Coroutine;
 
+use Renesans\Coroutine\Internal\WaiterQueue;
+
 final class Semaphore
 {
     private readonly int $maxPermits;
 
     private int $available;
 
-    /** @var array<int, array{0: Coroutine, 1: int, 2: ?CancellationToken, 3: ?int}> */
-    private array $waiters = [];
+    /** @var WaiterQueue */
+    private readonly WaiterQueue $waiters;
 
     /** @var array<int, int> */
     private array $granted = [];
@@ -26,6 +28,7 @@ final class Semaphore
 
         $this->maxPermits = $permits;
         $this->available = $permits;
+        $this->waiters = new WaiterQueue();
     }
 
     public function getAvailable(): int
@@ -42,7 +45,7 @@ final class Semaphore
     {
         $this->validateRequest($permits);
 
-        if ($this->waiters !== [] || $this->available < $permits) {
+        if (!$this->waiters->isEmpty() || $this->available < $permits) {
             return false;
         }
 
@@ -59,7 +62,7 @@ final class Semaphore
             $token->throwIfCancelled();
         }
 
-        if ($this->waiters === [] && $this->available >= $permits) {
+        if ($this->waiters->isEmpty() && $this->available >= $permits) {
             $this->available -= $permits;
 
             return;
@@ -71,27 +74,25 @@ final class Semaphore
 
         if ($token !== null) {
             $tokenId = $token->addListener(function () use ($id, $token): void {
-                $waiter = $this->waiters[$id] ?? null;
+                $waiter = $this->waiters->get($id);
 
                 if ($waiter === null) {
                     return;
                 }
 
-                unset($this->waiters[$id]);
+                $this->waiters->remove($id);
                 $token->removeListener($waiter[3]);
                 $this->wake();
                 $waiter[0]->resumeWithError($token->getCancellationError());
             });
         }
 
-        $this->waiters[$id] = [$coroutine, $permits, $token, $tokenId];
+        $this->waiters->push($id, [$coroutine, $permits, $token, $tokenId]);
 
-        $onCancel = function () use ($id): void {
-            $waiter = $this->waiters[$id] ?? null;
+        $onCancel = function (?\Throwable $reason = null) use ($id): void {
+            $waiter = $this->waiters->remove($id);
 
             if ($waiter !== null) {
-                unset($this->waiters[$id]);
-
                 if ($waiter[2] !== null) {
                     $waiter[2]->removeListener($waiter[3]);
                 }
@@ -112,14 +113,10 @@ final class Semaphore
             Coroutine::suspend($onCancel);
         } finally {
             unset($this->granted[$id]);
-            $waiter = $this->waiters[$id] ?? null;
+            $waiter = $this->waiters->remove($id);
 
-            if ($waiter !== null) {
-                unset($this->waiters[$id]);
-
-                if ($waiter[2] !== null) {
-                    $waiter[2]->removeListener($waiter[3]);
-                }
+            if ($waiter !== null && $waiter[2] !== null) {
+                $waiter[2]->removeListener($waiter[3]);
             }
         }
     }
@@ -151,15 +148,20 @@ final class Semaphore
 
     private function wake(): void
     {
-        while ($this->waiters !== []) {
-            $key = \array_key_first($this->waiters);
-            $waiter = $this->waiters[$key];
+        while (true) {
+            $entry = $this->waiters->peek();
+
+            if ($entry === null) {
+                return;
+            }
+
+            [$key, $waiter] = $entry;
 
             if ($waiter[1] > $this->available) {
                 return;
             }
 
-            unset($this->waiters[$key]);
+            $this->waiters->pop();
 
             if ($waiter[2] !== null) {
                 $waiter[2]->removeListener($waiter[3]);

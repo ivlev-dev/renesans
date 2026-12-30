@@ -63,6 +63,11 @@ $optionalReferenceAllowlist = [
     'renesans/http-core' => [
         'renesans/observability' => 'HtmlErrorRenderer извлекает trace_id из Span/SpanContext по строковым именам классов, не требуя пакет; пакет в suggest.',
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+        'renesans/validation' => 'ExceptionMapper распознаёт ValidationException по строковому имени класса через is_a(), не требуя пакет; пакет в suggest.',
+        'renesans/serializer' => 'ExceptionMapper распознаёт исключения сериализатора по строковым именам классов через is_a(), не требуя пакет; пакет в suggest.',
+        'renesans/auth' => 'ExceptionMapper распознаёт AuthenticationException и AuthorizationException по строковым именам классов через is_a(), не требуя пакет; пакет в suggest.',
+        'renesans/auth-contracts' => 'ExceptionMapper распознаёт контрактную AuthorizationException по строковому имени класса через is_a(), не требуя пакет; пакет в suggest.',
+        'renesans/orm' => 'ExceptionMapper распознаёт EntityNotFoundException по строковому имени класса через is_a(), не требуя пакет; пакет в suggest.',
     ],
     'renesans/websocket' => [
         'renesans/redis' => 'RedisBroadcastBridge — опциональный pub/sub-мост для нескольких воркеров; пакет в suggest.',
@@ -79,6 +84,7 @@ $optionalReferenceAllowlist = [
     ],
     'renesans/oauth2-client' => [
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+        'renesans/coroutine' => 'waitForDeviceToken проверяет class_exists(Coroutine) и использует Coroutine\\delay только внутри активной корутины; вне её sleep, пакет в suggest.',
     ],
     'renesans/oauth2-server' => [
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
@@ -172,6 +178,14 @@ $layerBaseline = [];
 $layerIntegrationPackages = ['renesans/application-bindings'];
 
 /**
+ * Исключения для тестовых ссылок: пакет => [целевой пакет => обоснование].
+ * По умолчанию тесты обязаны объявлять все используемые пакеты Renesans в require/require-dev.
+ *
+ * @var array<string, array<string, string>>
+ */
+$testReferenceAllowlist = [];
+
+/**
  * @var array<string, array{
  *     name: string,
  *     dir: string,
@@ -181,7 +195,9 @@ $layerIntegrationPackages = ['renesans/application-bindings'];
  *     require: array<string, string>,
  *     requireDev: array<string, string>,
  *     suggest: array<string, string>,
- *     srcFiles: list<string>
+ *     srcFiles: list<string>,
+ *     testFiles: list<string>,
+ *     hasAutoloadDev: bool
  * }> $packages
  */
 $packages = [];
@@ -279,6 +295,8 @@ foreach ($manifestPaths as $manifestPath) {
     }
 
     $packageDir = dirname($manifestPath);
+    $autoloadDev = $manifest['autoload-dev'] ?? null;
+    $autoloadDevPsr4 = is_array($autoloadDev) ? ($autoloadDev['psr-4'] ?? null) : null;
     $packages[$name] = [
         'name' => $name,
         'dir' => $packageDir,
@@ -289,6 +307,8 @@ foreach ($manifestPaths as $manifestPath) {
         'requireDev' => $requireDev,
         'suggest' => $suggest,
         'srcFiles' => phpFilesInDirectory($packageDir . '/src'),
+        'testFiles' => phpFilesInDirectory($packageDir . '/tests'),
+        'hasAutoloadDev' => is_array($autoloadDevPsr4) && $autoloadDevPsr4 !== [],
     ];
 }
 
@@ -306,7 +326,9 @@ foreach ($manifestPaths as $manifestPath) {
  *     require: array<string, string>,
  *     requireDev: array<string, string>,
  *     suggest: array<string, string>,
- *     srcFiles: list<string>
+ *     srcFiles: list<string>,
+ *     testFiles: list<string>,
+ *     hasAutoloadDev: bool
  * }> $packages
  * @return array<string, string>
  */
@@ -422,7 +444,12 @@ function isExtensionSymbolGuarded(string $rawSource, string $extension, string $
         return false;
     }
 
-    return preg_match("~\\b{$check}\\s*\\(\\s*['\"]{$quotedSymbol}['\"]\\s*\\)~i", $rawSource) === 1;
+    if (preg_match("~\\b{$check}\\s*\\(\\s*['\"]{$quotedSymbol}['\"]\\s*\\)~i", $rawSource) === 1) {
+        return true;
+    }
+
+    return $kind === 'class'
+        && preg_match("~\\b{$check}\\s*\\(\\s*\\\\?{$quotedSymbol}::class\\s*\\)~i", $rawSource) === 1;
 }
 
 /**
@@ -686,6 +713,70 @@ foreach ($optionalReferenceAllowlist as $packageName => $targets) {
     }
 }
 
+// 1b. Ссылки на пакеты Renesans в тестах и тестовые dev-зависимости.
+$totalTestReferences = 0;
+foreach ($packages as $name => $package) {
+    if ($package['testFiles'] === []) {
+        continue;
+    }
+
+    if (!$package['hasAutoloadDev']) {
+        $errors[] = "Пакет {$name}: есть каталог tests, но не объявлен autoload-dev.psr-4";
+    }
+
+    if (!isset($package['require']['phpunit/phpunit']) && !isset($package['requireDev']['phpunit/phpunit'])) {
+        $errors[] = "Пакет {$name}: есть тесты, но phpunit/phpunit не указан в require или require-dev";
+    }
+
+    /** @var array<string, array<string, true>> $testReferences */
+    $testReferences = [];
+
+    foreach ($package['testFiles'] as $file) {
+        $source = file_get_contents($file);
+        if ($source === false) {
+            $errors[] = "Не удалось прочитать тест {$file}";
+            continue;
+        }
+
+        $relativeFile = str_starts_with($file, $root . '/') ? substr($file, strlen($root) + 1) : $file;
+        foreach (collectRenesansReferences($relativeFile, $source, $name, $namespaceToPackages, $classToPackage) as $target => $locations) {
+            foreach ($locations as $location) {
+                $testReferences[$target][$location] = true;
+            }
+        }
+    }
+
+    foreach ($testReferences as $target => $locations) {
+        $totalTestReferences++;
+
+        if (isset($package['require'][$target]) || isset($package['requireDev'][$target])) {
+            continue;
+        }
+
+        $reason = $testReferenceAllowlist[$name][$target] ?? null;
+        if ($reason !== null) {
+            $warnings[] = "Тестовая зависимость {$name} -> {$target} разрешена исключением: {$reason}";
+            continue;
+        }
+
+        $sample = implode(', ', array_slice(array_keys($locations), 0, 3));
+        $errors[] = "Пакет {$name}: тесты ссылаются на {$target} ({$sample}), но {$target} не указан в require или require-dev";
+    }
+}
+
+foreach ($testReferenceAllowlist as $packageName => $targets) {
+    if (!isset($packages[$packageName])) {
+        $warnings[] = "Test allowlist ссылается на несуществующий пакет {$packageName}";
+        continue;
+    }
+
+    foreach ($targets as $target => $reason) {
+        if (isset($packages[$packageName]['require'][$target]) || isset($packages[$packageName]['requireDev'][$target])) {
+            $warnings[] = "Test allowlist для {$packageName} -> {$target} устарел: зависимость уже объявлена ({$reason})";
+        }
+    }
+}
+
 // 2. Расширения PHP.
 $totalExtensions = 0;
 foreach ($packages as $name => $package) {
@@ -846,7 +937,7 @@ foreach ($layerBaseline as $packageName => $targets) {
 
 // Вывод результатов.
 echo "Проверка зависимостей пакетов: пакетов=" . count($packages)
-    . ", ссылок между пакетами={$totalReferences}, использований расширений={$totalExtensions}\n";
+    . ", ссылок между пакетами={$totalReferences}, тестовых ссылок={$totalTestReferences}, использований расширений={$totalExtensions}\n";
 
 if ($knownLayerViolations !== []) {
     echo "Известные нарушения слоёв (baseline, не блокируют проверку):\n";

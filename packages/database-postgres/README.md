@@ -1,5 +1,7 @@
 # renesans/database-postgres
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Асинхронный драйвер PostgreSQL для `renesans/database`: wire-протокол v3, аутентификация SCRAM-SHA-256 / MD5 / cleartext, extended query protocol с типизацией параметров и декодированием результатов, транзакции и вложенные savepoints.
 
 ## Установка

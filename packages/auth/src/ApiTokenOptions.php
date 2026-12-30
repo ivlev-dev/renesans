@@ -8,9 +8,11 @@ use InvalidArgumentException;
 
 final readonly class ApiTokenOptions
 {
+    public const int DEFAULT_TTL = 2592000;
+
     public function __construct(
         public string $prefix = 'rnsp_',
-        public ?int $defaultTtl = null,
+        public ?int $defaultTtl = self::DEFAULT_TTL,
         public int $selectorBytes = 16,
         public int $tokenBytes = 32,
     ) {

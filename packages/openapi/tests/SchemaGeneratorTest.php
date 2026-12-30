@@ -14,6 +14,7 @@ use Renesans\OpenApi\Tests\Fixtures\ConstructorDocDto;
 use Renesans\OpenApi\Tests\Fixtures\EnumBucketDto;
 use Renesans\OpenApi\Tests\Fixtures\GenericDto;
 use Renesans\OpenApi\Tests\Fixtures\PriorityEnum;
+use Renesans\OpenApi\Tests\Fixtures\PrivatePromotedDto;
 use Renesans\OpenApi\Tests\Fixtures\RecursiveNodeDto;
 use Renesans\OpenApi\Tests\Fixtures\SchemaMetaDto;
 use Renesans\OpenApi\Tests\Fixtures\SelfRefDto;
@@ -184,6 +185,17 @@ final class SchemaGeneratorTest extends TestCase
         self::assertFalse($renamed['writeOnly']);
         self::assertTrue($renamed['deprecated']);
         self::assertArrayNotHasKey('value', $meta['properties']);
+    }
+
+    public function testOnlyPublicPromotedPropertiesAreIncluded(): void
+    {
+        $generator = new SchemaGenerator();
+        $generator->schemaForClass(PrivatePromotedDto::class);
+        $properties = $generator->components()['PrivatePromotedDto']['properties'] ?? [];
+
+        self::assertArrayHasKey('visible', $properties);
+        self::assertArrayNotHasKey('hidden', $properties);
+        self::assertArrayNotHasKey('protectedValue', $properties);
     }
 
     public function testValidationConstraintsMapping(): void

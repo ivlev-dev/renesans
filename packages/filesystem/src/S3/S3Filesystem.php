@@ -14,6 +14,7 @@ use Renesans\Filesystem\Exception\InvalidPathException;
 use Renesans\Filesystem\Exception\S3Exception;
 use Renesans\Filesystem\Exception\UnableToReadFileException;
 use Renesans\Filesystem\Exception\UnableToWriteFileException;
+use Renesans\Filesystem\ExclusiveFilesystemInterface;
 use Renesans\Filesystem\FileMetadata;
 use Renesans\Filesystem\FilesystemInterface;
 use Renesans\Filesystem\Internal\Expiration;
@@ -25,8 +26,9 @@ use Renesans\Filesystem\S3\Internal\S3ObjectLister;
 use Renesans\Filesystem\S3\Internal\S3PathResolver;
 use Renesans\Filesystem\S3\Internal\S3RequestSender;
 use Renesans\Filesystem\S3\Internal\S3XmlParser;
+use Renesans\Http\Message\Stream;
 
-final class S3Filesystem implements FilesystemInterface
+final class S3Filesystem implements FilesystemInterface, ExclusiveFilesystemInterface
 {
     private const MAX_PRESIGN_TTL = 604800;
 
@@ -92,6 +94,22 @@ final class S3Filesystem implements FilesystemInterface
      */
     public function put(string $path, string|StreamInterface $contents, array $options = []): void
     {
+        $this->putInternal($path, $contents, $options, false);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    public function writeStreamExclusive(string $path, StreamInterface $stream, array $options = []): bool
+    {
+        return $this->putInternal($path, $stream, $options, true);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function putInternal(string $path, string|StreamInterface $contents, array $options, bool $exclusive): bool
+    {
         $normalized = PathNormalizer::normalizeFile($path);
 
         if ($contents instanceof StreamInterface) {
@@ -101,14 +119,27 @@ final class S3Filesystem implements FilesystemInterface
             if ($contents->isSeekable()) {
                 $contents->rewind();
             }
-            $body = $contents->getContents();
+            $body = $contents;
         } else {
             $body = $contents;
         }
 
         $headers = $this->objectHeaders->build($options);
+
+        if ($exclusive) {
+            $headers['if-none-match'] = '*';
+        }
+
         $response = $this->send('PUT', $normalized, [], $headers, $body);
+        $status = $response->getStatusCode();
+
+        if ($exclusive && ($status === 412 || $status === 409)) {
+            return false;
+        }
+
         $this->errors->assertSuccessful($response);
+
+        return true;
     }
 
     /**
@@ -128,13 +159,20 @@ final class S3Filesystem implements FilesystemInterface
             throw new FileNotFoundException('Source file not found: ' . $sourcePath);
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
-        $contents = @file_get_contents($sourcePath);
-        if ($contents === false) {
+        $handle = self::quietMixed(fn (): mixed => fopen($sourcePath, 'rb'));
+
+        if ($handle === false) {
             throw new UnableToReadFileException('Unable to read source file: ' . $sourcePath);
         }
 
-        $this->put($path, $contents, $options);
+        try {
+            $stream = new Stream($handle);
+            $this->put($path, $stream, $options);
+        } finally {
+            if (is_resource($handle)) {
+                fclose($handle);
+            }
+        }
     }
 
     public function exists(string $path): bool
@@ -357,7 +395,7 @@ final class S3Filesystem implements FilesystemInterface
         string $normalizedPath,
         array $query,
         array $headers,
-        ?string $body,
+        string|StreamInterface|null $body,
     ): ResponseInterface {
         $rawPath = $this->paths->rawPath($this->paths->objectKey($normalizedPath));
 
@@ -374,5 +412,18 @@ final class S3Filesystem implements FilesystemInterface
         $this->errors->assertSuccessful($response);
 
         return $response;
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+        }
     }
 }

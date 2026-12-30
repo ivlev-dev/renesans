@@ -65,7 +65,7 @@ read by bundled providers and `HttpKernel`:
 |---|---|
 | `app` | `env` (`production`/`development`/`testing`), `debug`, `name`, `url`, `providers` (service provider classes) |
 | `http` | `address`, `handler`, `middleware`, `options` (`HttpServerOptions` fields), `server_options` (`ServerOptions`/TLS), `shutdown_timeout` |
-| `logging` | `channel`, `level`, `format`, `handlers` (see [Logger](../../packages/logger/README.md)) |
+| `logging` | `channel`, `level`, `format`, `handlers` (see [Logger](https://github.com/ivlev-dev/renesans/blob/main/packages/logger/README.md)) |
 | `database` / `orm` | connections and entity classes for `Bindings\Orm\OrmServiceProvider` / `Bindings\Migrations\MigrationServiceProvider` (`renesans/application-bindings`) |
 | `cache` | default store and `stores` (`memory`, `file`, `redis`) for `Bindings\Cache\CacheServiceProvider` |
 | `session`, `auth`, `mail`, `queue`, `scheduler`, `rate_limit`, `webhooks` | package-specific configuration consumed by their providers and `skeleton`; `rate_limit` forbids an implicit `memory` store in production (set a shared store or `allow_implicit_memory: true`), `scheduler`/`runDue` defaults to `taskTimeoutSeconds=300`, SMTP `AUTH` without TLS is rejected unless `allowInsecureAuth` is explicitly enabled |
@@ -113,7 +113,7 @@ only, not recommended in production). The skeleton bootstrap uses
 
 ## Environment variables in skeleton
 
-Full template: [`skeleton/.env.example`](../../skeleton/.env.example).
+Full template: [`skeleton/.env.example`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/.env.example).
 
 | Variable | Default | Purpose |
 |---|---|---|

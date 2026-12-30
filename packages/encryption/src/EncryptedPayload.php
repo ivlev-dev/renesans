@@ -8,6 +8,8 @@ final readonly class EncryptedPayload
 {
     public const VERSION = '1';
 
+    public const int MAX_ENCODED_LENGTH = 22_369_626;
+
     public function __construct(
         public string $kid,
         public string $nonce,
@@ -46,7 +48,11 @@ final readonly class EncryptedPayload
 
     public static function fromString(string $payload): self
     {
-        $parts = explode(':', $payload);
+        if (strlen($payload) > self::MAX_ENCODED_LENGTH) {
+            throw new DecryptionException('Encrypted payload is too large');
+        }
+
+        $parts = explode(':', $payload, 5);
         if (count($parts) !== 5) {
             throw new DecryptionException('Invalid payload format');
         }

@@ -9,6 +9,8 @@ use Renesans\WebDav\Exceptions\AccessDeniedException;
 
 final class PathNormalizer
 {
+    private const string FORBIDDEN_CHARACTERS = "\\\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f";
+
     public static function normalizeBasePath(string $basePath): string
     {
         if ($basePath !== '' && $basePath !== '/') {
@@ -64,6 +66,7 @@ final class PathNormalizer
             && \strpos($path, '//') === false
             && \strpos($path, '/.') === false
             && \strpos($path, "\0") === false
+            && \strpbrk($path, self::FORBIDDEN_CHARACTERS) === false
         ) {
             return $path;
         }
@@ -80,7 +83,7 @@ final class PathNormalizer
                 throw new AccessDeniedException('Path traversal is not allowed');
             }
 
-            if (\str_contains($segment, "\0")) {
+            if (\strpbrk($segment, self::FORBIDDEN_CHARACTERS) !== false) {
                 throw new BadRequestException('Invalid path segment');
             }
 
@@ -115,7 +118,7 @@ final class PathNormalizer
 
                 $decoded = \rawurldecode($segment);
 
-                if (\str_contains($decoded, '/') || \str_contains($decoded, "\0")) {
+                if (\str_contains($decoded, '/') || \strpbrk($decoded, self::FORBIDDEN_CHARACTERS) !== false) {
                     throw new BadRequestException('Invalid encoded path segment');
                 }
 
@@ -146,6 +149,17 @@ final class PathNormalizer
         }
 
         return \substr($decodedPath, \strlen($base));
+    }
+
+    public static function containsReservedSegment(string $path): bool
+    {
+        foreach (\explode('/', \trim(self::normalize($path), '/')) as $segment) {
+            if (LocalDavBackend::isReservedName($segment)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function parent(string $path): ?string

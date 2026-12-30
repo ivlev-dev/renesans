@@ -28,7 +28,11 @@ final class TwoFactorRegistrar
     public function register(Application $app, Container $container): void
     {
         $container->singleton(TwoFactorOptions::class, static function () use ($app): TwoFactorOptions {
+            $pepper = $app->env('APP_KEY', '');
+            $pepper = is_string($pepper) && trim($pepper) !== '' ? $pepper : null;
+
             return new TwoFactorOptions(
+                recoveryPepper: $pepper,
                 issuer: ConfigHelper::stringConfig($app, 'auth.two_factor.issuer', 'Renesans'),
                 digits: ConfigHelper::intConfig($app, 'auth.two_factor.digits', 6),
                 period: ConfigHelper::intConfig($app, 'auth.two_factor.period', 30),

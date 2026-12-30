@@ -48,24 +48,46 @@ final class SqliteDriver implements DriverInterface
             throw new \InvalidArgumentException('SQLite request_timeout option must be positive');
         }
 
+        if ($path !== ':memory:') {
+            if (\str_contains($path, "\0")) {
+                throw new \InvalidArgumentException('SQLite database path must not contain a null byte');
+            }
+
+            if (\is_link($path)) {
+                throw new \InvalidArgumentException('SQLite database path must not be a symbolic link');
+            }
+        }
+
         $isMemory = $path === ':memory:';
         $journalMode = $options->getOption('journal_mode', $isMemory ? null : 'WAL');
 
-        if ($journalMode !== null && !\is_string($journalMode)) {
-            throw new \InvalidArgumentException('SQLite journal_mode option must be a string');
+        if ($journalMode !== null) {
+            if (!\is_string($journalMode)) {
+                throw new \InvalidArgumentException('SQLite journal_mode option must be a string');
+            }
+
+            $normalizedJournal = \strtoupper(\trim($journalMode));
+
+            if ($normalizedJournal !== '' && !\in_array($normalizedJournal, ['DELETE', 'TRUNCATE', 'PERSIST', 'MEMORY', 'WAL', 'OFF'], true)) {
+                throw new \InvalidArgumentException('Unsupported SQLite journal_mode: ' . $journalMode);
+            }
         }
 
-        $foreignKeys = $options->getOption('foreign_keys', true);
+        $foreignKeys = self::parseBoolOption($options->getOption('foreign_keys', true), 'foreign_keys');
 
-        if (!\is_bool($foreignKeys)) {
-            $foreignKeys = (bool) $foreignKeys;
-        }
-
-        $defaultSynchronous = $journalMode !== null && \strtoupper($journalMode) === 'WAL' ? 'NORMAL' : null;
+        $defaultSynchronous = $journalMode !== null && \strtoupper(\trim((string) $journalMode)) === 'WAL' ? 'NORMAL' : null;
         $synchronous = $options->getOption('synchronous', $defaultSynchronous);
 
-        if ($synchronous !== null && !\is_string($synchronous)) {
-            throw new \InvalidArgumentException('SQLite synchronous option must be a string');
+        if ($synchronous !== null) {
+            if (!\is_string($synchronous)) {
+                throw new \InvalidArgumentException('SQLite synchronous option must be a string');
+            }
+
+            $normalizedSynchronous = \strtoupper(\trim($synchronous));
+
+            if ($normalizedSynchronous !== '' && !\in_array($normalizedSynchronous, ['OFF', 'NORMAL', 'FULL', 'EXTRA', '0', '1', '2', '3'], true)) {
+                throw new \InvalidArgumentException('Unsupported SQLite synchronous mode: ' . $synchronous);
+            }
         }
 
         $config = [
@@ -82,5 +104,30 @@ final class SqliteDriver implements DriverInterface
     public function getName(): string
     {
         return 'sqlite';
+    }
+
+    private static function parseBoolOption(mixed $value, string $name): bool
+    {
+        if (\is_bool($value)) {
+            return $value;
+        }
+
+        if ($value === 0 || $value === 1) {
+            return $value === 1;
+        }
+
+        if (\is_string($value)) {
+            $normalized = \strtolower(\trim($value));
+
+            if (\in_array($normalized, ['1', 'true', 'yes', 'on'], true)) {
+                return true;
+            }
+
+            if (\in_array($normalized, ['0', 'false', 'no', 'off'], true)) {
+                return false;
+            }
+        }
+
+        throw new \InvalidArgumentException('SQLite ' . $name . ' option must be a boolean');
     }
 }

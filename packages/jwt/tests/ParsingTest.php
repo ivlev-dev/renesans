@@ -171,6 +171,44 @@ final class ParsingTest extends TestCase
     }
 
     #[Test]
+    public function rejectsCriticalHeadersDuplicateMembersAndOversizedTokens(): void
+    {
+        $secret = self::SECRET;
+        $manager = new JwtManager(new HmacKey($secret), new JwtOptions(maxTokenLength: 1024));
+
+        $sign = static function (string $header, string $payload) use ($secret): string {
+            $headerSegment = Base64Url::encode($header);
+            $payloadSegment = Base64Url::encode($payload);
+            $signature = Base64Url::encode(hash_hmac('sha256', $headerSegment . '.' . $payloadSegment, $secret, true));
+
+            return $headerSegment . '.' . $payloadSegment . '.' . $signature;
+        };
+
+        $crit = $sign('{"alg":"HS256","crit":["exp"]}', '{"sub":"u","exp":' . self::EXP . '}');
+        $duplicateHeader = $sign('{"alg":"HS256","alg":"HS256"}', '{"sub":"u","exp":' . self::EXP . '}');
+        $duplicatePayload = $sign('{"alg":"HS256"}', '{"sub":"a","sub":"b","exp":' . self::EXP . '}');
+        $escapedDuplicate = $sign('{"alg":"HS256"}', '{"sub":"a","\u0073ub":"b","exp":' . self::EXP . '}');
+
+        foreach ([$crit, $duplicateHeader, $duplicatePayload, $escapedDuplicate] as $token) {
+            try {
+                $manager->validate($token);
+                self::fail('Expected invalid token rejection');
+            } catch (InvalidTokenException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $oversized = $sign('{"alg":"HS256"}', '{"sub":"u","exp":' . self::EXP . ',"pad":"' . str_repeat('a', 2000) . '"}');
+
+        try {
+            $manager->validate($oversized);
+            self::fail('Expected oversized token rejection');
+        } catch (InvalidTokenException) {
+            self::addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
     public function issueUsesAlgorithmFromOptionsWhenNotPassed(): void
     {
         $options = new JwtOptions(algorithm: \Renesans\Jwt\Algorithm::HS512, typ: 'JWT', clock: static fn (): int => 1_000);

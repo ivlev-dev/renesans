@@ -32,7 +32,7 @@ final class CookieMiddlewareTest extends TestCase
         $response = $middleware->process(new ServerRequest('GET', 'https://example.com/'), $handler);
 
         self::assertInstanceOf(CookieJar::class, $capturedJar);
-        self::assertSame(['session=abc; Path=/; HttpOnly; SameSite=Lax'], $response->getHeader('Set-Cookie'));
+        self::assertSame(['session=abc; Path=/; Secure; HttpOnly; SameSite=Lax'], $response->getHeader('Set-Cookie'));
     }
 
     public function testExistingSetCookieAndJarRemoveArePreserved(): void

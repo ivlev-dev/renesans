@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM php:8.6-nts-bookworm
+FROM php:8.6-nts-bookworm@sha256:cbb8f3803a71d38d6b6075247df00b982eefdeae8ff8e40e755fda85e14c4ae1
 
 ARG USER_ID=1000
 ARG GROUP_ID=1000
@@ -29,8 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
     && docker-php-ext-install -j"$(nproc)" zip intl exif gd mbstring pcntl
 
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
-COPY --from=ghcr.io/php/pie:bin /pie /usr/bin/pie
+COPY --from=composer:2@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e /usr/bin/composer /usr/bin/composer
+COPY --from=ghcr.io/php/pie:bin@sha256:884a8acc7c2ead5091d93aa584d2af7f339ece214071c0abc80e0dae29093747 /pie /usr/bin/pie
 
 RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
     if [ -n "${GITHUB_TOKEN:-}" ]; then export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"${GITHUB_TOKEN}\"}}"; else :; fi \

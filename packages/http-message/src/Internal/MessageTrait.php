@@ -10,6 +10,8 @@ use Renesans\Http\Message\Stream;
 
 trait MessageTrait
 {
+    private const string FORBIDDEN_HEADER_VALUE_CHARS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F";
+
     /**
      * @var array<string, array{name: string, values: list<string>}>
      */
@@ -27,12 +29,7 @@ trait MessageTrait
         foreach ($headers as $name => $value) {
             if (is_string($value)) {
                 $key = Header::key($name);
-                $valueLength = strlen($value);
-
-                if (strcspn($value, "\r\n") !== $valueLength) {
-                    throw new InvalidArgumentException('Header value must not contain CR or LF characters');
-                }
-
+                self::assertValidHeaderValue($value);
                 $this->headers[$key] = ['name' => $name, 'values' => [trim($value)]];
 
                 continue;
@@ -69,11 +66,7 @@ trait MessageTrait
     {
         if (is_string($value) || is_int($value) || is_float($value) || $value instanceof \Stringable) {
             $string = (string) $value;
-            $length = strlen($string);
-
-            if (strcspn($string, "\r\n") !== $length) {
-                throw new InvalidArgumentException('Header value must not contain CR or LF characters');
-            }
+            self::assertValidHeaderValue($string);
 
             return [trim($string)];
         }
@@ -90,16 +83,18 @@ trait MessageTrait
             }
 
             $string = (string) $item;
-            $length = strlen($string);
-
-            if (strcspn($string, "\r\n") !== $length) {
-                throw new InvalidArgumentException('Header value must not contain CR or LF characters');
-            }
-
+            self::assertValidHeaderValue($string);
             $normalized[] = trim($string);
         }
 
         return $normalized;
+    }
+
+    private static function assertValidHeaderValue(string $value): void
+    {
+        if (strcspn($value, self::FORBIDDEN_HEADER_VALUE_CHARS) !== strlen($value)) {
+            throw new InvalidArgumentException('Header value must not contain control characters');
+        }
     }
 
     /**

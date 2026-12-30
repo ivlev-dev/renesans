@@ -80,11 +80,13 @@ _Публичных членов, объявленных в этом типе, �
 - `public function info(string $hash): ?Renesans\Password\PasswordHashInfo`
 - `public function infoOrFail(string $hash): Renesans\Password\PasswordHashInfo`
 - `public function needsRehash(string $hash): bool`
+- `public function needsRehashWithInfo(string $hash, Renesans\Password\PasswordHashInfo $info): bool`
 - `public function options(): Renesans\Password\PasswordHasherOptions`
 - `public function precomputeDummyHash(): string`
 - `public function verify(string $password, string $hash): bool`
 - `public function verifyAndRehash(string $password, string $hash): ?string`
 - `public function verifyDummy(string $password): bool`
+- `public function verifyWithInfo(string $password, string $hash, Renesans\Password\PasswordHashInfo $info): bool`
 
 ## `Renesans\Password\PasswordHasherOptions`
 
@@ -140,6 +142,8 @@ _Публичных членов, объявленных в этом типе, �
 - `public function assertValid(string $password): void`
 - `public static function bcryptCompatible(): Renesans\Password\PasswordPolicy`
 - `public static function defaults(): Renesans\Password\PasswordPolicy`
+- `public static function forHasher(Renesans\Password\PasswordHasher $hasher): Renesans\Password\PasswordPolicy`
+- `public static function fromHasherOptions(Renesans\Password\PasswordHasherOptions $options): Renesans\Password\PasswordPolicy`
 - `public function validate(string $password): Renesans\Password\PasswordPolicyResult`
 
 ## `Renesans\Password\PasswordPolicyException`

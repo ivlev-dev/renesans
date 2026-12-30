@@ -20,6 +20,17 @@ final class CoverageCheckTest extends TestCase
         'jwt',
         'auth',
         'security',
+        'oauth2-server',
+        'oidc',
+        'webauthn',
+        'two-factor',
+        'redis',
+        'database',
+        'database-mysql',
+        'database-postgres',
+        'database-sqlite',
+        'websocket',
+        'webhooks',
         'application-bindings',
         'auth-audit',
         'auth-storage',
@@ -139,6 +150,158 @@ final class CoverageCheckTest extends TestCase
 
         self::assertSame(1, $empty['exit_code']);
         self::assertStringContainsString('нет stmt-строк', $empty['stderr']);
+
+        $invalidClassFloor = $this->runScript(['--min-class-line=101']);
+
+        self::assertSame(1, $invalidClassFloor['exit_code']);
+        self::assertStringContainsString('--min-class-line', $invalidClassFloor['stderr']);
+    }
+
+    #[Test]
+    public function enforcesBranchFloorWhenBranchDataIsPresent(): void
+    {
+        $path = $this->writeClover($this->packagesWithLines([true, true]), [1, 2]);
+
+        $ok = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-branch=50',
+        ]);
+
+        self::assertSame(0, $ok['exit_code'], $ok['stderr']);
+        self::assertStringContainsString('50.00%', $ok['stdout']);
+
+        $failed = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-branch=60',
+        ]);
+
+        self::assertSame(1, $failed['exit_code']);
+        self::assertStringContainsString('покрытие ветвлений', $failed['stderr']);
+    }
+
+    #[Test]
+    public function skipsBranchFloorWhenBranchDataIsAbsent(): void
+    {
+        $path = $this->writeClover($this->packagesWithLines([true, true]));
+
+        $result = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-branch=90',
+        ]);
+
+        self::assertSame(0, $result['exit_code'], $result['stderr']);
+        self::assertStringContainsString('данные conditionals отсутствуют', $result['stdout']);
+    }
+
+    #[Test]
+    public function enforcesFileFloorAndSkipsSmallFiles(): void
+    {
+        $path = $this->writeClover($this->packagesWithLines([true, true, true, true, false]));
+
+        $ok = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-file-line=80',
+        ]);
+
+        self::assertSame(0, $ok['exit_code'], $ok['stderr']);
+        self::assertStringContainsString('Покрытие строк файлов ниже 80.00%: 0 файлов', $ok['stdout']);
+
+        $failed = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-file-line=81',
+        ]);
+
+        self::assertSame(1, $failed['exit_code']);
+        self::assertStringContainsString('файлов ниже порога покрытия строк 81.00%', $failed['stderr']);
+
+        $smallPath = $this->writeClover($this->packagesWithLines([true, false]));
+
+        $small = $this->runScript([
+            '--coverage=' . $smallPath,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-file-line=100',
+        ]);
+
+        self::assertSame(0, $small['exit_code'], $small['stderr']);
+        self::assertStringContainsString('0 файлов', $small['stdout']);
+    }
+
+    #[Test]
+    public function enforcesClassFloorAndSkipsSmallClasses(): void
+    {
+        $path = $this->writeClover($this->packagesWithLines([true, true, true, false, false]));
+
+        $ok = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-class-line=60',
+        ]);
+
+        self::assertSame(0, $ok['exit_code'], $ok['stderr']);
+        self::assertStringContainsString('Покрытие строк классов ниже 60.00%: 0 классов', $ok['stdout']);
+
+        $failed = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-class-line=61',
+        ]);
+
+        self::assertSame(1, $failed['exit_code']);
+        self::assertStringContainsString('классов ниже порога покрытия строк 61.00%', $failed['stderr']);
+        self::assertStringContainsString('Sample\\', $failed['stderr']);
+
+        $smallPath = $this->writeClover($this->packagesWithLines([true, false]));
+
+        $small = $this->runScript([
+            '--coverage=' . $smallPath,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-class-line=100',
+        ]);
+
+        self::assertSame(0, $small['exit_code'], $small['stderr']);
+        self::assertStringContainsString('0 классов', $small['stdout']);
+    }
+
+    #[Test]
+    public function excludesBootstrapAliasesAndSubprocessEntrypointsFromFloor(): void
+    {
+        $path = $this->writeClover(
+            $this->packagesWithLines([true, true, true, true, true]),
+            null,
+            [
+                '/app/packages/http-core/src/aliases.php' => [false, false, false, false, false, false],
+                '/app/packages/runtime/src/Runtime.php' => [false, false, false, false, false, false],
+                '/app/packages/runtime/src/WorkerProcess.php' => [false, false, false, false, false, false],
+                '/app/packages/application/src/Runtime/HttpServerWorker.php' => [false, false, false, false, false, false],
+                '/app/packages/database-sqlite/src/Worker/sqlite_worker.php' => [false, false, false, false, false, false],
+            ],
+        );
+
+        $result = $this->runScript([
+            '--coverage=' . $path,
+            '--min-total=0',
+            '--min-critical=0',
+            '--min-file-line=100',
+            '--min-class-line=100',
+        ]);
+
+        self::assertSame(0, $result['exit_code'], $result['stderr']);
+        self::assertStringContainsString('0 файлов', $result['stdout']);
+        self::assertStringContainsString('0 классов', $result['stdout']);
     }
 
     #[Test]
@@ -150,6 +313,9 @@ final class CoverageCheckTest extends TestCase
         self::assertStringContainsString('Использование: php scripts/check-coverage.php', $result['stdout']);
         self::assertStringContainsString('(по умолчанию 80)', $result['stdout']);
         self::assertStringContainsString('(по умолчанию 70)', $result['stdout']);
+        self::assertStringContainsString('--min-class-line=PERCENT', $result['stdout']);
+        self::assertStringContainsString('не менее чем 5 stmt-строками', $result['stdout']);
+        self::assertStringContainsString('bootstrap-алиасы', $result['stdout']);
         self::assertStringContainsString('application-bindings', $result['stdout']);
     }
 
@@ -182,20 +348,24 @@ final class CoverageCheckTest extends TestCase
 
     /**
      * @param array<string, list<bool>> $packages
+     * @param array{0: int, 1: int}|null $branches
+     * @param array<string, list<bool>> $extraFiles
      */
-    private function writeClover(array $packages): string
+    private function writeClover(array $packages, ?array $branches = null, array $extraFiles = []): string
     {
         $xml = '<?xml version="1.0" encoding="UTF-8"?><coverage><project>';
 
         foreach ($packages as $package => $lines) {
-            $name = \htmlspecialchars('/app/packages/' . $package . '/src/Sample.php', \ENT_XML1);
-            $xml .= '<file name="' . $name . '">';
+            $name = '/app/packages/' . $package . '/src/Sample.php';
+            $className = 'Sample\\' . \str_replace(' ', '', \ucwords(\str_replace(['-', '_'], ' ', $package))) . 'Class';
+            $xml .= $this->fileXml($name, $className, $lines, $branches);
+        }
 
-            foreach ($lines as $index => $covered) {
-                $xml .= '<line num="' . ($index + 1) . '" type="stmt" count="' . ($covered ? 1 : 0) . '"/>';
-            }
+        $index = 0;
 
-            $xml .= '</file>';
+        foreach ($extraFiles as $filePath => $lines) {
+            $className = 'Sample\\ExtraClass' . (++$index);
+            $xml .= $this->fileXml($filePath, $className, $lines);
         }
 
         $xml .= '</project></coverage>';
@@ -210,6 +380,30 @@ final class CoverageCheckTest extends TestCase
         $this->paths[] = $path;
 
         return $path;
+    }
+
+    /**
+     * @param list<bool> $lines
+     * @param array{0: int, 1: int}|null $branches
+     */
+    private function fileXml(string $name, string $className, array $lines, ?array $branches = null): string
+    {
+        $xml = '<file name="' . \htmlspecialchars($name, \ENT_XML1) . '">';
+
+        if ($branches !== null) {
+            $xml .= '<metrics conditionals="' . $branches[1] . '" coveredconditionals="' . $branches[0] . '"/>';
+        }
+
+        $coveredCount = \count(\array_filter($lines));
+        $xml .= '<class name="' . \htmlspecialchars($className, \ENT_XML1) . '" namespace="Sample">';
+        $xml .= '<metrics statements="' . \count($lines) . '" coveredstatements="' . $coveredCount . '"/>';
+        $xml .= '</class>';
+
+        foreach ($lines as $index => $covered) {
+            $xml .= '<line num="' . ($index + 1) . '" type="stmt" count="' . ($covered ? 1 : 0) . '"/>';
+        }
+
+        return $xml . '</file>';
     }
 
     /**

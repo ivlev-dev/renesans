@@ -6,6 +6,9 @@
     "require": {
         "php": "^8.6"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Http2\\": "src/"

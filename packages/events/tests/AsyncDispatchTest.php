@@ -313,6 +313,23 @@ final class AsyncDispatchTest extends TestCase
         self::assertSame(['async', 'after'], $calls);
     }
 
+    #[Test]
+    public function dispatchAsyncDoesNotInvokeListenersForAlreadyStoppedEvent(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $calls = [];
+        $dispatcher->listen('stopped.async', static function () use (&$calls): void {
+            $calls[] = 'listener';
+        });
+        $event = new NamedEvent('stopped.async');
+        $event->stopPropagation();
+
+        $result = $this->runInCoroutine(static fn () => $dispatcher->dispatchAsync($event)->await());
+
+        self::assertSame($event, $result);
+        self::assertSame([], $calls);
+    }
+
     /**
      * @param callable(): mixed $callback
      */

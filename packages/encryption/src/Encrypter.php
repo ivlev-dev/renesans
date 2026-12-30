@@ -18,9 +18,13 @@ final class Encrypter
         $this->keyBytes = $key->bytes();
     }
 
-    public static function fromSecret(string $secret, string $kid = 'default', string $salt = ''): self
-    {
-        return new self(Key::derive($secret, $salt), $kid);
+    public static function fromSecret(
+        string $secret,
+        string $kid = 'default',
+        string $salt = '',
+        KeyDerivation $derivation = KeyDerivation::V2,
+    ): self {
+        return new self(Key::derive($secret, $salt, $derivation), $kid);
     }
 
     public function kid(): string

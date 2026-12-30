@@ -84,6 +84,7 @@ final class HandlerRegistryTest extends QueueTestCase
             timeout: 12.5,
             uniqueId: 'unique-1',
             reservationToken: 'token-1',
+            metadata: ['traceparent' => '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'],
         );
 
         $encoded = $serializer->encode($message);

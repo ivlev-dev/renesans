@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/src/HttpClientMetrics.php';
+require_once dirname(__DIR__) . '/src/Stats.php';
 
 use Psr\Http\Message\ResponseInterface;
-use Renesans\Benchmarks\PhpCommand;
+use Renesans\Benchmarks\BenchmarkRunner;
+use Renesans\Benchmarks\Environment;
+use Renesans\Benchmarks\HttpClientMetrics;
+use Renesans\Benchmarks\Report;
 use Renesans\Benchmarks\Result;
 use Renesans\Benchmarks\ServerProcess;
 use Renesans\Coroutine\Future;
@@ -35,21 +40,9 @@ function awaitFuture(Future $future, EventLoop $loop): mixed
  */
 function summarize(array $rtts, float $seconds, int $errors, array $extra = []): array
 {
-    sort($rtts, SORT_NUMERIC);
-    $count = count($rtts);
-    $avg = $count > 0 ? array_sum($rtts) / $count : 0.0;
-    $p50 = $count > 0 ? $rtts[(int) floor(($count - 1) * 0.50)] : 0.0;
-    $p99 = $count > 0 ? $rtts[(int) floor(($count - 1) * 0.99)] : 0.0;
+    $latency = HttpClientMetrics::summarize($rtts, $seconds, count($rtts) + $errors, $errors);
 
-    return $extra + [
-        'seconds' => round($seconds, 6),
-        'ops_per_sec' => round($count / max($seconds, PHP_FLOAT_EPSILON), 2),
-        'rtt_avg_ms' => round($avg, 4),
-        'rtt_p50_ms' => round($p50, 4),
-        'rtt_p99_ms' => round($p99, 4),
-        'total' => $count,
-        'errors' => $errors,
-    ];
+    return $extra + $latency;
 }
 
 function decodeBody(string $token, string $raw): ?string
@@ -167,12 +160,12 @@ function runSequential(
     $loop = new EventLoop();
     Loop::set($loop);
     $client = new HttpClient($options, $loop);
-    $sequence = 1;
+    static $uniqueSequence = 1;
     $result = null;
 
     try {
         for ($i = 0; $i < $warmup; $i++) {
-            $url = $uniqueUrl ? $baseUrl . '?seq=' . $sequence++ : $baseUrl;
+            $url = $uniqueUrl ? $baseUrl . '?seq=' . $uniqueSequence++ : $baseUrl;
             $response = $client->sendRequest(new Request('GET', $url));
             (string) $response->getBody();
         }
@@ -184,27 +177,32 @@ function runSequential(
             $requests,
             $uniqueUrl,
             $validate,
-            &$sequence,
+            &$uniqueSequence,
         ): array {
             $rtts = [];
             $errors = 0;
 
             for ($i = 0; $i < $requests; $i++) {
-                $url = $uniqueUrl ? $baseUrl . '?seq=' . $sequence++ : $baseUrl;
+                $url = $uniqueUrl ? $baseUrl . '?seq=' . $uniqueSequence++ : $baseUrl;
                 $t0 = hrtime(true);
+                $success = false;
 
                 try {
                     $response = $client->sendRequest(new Request('GET', $url));
                     $body = (string) $response->getBody();
 
-                    if (!$validate($response, $body)) {
+                    if ($validate($response, $body)) {
+                        $success = true;
+                    } else {
                         $errors++;
                     }
                 } catch (Throwable) {
                     $errors++;
                 }
 
-                $rtts[] = (hrtime(true) - $t0) / 1e6;
+                if ($success) {
+                    $rtts[] = (hrtime(true) - $t0) / 1e6;
+                }
             }
 
             return ['rtts' => $rtts, 'errors' => $errors];
@@ -304,25 +302,48 @@ if (isset($options['help'])) {
     echo <<<'TXT'
     Usage: php bin/run-http-features.php [options]
 
-      --quick              small parameters (requests=400, warmup=20, cache-work=200)
-      --requests=3000      requests per scenario
+      --quick              quick mode (requests=400, warmup=20, cache-work=200, 3 repeats)
+      --mode=quick|full    explicit mode (quick/full); --quick is legacy alias
+      --requests=3000      requests per scenario per round
       --warmup=100         warmup requests per scenario
+      --repeats=5          measured rounds per scenario (default: 3 quick, 5 full)
       --cache-work=200     hash iterations in the expensive cache handler
       --port=9331          port for the local compression benchmark HTTP/2 server
+      --require-quiet      fail if load_average/cpu_count is above threshold
       --help               show help
 
     TXT;
     exit(0);
 }
 
-$quick = isset($options['quick']);
+$startTime = microtime(true);
+$loadStart = Environment::loadAverages()[0];
+$modeOption = Result::stringOption($options, 'mode', '');
+if ($modeOption !== '' && $modeOption !== 'quick' && $modeOption !== 'full') {
+    fwrite(STDERR, "Option --mode must be quick or full\n");
+    exit(2);
+}
+$quick = isset($options['quick']) || $modeOption === 'quick';
+if ($modeOption === 'full') {
+    $quick = false;
+}
+if (isset($options['quick']) && $modeOption === 'full') {
+    fwrite(STDERR, "--quick and --mode=full conflict\n");
+    exit(2);
+}
+$mode = $quick ? 'quick' : 'full';
 $requests = Result::intOption($options, 'requests', $quick ? 400 : 3000);
 $warmup = Result::intOption($options, 'warmup', $quick ? 20 : 100);
+$repeats = Result::intOption($options, 'repeats', BenchmarkRunner::roundsForMode($mode));
 $work = Result::intOption($options, 'cache-work', $quick ? 200 : 1000);
 $port = Result::intOption($options, 'port', 9331);
 
-if ($requests < 1 || $warmup < 0 || $work < 1 || $port < 1 || $port > 65534) {
+if ($requests < 1 || $warmup < 0 || $work < 1 || $port < 1 || $port > 65534 || $repeats < 1) {
     fwrite(STDERR, "Invalid numeric options\n");
+    exit(2);
+}
+
+if (Environment::requireQuiet(isset($options['require-quiet']), 'run-http-features.php')) {
     exit(2);
 }
 
@@ -366,23 +387,29 @@ try {
             continue;
         }
 
-        echo $benchmark . " (requests={$requests}, body=" . ($expectedBody === '' ? 0 : strlen($expectedBody)) . " bytes)\n";
-        $outcome = runCompressionScenario(
-            $payloadUrl,
-            $scenario['token'],
-            $scenario['encoding'],
-            $expectedBody,
-            $requests,
-            $warmup,
-        );
-        $result = $outcome['result'];
+        echo $benchmark . " (requests={$requests}, body=" . ($expectedBody === '' ? 0 : strlen($expectedBody)) . " bytes, rounds={$repeats})\n";
+        $roundResults = [];
+        for ($repeat = 0; $repeat < $repeats; $repeat++) {
+            $outcome = runCompressionScenario(
+                $payloadUrl,
+                $scenario['token'],
+                $scenario['encoding'],
+                $expectedBody,
+                $requests,
+                $warmup,
+            );
+            $roundResults[] = $outcome['result'];
+        }
+        $result = HttpClientMetrics::aggregate($roundResults, $mode);
         $records[] = [
             'benchmark' => $benchmark,
             'runtime' => 'renesans/http',
             'protocol' => '2.0',
             'mode' => 'h2c',
+            'measurement_mode' => $mode,
             'requests' => $requests,
             'warmup' => $warmup,
+            'warmup_requests' => $warmup,
             'port' => $port,
         ] + $result;
 
@@ -425,16 +452,22 @@ if ($failure === null) {
 
         foreach ($cacheScenarios as $scenario) {
             $benchmark = $scenario['benchmark'];
-            echo $benchmark . " (requests={$requests}, work={$work})\n";
-            $outcome = runCacheScenario($cacheUrl, $scenario['miss'], $requests, $warmup, $work);
-            $result = $outcome['result'];
+            echo $benchmark . " (requests={$requests}, work={$work}, rounds={$repeats})\n";
+            $roundResults = [];
+            for ($repeat = 0; $repeat < $repeats; $repeat++) {
+                $outcome = runCacheScenario($cacheUrl, $scenario['miss'], $requests, $warmup, $work);
+                $roundResults[] = $outcome['result'];
+            }
+            $result = HttpClientMetrics::aggregate($roundResults, $mode);
             $records[] = [
                 'benchmark' => $benchmark,
                 'runtime' => 'renesans/http',
                 'protocol' => '2.0',
                 'mode' => 'h2c',
+                'measurement_mode' => $mode,
                 'requests' => $requests,
                 'warmup' => $warmup,
+                'warmup_requests' => $warmup,
                 'port' => $cachePort,
             ] + $result;
 
@@ -462,19 +495,18 @@ if ($failure === null) {
 $report = [
     'started_at' => $startedAt,
     'config' => [
-        'quick' => $quick,
         'requests' => $requests,
         'warmup' => $warmup,
+        'repeats' => $repeats,
         'cache_work' => $work,
         'port' => $port,
         'cache_port' => $cachePort,
         'protocol' => '2.0',
-        'mode' => 'h2c',
     ],
     'environment' => [
         'zstd' => extension_loaded('zstd'),
         'brotli' => extension_loaded('brotli'),
-    ] + PhpCommand::localEnvironment(),
+    ] + Environment::capture(),
     'methodology' => [
         'compression' => 'HTTP/2 h2c sequential requests to a real HttpServer returning a ~64 KiB JSON body; server ResponseCompressor negotiates gzip/zstd/br by Accept-Encoding, client decompresses. Preflight fetch with decompress=false verifies Content-Encoding, decodes the body and records compressed_bytes/ratio. compression_identity uses an empty Accept-Encoding.',
         'cache' => 'HTTP/2 h2c sequential requests to HttpServer with ResponseCacheMiddleware and a deterministic CPU-expensive handler (sha256 chain of cache_work iterations). cache_miss uses a unique query string for every request so every request is X-Cache: MISS and runs the handler; cache_hit reuses one URL after warmup so every measured response is X-Cache: HIT and skips the handler.',
@@ -483,17 +515,21 @@ $report = [
     'warnings' => $warnings,
 ];
 
+$report = Report::finalize($report, $startedAt, $startTime, $quick, $mode, $loadStart);
 $resultsDir = $baseDir . '/results';
 
-if (!is_dir($resultsDir)) {
-    @mkdir($resultsDir, 0777, true);
+try {
+    $runFile = Report::save($resultsDir, 'http-features-latest.json', 'http-features', $report);
+} catch (Throwable $e) {
+    fwrite(STDERR, "cannot write report: {$e->getMessage()}\n");
+    exit(1);
 }
 
-$json = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
-file_put_contents($resultsDir . '/http-features-latest.json', $json);
-file_put_contents($resultsDir . '/http-features-run-' . date('Ymd-His') . '.json', $json);
+if (!empty($report['environment']['noisy'])) {
+    echo 'WARN  noisy host: ' . ($report['environment']['noisy_reason'] ?? 'load_average/cpu_count above threshold') . "\n";
+}
 
-echo "Report saved to benchmarks/results/http-features-latest.json\n";
+echo "Report saved to benchmarks/results/http-features-latest.json ({$runFile})\n";
 
 if ($failure !== null) {
     fwrite(STDERR, 'HTTP features benchmark failed: ' . $failure->getMessage() . PHP_EOL);

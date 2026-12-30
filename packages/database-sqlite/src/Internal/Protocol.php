@@ -16,8 +16,13 @@ final class Protocol
     public static function encode(array $message): string
     {
         $payload = \serialize($message);
+        $length = \strlen($payload);
 
-        return \pack('N', \strlen($payload)) . $payload;
+        if ($length <= 0 || $length > self::MAX_FRAME_SIZE) {
+            throw new ProtocolException('Invalid frame length: ' . $length);
+        }
+
+        return \pack('N', $length) . $payload;
     }
 
     /**

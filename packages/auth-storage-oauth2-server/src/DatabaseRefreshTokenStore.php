@@ -64,9 +64,11 @@ final class DatabaseRefreshTokenStore extends AbstractDatabaseStore implements R
                         'scopes',
                         'expires_at',
                         'created_at',
+                        'auth_time',
                         'family_id',
                         'parent_token_hash',
                         'revoked',
+                        'dpop_jkt',
                     ],
                     [
                         $token->tokenHash,
@@ -75,9 +77,11 @@ final class DatabaseRefreshTokenStore extends AbstractDatabaseStore implements R
                         $scopes,
                         $token->expiresAt,
                         $token->createdAt,
+                        $token->authTime,
                         $token->familyId,
                         $token->parentTokenHash,
                         self::boolToInt($token->isRevoked()),
+                        $token->dpopJkt,
                     ],
                 );
             }),
@@ -415,6 +419,14 @@ final class DatabaseRefreshTokenStore extends AbstractDatabaseStore implements R
                 familyId: self::decodeString($row['family_id'] ?? null, 'family_id'),
                 parentTokenHash: self::decodeNullableString($row['parent_token_hash'] ?? null, 'parent_token_hash'),
                 revoked: self::decodeBool($row['revoked'] ?? null, 'revoked'),
+                dpopJkt: self::decodeNullableString(
+                    self::decodeRequiredField($row, 'dpop_jkt'),
+                    'dpop_jkt',
+                ),
+                authTime: self::decodeNullableInt(
+                    self::decodeRequiredField($row, 'auth_time'),
+                    'auth_time',
+                ),
             );
         } catch (InvalidArgumentException) {
             return null;

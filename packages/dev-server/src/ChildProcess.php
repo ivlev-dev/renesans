@@ -60,6 +60,12 @@ PHP;
     ) {
         self::validateCommand($command);
 
+        foreach ($env as $name => $value) {
+            if (!self::isString($name) || $name === '' || !self::isString($value)) {
+                throw new InvalidArgumentException('Environment variables must have non-empty string names and string values');
+            }
+        }
+
         if ($workingDirectory !== null && !is_dir($workingDirectory)) {
             throw new InvalidArgumentException(sprintf('Working directory does not exist: %s', $workingDirectory));
         }
@@ -164,10 +170,15 @@ PHP;
         }
 
         foreach ($command as $part) {
-            if ($part === '') {
+            if (!self::isString($part) || $part === '') {
                 throw new InvalidArgumentException('Command arguments must be non-empty strings');
             }
         }
+    }
+
+    private static function isString(mixed $value): bool
+    {
+        return is_string($value);
     }
 
     /**
@@ -245,8 +256,8 @@ PHP;
 
     public function stop(float $timeoutSeconds, ?int $signal = null): int
     {
-        if ($timeoutSeconds < 0.0) {
-            throw new InvalidArgumentException('Timeout must be greater than or equal to 0');
+        if (!is_finite($timeoutSeconds) || $timeoutSeconds < 0.0) {
+            throw new InvalidArgumentException('Timeout must be a finite number greater than or equal to 0');
         }
 
         if ($this->closed) {
@@ -330,8 +341,12 @@ PHP;
 
         $this->pipes = [];
 
-        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if (is_resource($this->process)) {
+            if ($this->running) {
+                $this->signalProcess(SIGKILL);
+            }
+
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             @proc_close($this->process);
         }
 
@@ -345,7 +360,7 @@ PHP;
     {
         $group = $this->processGroupId;
 
-        if ($group !== null && function_exists('posix_kill') && @posix_kill(-$group, $signal)) {
+        if ($group !== null && function_exists('posix_kill') && $this->trySignalGroup($group, $signal)) {
             return true;
         }
 
@@ -353,7 +368,20 @@ PHP;
             return false;
         }
 
-        return @proc_terminate($this->process, $signal);
+        return proc_terminate($this->process, $signal);
+    }
+
+    private function trySignalGroup(int $group, int $signal): bool
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return posix_kill(-$group, $signal);
+        } finally {
+            restore_error_handler();
+        }
     }
 
     public function __destruct()

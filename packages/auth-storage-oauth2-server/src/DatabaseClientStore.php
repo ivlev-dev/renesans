@@ -19,6 +19,7 @@ final class DatabaseClientStore extends AbstractDatabaseStore implements ClientS
             $redirectUris = self::encodeJson($client->redirectUris);
             $allowedGrantTypes = self::encodeJson($client->allowedGrantTypes);
             $scopes = self::encodeJson($client->scopeSet()->toArray());
+            $jwks = self::encodeJson($client->jwks);
         } catch (InvalidArgumentException $error) {
             throw new StoreException('Unable to encode OAuth2 client payload', 0, $error);
         }
@@ -35,6 +36,8 @@ final class DatabaseClientStore extends AbstractDatabaseStore implements ClientS
                     'scopes',
                     'confidential',
                     'token_endpoint_auth_method',
+                    'require_pushed_authorization_requests',
+                    'jwks',
                 ],
                 [
                     $client->clientId,
@@ -45,6 +48,8 @@ final class DatabaseClientStore extends AbstractDatabaseStore implements ClientS
                     $scopes,
                     self::boolToInt($client->confidential),
                     $client->tokenEndpointAuthMethod,
+                    self::boolToInt($client->requirePushedAuthorizationRequests),
+                    $jwks,
                 ],
             ),
             'Failed to save OAuth2 client',
@@ -129,9 +134,42 @@ final class DatabaseClientStore extends AbstractDatabaseStore implements ClientS
                 scopes: self::decodeStringList($row['scopes'] ?? null, 'scopes'),
                 confidential: self::decodeBool($row['confidential'] ?? null, 'confidential'),
                 tokenEndpointAuthMethod: self::decodeString($row['token_endpoint_auth_method'] ?? null, 'token_endpoint_auth_method'),
+                requirePushedAuthorizationRequests: self::decodeNullableBool(
+                    self::decodeRequiredField($row, 'require_pushed_authorization_requests'),
+                    'require_pushed_authorization_requests',
+                ) ?? false,
+                jwks: self::decodeJwks(self::decodeRequiredField($row, 'jwks')),
             );
         } catch (InvalidArgumentException) {
             return null;
         }
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private static function decodeJwks(mixed $value): array
+    {
+        if ($value === null) {
+            return [];
+        }
+
+        $decoded = self::decodeJson($value);
+
+        if (!is_array($decoded)) {
+            throw new InvalidArgumentException('Stored auth storage field "jwks" must be a JSON array.');
+        }
+
+        $jwks = [];
+
+        foreach ($decoded as $key => $entry) {
+            if (!is_array($entry)) {
+                throw new InvalidArgumentException('Stored auth storage field "jwks" must contain JSON arrays.');
+            }
+
+            $jwks[$key] = $entry;
+        }
+
+        return $jwks;
     }
 }

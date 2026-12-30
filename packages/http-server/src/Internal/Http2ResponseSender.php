@@ -86,7 +86,7 @@ final class Http2ResponseSender
 
         $status = $response->getStatusCode();
         $statusAllowsBody = $status >= 200 && $status !== 204 && $status !== 205 && $status !== 304;
-        $headerMap = $this->collectHeaderMap($response);
+        $headerMap = ResponseHeaders::headerMap($response);
         $prepared = $this->prepareBody($stream, $response, $method, $statusAllowsBody);
 
         if ($prepared === null) {
@@ -107,7 +107,7 @@ final class Http2ResponseSender
                 return;
             }
 
-            $block = $this->buildHeaderBlock($headerMap, $status, $statusAllowsBody, $sendBody, $size);
+            $block = $this->buildHeaderBlock($headerMap, $status, $statusAllowsBody, $method, $size);
             $this->writer->writeHeadersLocked(
                 $stream->id,
                 $block,
@@ -126,27 +126,6 @@ final class Http2ResponseSender
         }
 
         $this->sendBody($stream, $body, $prefetched, $hasPrefetched, $size, $sent);
-    }
-
-    /**
-     * @return array<string, array{name: string, values: array<int|string, mixed>}>
-     */
-    private function collectHeaderMap(ResponseInterface $response): array
-    {
-        if (\method_exists($response, 'getHeaderMap')) {
-            /** @var array<string, array{name: string, values: array<int|string, mixed>}> $headerMap */
-            $headerMap = $response->getHeaderMap();
-
-            return $headerMap;
-        }
-
-        $headerMap = [];
-
-        foreach ($response->getHeaders() as $name => $values) {
-            $headerMap[\strtolower($name)] = ['name' => (string) $name, 'values' => $values];
-        }
-
-        return $headerMap;
     }
 
     /**
@@ -199,19 +178,43 @@ final class Http2ResponseSender
     }
 
     /**
-     * @param array<string, array{name: string, values: array<int|string, mixed>}> $headerMap
+     * @param array<string, array{name: string, values: list<string>}> $headerMap
      */
     private function buildHeaderBlock(
         array $headerMap,
         int $status,
         bool $statusAllowsBody,
-        bool $sendBody,
+        string $method,
         ?int $size,
     ): string {
         $block = $this->encoder->beginBlock();
         $block .= $this->encoder->encodeHeader(':status', (string) $status);
-        $hasContentLength = false;
         $hasDate = false;
+        $contentLengthHeader = $headerMap['content-length'] ?? null;
+        $declaredContentLength = null;
+
+        if ($contentLengthHeader !== null && \count($contentLengthHeader['values']) === 1) {
+            $token = \trim((string) $contentLengthHeader['values'][0]);
+
+            if ($token !== '' && \ctype_digit($token)) {
+                $declaredContentLength = (int) $token;
+            }
+        }
+
+        $contentLengthValue = null;
+        $isHead = \strtoupper($method) === 'HEAD';
+
+        if ($statusAllowsBody) {
+            if ($isHead) {
+                if ($declaredContentLength !== null) {
+                    $contentLengthValue = (string) $declaredContentLength;
+                } elseif ($contentLengthHeader === null && $size !== null) {
+                    $contentLengthValue = (string) $size;
+                }
+            } elseif ($size !== null && ($contentLengthHeader === null || $declaredContentLength === $size)) {
+                $contentLengthValue = (string) $size;
+            }
+        }
 
         foreach ($headerMap as $lower => $header) {
             if (isset(self::FORBIDDEN_RESPONSE_HEADERS[$lower])) {
@@ -219,18 +222,20 @@ final class Http2ResponseSender
             }
 
             if ($lower === 'content-length') {
-                $hasContentLength = true;
-            } elseif ($lower === 'date') {
+                continue;
+            }
+
+            if ($lower === 'date') {
                 $hasDate = true;
             }
 
             foreach ($header['values'] as $value) {
-                $block .= $this->encoder->encodeHeader($lower, (string) $value);
+                $block .= $this->encoder->encodeHeader($lower, $value);
             }
         }
 
-        if ($statusAllowsBody && !$hasContentLength && $size !== null) {
-            $block .= $this->encoder->encodeHeader('content-length', (string) $size);
+        if ($contentLengthValue !== null) {
+            $block .= $this->encoder->encodeHeader('content-length', $contentLengthValue);
         }
 
         if ($this->options->includeDateHeader && !$hasDate) {

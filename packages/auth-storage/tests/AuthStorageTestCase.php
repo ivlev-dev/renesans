@@ -148,6 +148,7 @@ abstract class AuthStorageTestCase extends TestCase
                 'connect_timeout' => 2.0,
                 'request_timeout' => 5.0,
                 'sslmode' => 'disable',
+                'allow_public_key_retrieval' => true,
             ],
         );
     }

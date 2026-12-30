@@ -197,7 +197,13 @@ final class WebhookDispatcherTest extends TestCase
             1700000000,
         ));
 
-        $verifier = new WebhookConsumerVerifier($endpoint->secret, $signer, 300, static fn (): int => 1700000000);
+        $verifier = new WebhookConsumerVerifier(
+            $endpoint->secret,
+            $signer,
+            300,
+            static fn (): int => 1700000000,
+            allowInMemoryReplayStore: true,
+        );
         self::assertTrue($verifier->verify($body, [
             'X-Webhook-Id' => $request->getHeaderLine('X-Webhook-Id'),
             'X-Webhook-Timestamp' => $request->getHeaderLine('X-Webhook-Timestamp'),

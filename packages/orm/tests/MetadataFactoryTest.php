@@ -299,4 +299,19 @@ final class MetadataFactoryTest extends TestCase
         self::assertSame($first, $second);
         self::assertSame('users', $second->tableName);
     }
+
+    #[Test]
+    public function itClearsSharedMetadataCache(): void
+    {
+        $firstFactory = new MetadataFactory();
+        $first = $firstFactory->getMetadata(User::class);
+        $second = (new MetadataFactory())->getMetadata(User::class);
+
+        self::assertSame($first, $second);
+
+        $firstFactory->clearCache();
+        $third = (new MetadataFactory())->getMetadata(User::class);
+
+        self::assertNotSame($second, $third);
+    }
 }

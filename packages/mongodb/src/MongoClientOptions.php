@@ -33,6 +33,11 @@ final class MongoClientOptions
         ?bool $tlsDisableOcspEndpointCheck = null,
         ?bool $tlsDisableOCSPEndpointCheck = null,
         public readonly float $serverSelectionTimeout = 30.0,
+        public readonly int $maxConnections = 100,
+        public readonly int $maxIdle = 10,
+        public readonly float $idleTimeout = 60.0,
+        public readonly float $maxLifetime = 0.0,
+        public readonly float $acquireTimeout = 5.0,
     ) {
         if (
             $tlsDisableOcspEndpointCheck !== null
@@ -69,6 +74,17 @@ final class MongoClientOptions
         self::validateTimeout($connectTimeout, 'Connect timeout');
         self::validateTimeout($requestTimeout, 'Request timeout');
         self::validateTimeout($serverSelectionTimeout, 'Server selection timeout');
+        self::validateNonNegative($idleTimeout, 'Idle timeout');
+        self::validateNonNegative($maxLifetime, 'Max lifetime');
+        self::validateTimeout($acquireTimeout, 'Acquire timeout');
+
+        if ($maxConnections < 1) {
+            throw new InvalidArgumentException('MongoDB maxConnections must be at least 1');
+        }
+
+        if ($maxIdle < 0) {
+            throw new InvalidArgumentException('MongoDB maxIdle must not be negative');
+        }
         self::validateOptionalPath($tlsCaFile, 'tlsCAFile');
         self::validateOptionalPath($tlsCertificateKeyFile, 'tlsCertificateKeyFile');
 
@@ -396,6 +412,13 @@ final class MongoClientOptions
     {
         if (!\is_finite($value) || $value <= 0.0) {
             throw new InvalidArgumentException($name . ' must be a finite positive number');
+        }
+    }
+
+    private static function validateNonNegative(float $value, string $name): void
+    {
+        if (!\is_finite($value) || $value < 0.0) {
+            throw new InvalidArgumentException($name . ' must be a finite non-negative number');
         }
     }
 }

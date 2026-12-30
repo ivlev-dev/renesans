@@ -171,6 +171,10 @@ final class DavXml
         array &$prefixes,
         int &$counter,
     ): string {
+        if (!PropertyName::isValidLocalName($name->name) || !PropertyName::isValidNamespace($name->namespace)) {
+            throw new \InvalidArgumentException('Property name is not valid XML');
+        }
+
         if ($name->namespace === '') {
             $qualifiedName = $name->name;
         } elseif ($name->namespace === self::DAV_NS) {

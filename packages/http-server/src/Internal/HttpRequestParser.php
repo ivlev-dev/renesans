@@ -257,7 +257,11 @@ final class HttpRequestParser
             $requestDeadline,
         );
 
-        if ($isFormContentType || $isMultipart) {
+        if ($isMultipart) {
+            return self::spoolStream($streamingBody);
+        }
+
+        if ($isFormContentType) {
             return new Stream($streamingBody->getContents());
         }
 
@@ -287,14 +291,17 @@ final class HttpRequestParser
             return [];
         }
 
-        if (\substr_count($block, "\r\n") + 1 > $this->options->maxHeaderCount) {
-            throw new HttpException(431);
-        }
-
         $headers = [];
         $offset = 0;
+        $headerCount = 0;
 
         while (true) {
+            $headerCount++;
+
+            if ($headerCount > $this->options->maxHeaderCount) {
+                throw new HttpException(431);
+            }
+
             $lineEnd = \strpos($block, "\r\n", $offset);
             $hasNext = $lineEnd !== false;
 
@@ -314,11 +321,13 @@ final class HttpRequestParser
                 throw new HttpException(400, 'Missing colon in header line');
             }
 
-            if ($colon === $offset || \strspn($block, self::TOKEN_CHARS, $offset, $colon - $offset) !== $colon - $offset) {
+            $nameLength = $colon - $offset;
+
+            if ($nameLength === 0 || \strspn($block, self::TOKEN_CHARS, $offset, $nameLength) !== $nameLength) {
                 throw new HttpException(400, 'Invalid header name');
             }
 
-            $name = \substr($block, $offset, $colon - $offset);
+            $name = \substr($block, $offset, $nameLength);
             $value = \trim(\substr($block, $colon + 1, $lineEnd - $colon - 1), " \t");
 
             if (\strcspn($value, self::HEADER_VALUE_FORBIDDEN) !== \strlen($value)) {
@@ -530,6 +539,21 @@ final class HttpRequestParser
             throw new HttpException(400, 'Unsupported request target');
         }
 
+        $schemeSeparator = \strpos($target, '://');
+        $authorityStart = $schemeSeparator === false ? 0 : $schemeSeparator + 3;
+        $authorityEnd = \strcspn($target, '/?', $authorityStart);
+        $targetAuthority = \substr($target, $authorityStart, $authorityEnd);
+
+        if ($targetAuthority === '' || \str_contains($targetAuthority, '@') || \str_contains($targetAuthority, '#')) {
+            throw new HttpException(400, 'Invalid absolute request target');
+        }
+
+        $this->validateAuthority($targetAuthority);
+
+        if (self::canonicalAuthority($targetAuthority, $scheme) !== self::canonicalAuthority($hostAuthority, $scheme)) {
+            throw new HttpException(400, 'Host does not match request target');
+        }
+
         try {
             $uri = new Uri($target);
         } catch (InvalidArgumentException) {
@@ -558,6 +582,63 @@ final class HttpRequestParser
         }
 
         return [$uri, $requestUri];
+    }
+
+    private static function canonicalAuthority(string $authority, string $scheme): string
+    {
+        $defaultPort = $scheme === 'https' ? '443' : '80';
+
+        if ($authority[0] === '[') {
+            $closing = \strpos($authority, ']');
+            $host = \strtolower(\substr($authority, 0, $closing + 1));
+            $port = \substr($authority, $closing + 1);
+            $port = \str_starts_with($port, ':') ? \substr($port, 1) : '';
+        } else {
+            $colon = \strpos($authority, ':');
+            $host = \strtolower($colon === false ? $authority : \substr($authority, 0, $colon));
+            $port = $colon === false ? '' : \substr($authority, $colon + 1);
+        }
+
+        if ($port === '' || $port === $defaultPort) {
+            return $host;
+        }
+
+        return $host . ':' . $port;
+    }
+
+    private static function spoolStream(StreamInterface $source): StreamInterface
+    {
+        $resource = \fopen('php://temp/maxmemory:1048576', 'w+b');
+
+        if ($resource === false) {
+            throw new HttpException(500, 'Unable to buffer request body');
+        }
+
+        while (!$source->eof()) {
+            $chunk = $source->read(65536);
+
+            if ($chunk === '') {
+                break;
+            }
+
+            $offset = 0;
+            $length = \strlen($chunk);
+
+            while ($offset < $length) {
+                $written = \fwrite($resource, $offset === 0 ? $chunk : \substr($chunk, $offset));
+
+                if ($written === false || $written === 0) {
+                    \fclose($resource);
+                    throw new HttpException(500, 'Unable to buffer request body');
+                }
+
+                $offset += $written;
+            }
+        }
+
+        \rewind($resource);
+
+        return new Stream($resource);
     }
 
     private static function deadlineAfter(float $seconds): ?int
@@ -732,8 +813,8 @@ final class HttpRequestParser
                     continue;
                 }
 
-                $decodedName = \rawurldecode($name);
-                $cookies[$decodedName] = \rawurldecode($value);
+                $decodedName = \str_contains($name, '%') ? \rawurldecode($name) : $name;
+                $cookies[$decodedName] = \str_contains($value, '%') ? \rawurldecode($value) : $value;
             }
         }
 
@@ -765,18 +846,22 @@ final class HttpRequestParser
         StreamInterface $body,
         string $contentType,
     ): ServerRequestInterface {
-        $raw = (string) $body;
-
         if ($body->isSeekable()) {
             $body->rewind();
         }
 
         $maxFileBytes = $this->options->maxBodyBytes > 0 ? $this->options->maxBodyBytes : null;
+        $maxFieldBytes = $this->options->maxMultipartFieldBytes;
 
         try {
-            $result = (new MultipartParser(maxFileBytes: $maxFileBytes))->parse($contentType, $raw);
+            $result = (new MultipartParser(maxFileBytes: $maxFileBytes, maxFieldBytes: $maxFieldBytes))
+                ->parseFromStream($contentType, $body);
         } catch (\Renesans\Http\Exception\HttpException $error) {
             throw new HttpException($error->getStatusCode(), $error->getMessage());
+        }
+
+        if ($body->isSeekable()) {
+            $body->rewind();
         }
 
         $request = $request->withParsedBody($result->getFields());

@@ -35,12 +35,25 @@ final class DatabaseEmailVerificationStore extends AbstractDatabaseStore impleme
         }
 
         $this->run(function () use ($token): void {
+            if ($this->hasUniqueIndex(TableNames::EMAIL_VERIFICATION_TOKENS, 'user_id')) {
+                $this->upsert(
+                    TableNames::EMAIL_VERIFICATION_TOKENS,
+                    ['token_hash', 'user_id', 'expires_at', 'created_at', 'email'],
+                    [$token->tokenHash, $token->userId, $token->expiresAt, $token->createdAt, $token->email],
+                    ['token_hash', 'expires_at', 'created_at', 'email'],
+                    ['user_id'],
+                );
+
+                return;
+            }
+
             $this->connection->transaction(function () use ($token): void {
                 $this->deleteByColumn(TableNames::EMAIL_VERIFICATION_TOKENS, 'user_id', $token->userId);
                 $this->upsert(
                     TableNames::EMAIL_VERIFICATION_TOKENS,
-                    ['token_hash', 'user_id', 'expires_at', 'created_at'],
-                    [$token->tokenHash, $token->userId, $token->expiresAt, $token->createdAt],
+                    ['token_hash', 'user_id', 'expires_at', 'created_at', 'email'],
+                    [$token->tokenHash, $token->userId, $token->expiresAt, $token->createdAt, $token->email],
+                    ['user_id', 'expires_at', 'created_at', 'email'],
                 );
             });
         }, 'Failed to save email verification token', EmailVerificationException::class);
@@ -176,11 +189,18 @@ final class DatabaseEmailVerificationStore extends AbstractDatabaseStore impleme
     private function decode(string $tokenHash, array $row): ?EmailVerificationToken
     {
         try {
+            $email = self::decodeRequiredField($row, 'email');
+
+            if ($email !== null && !is_string($email)) {
+                throw new InvalidArgumentException('Stored email verification email must be a string.');
+            }
+
             return new EmailVerificationToken(
                 userId: self::decodeString($row['user_id'] ?? null, 'user_id'),
                 tokenHash: $tokenHash,
                 expiresAt: self::decodeInt($row['expires_at'] ?? null, 'expires_at'),
                 createdAt: self::decodeInt($row['created_at'] ?? null, 'created_at'),
+                email: $email,
             );
         } catch (InvalidArgumentException) {
             return null;

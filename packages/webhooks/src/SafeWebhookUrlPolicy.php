@@ -6,6 +6,10 @@ namespace Renesans\Webhooks;
 
 use Closure;
 use InvalidArgumentException;
+use Renesans\Coroutine\Coroutine;
+use Renesans\Dns\DnsClient;
+use Renesans\Dns\DnsClientOptions;
+use Renesans\Dns\RecordType;
 use Renesans\NetworkPolicy\IpAddressPolicy;
 use Renesans\Webhooks\Exception\InvalidWebhookEndpointException;
 use Renesans\Webhooks\Exception\WebhookDnsResolutionException;
@@ -56,6 +60,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
         array $allowedHosts = [],
         private readonly bool $resolveDns = true,
         ?callable $dnsResolver = null,
+        private readonly ?string $dnsNameserver = null,
     ) {
         $normalized = [];
 
@@ -182,6 +187,16 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
         }
     }
 
+    public function resolvesDns(): bool
+    {
+        return $this->resolveDns;
+    }
+
+    public function allowsPrivate(): bool
+    {
+        return $this->allowPrivate;
+    }
+
     public function isAddressAllowed(string $ip): bool
     {
         if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
@@ -230,7 +245,79 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
             return array_values(array_unique($addresses));
         }
 
+        if (Coroutine::getCurrent() !== null) {
+            return $this->resolveAsync($hostname);
+        }
+
         return self::systemResolve($hostname);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveAsync(string $hostname): array
+    {
+        $coroutine = Coroutine::getCurrent();
+
+        if ($coroutine === null) {
+            return self::systemResolve($hostname);
+        }
+
+        $nameserver = $this->dnsNameserver ?? self::systemNameserver();
+
+        if ($nameserver === null) {
+            return [];
+        }
+
+        $client = new DnsClient(
+            $nameserver,
+            new DnsClientOptions(timeout: 2.0),
+            $coroutine->getLoop(),
+        );
+
+        try {
+            $addresses = [];
+            $lastError = null;
+
+            foreach ([RecordType::A, RecordType::AAAA] as $type) {
+                try {
+                    foreach ($client->resolve($hostname, $type) as $address) {
+                        if ($address !== '') {
+                            $addresses[] = $address;
+                        }
+                    }
+                } catch (Throwable $error) {
+                    $lastError = $error;
+                }
+            }
+
+            if ($addresses === [] && $lastError !== null) {
+                throw new WebhookDnsResolutionException(
+                    sprintf("Webhook host '%s' DNS resolution failed", $hostname),
+                    0,
+                    $lastError,
+                );
+            }
+
+            return array_values(array_unique($addresses));
+        } finally {
+            $client->close();
+        }
+    }
+
+    private static function systemNameserver(): ?string
+    {
+        $contents = self::quietMixed(static fn (): mixed => file_get_contents('/etc/resolv.conf'));
+
+        if (!is_string($contents) || $contents === '') {
+            return null;
+        }
+
+        if (preg_match('/^\s*nameserver\s+(\S+)/m', $contents, $matches) !== 1) {
+            return null;
+        }
+
+        return $matches[1];
     }
 
     /**
@@ -239,11 +326,14 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
     private static function systemResolve(string $hostname): array
     {
         $addresses = [];
-        // Unresolvable host is expected input; failure is reported via false/empty result.
-        $records = @dns_get_record($hostname, DNS_A | DNS_AAAA);
+        $records = self::quietMixed(static fn (): mixed => dns_get_record($hostname, DNS_A | DNS_AAAA));
 
         if (is_array($records)) {
             foreach ($records as $record) {
+                if (!is_array($record)) {
+                    continue;
+                }
+
                 $ip = $record['ip'] ?? null;
 
                 if (is_string($ip)) {
@@ -259,17 +349,31 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
         }
 
         if ($addresses === []) {
-            // Unresolvable host is expected input; failure is reported via false/empty result.
-            $ipv4 = @gethostbynamel($hostname);
+            $ipv4 = self::quietMixed(static fn (): mixed => gethostbynamel($hostname));
 
             if (is_array($ipv4)) {
                 foreach ($ipv4 as $ip) {
-                    $addresses[] = $ip;
+                    if (is_string($ip)) {
+                        $addresses[] = $ip;
+                    }
                 }
             }
         }
 
         return array_values(array_unique($addresses));
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+        }
     }
 
     private function assertIpAllowed(string $ip): void

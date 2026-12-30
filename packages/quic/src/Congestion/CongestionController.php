@@ -18,6 +18,8 @@ final class CongestionController
 
     private int $bytesInFlight = 0;
 
+    private bool $inRecovery = false;
+
     public function __construct(
         int $initialWindow = 14_720,
         private readonly int $maxDatagramSize = 1200,
@@ -42,6 +44,7 @@ final class CongestionController
         }
 
         $this->bytesInFlight = \max(0, $this->bytesInFlight - $bytes);
+        $this->inRecovery = false;
 
         if ($this->congestionWindow < $this->slowStartThreshold) {
             $this->congestionWindow += $bytes;
@@ -62,9 +65,14 @@ final class CongestionController
 
     public function onCongestionEvent(): void
     {
+        if ($this->inRecovery) {
+            return;
+        }
+
         $minimum = 2 * $this->maxDatagramSize;
         $this->slowStartThreshold = \max($this->congestionWindow / 2, (float) $minimum);
         $this->congestionWindow = $this->slowStartThreshold;
+        $this->inRecovery = true;
     }
 
     public function maxDatagramSize(): int

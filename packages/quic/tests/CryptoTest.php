@@ -76,7 +76,7 @@ final class CryptoTest extends TestCase
             new InitialPacket(PacketCodec::VERSION_1, $dcid, $scid, 'token', 2, $payload, 4),
             new HandshakePacket(PacketCodec::VERSION_1, $dcid, $scid, 7, $payload, 2),
             new ZeroRttPacket(PacketCodec::VERSION_1, $dcid, $scid, 1, $payload, 1),
-            new ShortPacket($dcid, 9, $payload, 3, true, true, 2),
+            new ShortPacket($dcid, 9, $payload, 3, true, true, 0),
         ];
 
         foreach ($packets as $packet) {
@@ -165,7 +165,7 @@ final class CryptoTest extends TestCase
             new InitialPacket(PacketCodec::VERSION_1, $dcid, $scid, 'token', 2, $payload, 4),
             new HandshakePacket(PacketCodec::VERSION_1, $dcid, $scid, 7, $payload, 2),
             new ZeroRttPacket(PacketCodec::VERSION_1, $dcid, $scid, 1, $payload, 1),
-            new ShortPacket($dcid, 9, $payload, 3, true, true, 2),
+            new ShortPacket($dcid, 9, $payload, 3, true, true, 0),
         ];
 
         foreach ($packets as $packet) {

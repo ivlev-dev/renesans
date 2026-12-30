@@ -185,6 +185,70 @@ final class RedirectIntegrationTest extends HttpClientTestCase
     }
 
     #[Test]
+    public function crossOriginRedirectStripsSensitiveDefaultHeadersAndConfiguredHeaders(): void
+    {
+        $seenB = [];
+        $serverB = $this->startHttpServer();
+        $serverB->setHandler(static function (ServerRequestInterface $request) use (&$seenB): ResponseInterface {
+            $seenB = [
+                'authorization' => $request->getHeaderLine('Authorization'),
+                'proxyAuthorization' => $request->getHeaderLine('Proxy-Authorization'),
+                'cookie' => $request->getHeaderLine('Cookie'),
+                'apiKey' => $request->getHeaderLine('X-Api-Key'),
+                'requestCredential' => $request->getHeaderLine('X-Request-Cred'),
+                'keep' => $request->getHeaderLine('X-Keep'),
+            ];
+
+            return new Response(200, [], 'cross-defaults-ok');
+        });
+
+        $seenA = [];
+        $serverA = $this->startHttpServer();
+        $serverA->setHandler(function (ServerRequestInterface $request) use ($serverB, &$seenA): ResponseInterface {
+            $seenA = [
+                'authorization' => $request->getHeaderLine('Authorization'),
+                'cookie' => $request->getHeaderLine('Cookie'),
+                'apiKey' => $request->getHeaderLine('X-Api-Key'),
+            ];
+
+            return new Response(302, ['Location' => $this->serverUrl($serverB) . '/target'], '');
+        });
+
+        $client = $this->createClient(new HttpClientOptions(
+            defaultHeaders: [
+                'Authorization' => 'Bearer default-secret',
+                'Proxy-Authorization' => 'Basic default-proxy',
+                'Cookie' => 'session=default',
+                'X-Api-Key' => 'default-api-key',
+                'X-Keep' => 'default-keep',
+            ],
+            sensitiveHeaders: [
+                'Authorization',
+                'Proxy-Authorization',
+                'Cookie',
+                'X-Api-Key',
+                'X-Request-Cred',
+            ],
+        ));
+        $response = $client->sendRequest(new Request(
+            'GET',
+            $this->serverUrl($serverA) . '/start',
+            ['X-Request-Cred' => 'request-credential'],
+        ));
+
+        self::assertSame('cross-defaults-ok', (string) $response->getBody());
+        self::assertSame('Bearer default-secret', $seenA['authorization']);
+        self::assertSame('session=default', $seenA['cookie']);
+        self::assertSame('default-api-key', $seenA['apiKey']);
+        self::assertSame('', $seenB['authorization']);
+        self::assertSame('', $seenB['proxyAuthorization']);
+        self::assertSame('', $seenB['cookie']);
+        self::assertSame('', $seenB['apiKey']);
+        self::assertSame('', $seenB['requestCredential']);
+        self::assertSame('default-keep', $seenB['keep']);
+    }
+
+    #[Test]
     public function sameOriginRedirectPreservesSensitiveHeaders(): void
     {
         $server = $this->startHttpServer();

@@ -20,6 +20,7 @@ final class QueueManager
 
     /**
      * @param array<string, QueueDriverInterface|Closure> $drivers
+     * @param array<string, mixed> $connectionOptions
      */
     public function __construct(
         private array $drivers = [],
@@ -29,6 +30,7 @@ final class QueueManager
         private readonly ?ClockInterface $clock = null,
         private readonly ?LoggerInterface $logger = null,
         private readonly ?string $defaultDriver = null,
+        private readonly array $connectionOptions = [],
     ) {
         foreach ($this->drivers as $name => $ignored) {
             if (trim($name) === '') {
@@ -67,6 +69,7 @@ final class QueueManager
         }
 
         $drivers = [];
+        $connectionOptions = [];
 
         foreach ($connections as $name => $connectionConfig) {
             if (!is_string($name) || trim($name) === '') {
@@ -89,6 +92,7 @@ final class QueueManager
             }
 
             $options = QueueOptions::fromArray(array_merge($globalOptionsConfig, $connectionOptionsConfig));
+            $connectionOptions[$name] = $options;
             $driverName = strtolower((string) ($connectionConfig['driver'] ?? 'memory'));
 
             $drivers[$name] = match ($driverName) {
@@ -112,11 +116,12 @@ final class QueueManager
         return new self(
             drivers: $drivers,
             options: QueueOptions::fromArray($globalOptionsConfig),
-            resolver: $resolver ?? new HandlerRegistry(true),
+            resolver: $resolver ?? new HandlerRegistry(),
             serializer: $serializer,
             clock: $clock,
             logger: $logger,
             defaultDriver: $default,
+            connectionOptions: $connectionOptions,
         );
     }
 
@@ -155,8 +160,8 @@ final class QueueManager
 
         return $this->queues[$resolvedName] ??= new Queue(
             $this->connection($resolvedName),
-            $this->resolver ?? new HandlerRegistry(true),
-            $this->options,
+            $this->resolver ?? new HandlerRegistry(),
+            $this->connectionOptions[$resolvedName] ?? $this->options,
             $this->serializer,
             $this->clock,
             $this->logger,
@@ -173,8 +178,10 @@ final class QueueManager
         int $delaySeconds = 0,
         ?int $maxAttempts = null,
         ?string $connection = null,
+        ?float $timeout = null,
+        ?string $uniqueId = null,
     ): string {
-        return $this->queue($connection)->push($job, $payload, $queue, $delaySeconds, $maxAttempts);
+        return $this->queue($connection)->push($job, $payload, $queue, $delaySeconds, $maxAttempts, $timeout, $uniqueId);
     }
 
     public function dispatch(JobInterface $job, ?string $queue = null, ?string $connection = null): string

@@ -268,7 +268,7 @@ final class SchedulerTest extends TestCase
         self::assertSame(TaskStatus::Locked, $lockedResults[0]->status);
         self::assertTrue($lockedResults[0]->isLocked());
         self::assertSame(0, $calls);
-        self::assertSame($timestamp, $store->lastRun('overlap'));
+        self::assertNull($store->lastRun('overlap'));
         self::assertTrue($store->isLocked('overlap'));
         self::assertFalse($store->releaseLock('overlap', 'wrong-owner'));
         self::assertTrue($store->releaseLock('overlap', 'other'));
@@ -489,6 +489,72 @@ final class SchedulerTest extends TestCase
         self::assertSame(1, $calls);
         self::assertFalse($scheduler->isRunning());
         self::assertLessThan(1.0, $elapsed);
+    }
+
+    #[Test]
+    public function longRunningTaskRenewsOverlapLockUntilCompletion(): void
+    {
+        $store = new InMemorySchedulerStore();
+        $scheduler = new Scheduler($store, $this->loop);
+        $completed = false;
+        $scheduler->add('long-overlap', '* * * * *', static function () use (&$completed): Future {
+            return async(static function () use (&$completed): void {
+                delay(2.3);
+                $completed = true;
+            });
+        }, null, true, 2);
+        $timestamp = $this->utcTimestamp('2025-06-15 10:00:00');
+        $secondOwnerAcquired = null;
+
+        $result = $this->runInCoroutine(function () use ($scheduler, $store, $timestamp, &$secondOwnerAcquired): array {
+            $competitor = async(static function () use ($store, &$secondOwnerAcquired): void {
+                delay(2.1);
+                $secondOwnerAcquired = $store->acquireLock('long-overlap', 'other-owner', 5);
+            });
+
+            $results = $scheduler->runDue($timestamp);
+            $competitor->await();
+
+            return $results;
+        });
+
+        self::assertCount(1, $result);
+        self::assertTrue($result[0]->isSuccess());
+        self::assertTrue($completed);
+        self::assertFalse($secondOwnerAcquired);
+        self::assertFalse($store->isLocked('long-overlap'));
+    }
+
+    #[Test]
+    public function failedLockAcquisitionDoesNotConsumeRunClaim(): void
+    {
+        $store = new ThrowingStore('acquireLock');
+        $scheduler = new Scheduler($store, $this->loop);
+        $scheduler->add('claim-not-consumed', '* * * * *', static function (): void {
+        }, null, true);
+        $timestamp = $this->utcTimestamp('2025-06-15 10:00:00');
+
+        $results = $scheduler->runDue($timestamp);
+
+        self::assertCount(1, $results);
+        self::assertSame(TaskStatus::Failed, $results[0]->status);
+        self::assertNull($store->lastRun('claim-not-consumed'));
+    }
+
+    #[Test]
+    public function synchronousTaskExceedingTimeoutIsMarkedFailedAfterReturn(): void
+    {
+        $scheduler = new Scheduler(null, $this->loop);
+        $scheduler->add('blocking', '* * * * *', static function (): void {
+            usleep(30_000);
+        });
+        $timestamp = $this->utcTimestamp('2025-06-15 10:00:00');
+
+        $results = $scheduler->runDue($timestamp, 0.01);
+
+        self::assertCount(1, $results);
+        self::assertSame(TaskStatus::Failed, $results[0]->status);
+        self::assertInstanceOf(TimeoutException::class, $results[0]->error);
     }
 
     private function utcTimestamp(string $dateTime): int

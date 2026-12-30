@@ -26,10 +26,30 @@ final class CompressionEncoder
 
     private bool $finished = false;
 
+    public static function isAvailable(CompressionAlgorithm $algorithm): bool
+    {
+        return match ($algorithm) {
+            CompressionAlgorithm::Gzip, CompressionAlgorithm::Deflate => \function_exists('deflate_init')
+                && \function_exists('deflate_add')
+                && \function_exists('gzencode')
+                && \function_exists('gzcompress'),
+            CompressionAlgorithm::Zstd => \function_exists('zstd_compress_init')
+                && \function_exists('zstd_compress_add')
+                && \function_exists('zstd_compress'),
+            CompressionAlgorithm::Brotli => \function_exists('brotli_compress_init')
+                && \function_exists('brotli_compress_add')
+                && \function_exists('brotli_compress'),
+        };
+    }
+
     public function __construct(
         private readonly CompressionAlgorithm $algorithm,
         CompressionOptions $options,
     ) {
+        if (!self::isAvailable($algorithm)) {
+            throw new RuntimeException('Compression algorithm is not available: ' . $algorithm->token());
+        }
+
         $level = $options->levelFor($algorithm);
 
         switch ($algorithm) {
@@ -111,6 +131,10 @@ final class CompressionEncoder
 
     public static function encodeAll(CompressionAlgorithm $algorithm, CompressionOptions $options, string $data): string
     {
+        if (!self::isAvailable($algorithm)) {
+            throw new RuntimeException('Compression algorithm is not available: ' . $algorithm->token());
+        }
+
         $level = $options->levelFor($algorithm);
         $dataLength = \strlen($data);
         $cacheKey = null;

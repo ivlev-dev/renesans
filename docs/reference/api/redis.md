@@ -115,6 +115,8 @@ _Публичных членов, объявленных в этом типе, �
 - `public function subscribe(array $channels, callable $callback, array $patterns = []): void`
 - `public function ttl(string $key): int`
 - `public function zadd(string $key, array $membersScores): int`
+- `public function zaddMembers(string $key, array $memberScores): int`
+- `public function zaddPairs(string $key, array $pairs): int`
 - `public function zrange(string $key, int $start, int $stop, bool $withScores = false): array`
 
 ## `Renesans\Redis\RedisConnection`

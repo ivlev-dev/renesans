@@ -1,5 +1,7 @@
 # Renesans OAuth2 Client
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 PSR-18 OAuth2-клиент: Authorization Code + PKCE, refresh token rotation, client credentials,
 revocation, introspection, хранилища токенов и state, автоматическая подстановка Bearer-токена.
 
@@ -11,7 +13,7 @@ revocation, introspection, хранилища токенов и state, авто�
 composer require renesans/oauth2-client
 ```
 
-Зависимости: `php ^8.6`, `psr/http-client ^1.0`, `psr/http-message ^2.0`, `renesans/http-message ^0.1.0`; `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ.
+Зависимости: `php ^8.6`, `psr/http-client ^1.0`, `psr/http-message ^2.0`, `renesans/http-message ^0.1.0`, `renesans/encryption ^0.1.0`; `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ.
 
 ## Быстрый старт: Authorization Code + PKCE
 
@@ -52,8 +54,7 @@ $token = $client->exchangeAuthorizationCode($code, $state);
 $accessToken = $token->accessToken;
 ```
 
-State одноразовый: повторное использование или истёкший state приводят к `InvalidStateException`.
-PKCE verifier и redirect URI берутся из сохранённого состояния автоматически.
+State одноразовый: повторное использование или истёкший state приводят к `InvalidStateException`. State потребляется только после успешного обмена токена; при транзиентной ошибке сети/сервера его можно повторить. PKCE verifier и redirect URI берутся из сохранённого состояния автоматически. Конкурентный refresh защищён single-flight блокировкой (`RefreshLockInterface`, по умолчанию `InProcessRefreshLock`; для кластера передайте Redis-реализацию) и перечитыванием ротированного токена из TokenStore без повторного запроса к серверу.
 
 ## Refresh и Client Credentials
 
@@ -64,7 +65,7 @@ $serviceToken = $client->clientCredentials(['api:read']);
 ```
 
 При refresh новый `refresh_token` сохраняется; если сервер его не вернул, используется прежний.
-`refreshToken()` принимает `OAuth2Token` или строку с refresh-токеном.
+`refreshToken()` принимает `OAuth2Token` или строку с refresh-токеном. Строковый аргумент всегда используется как явный refresh-токен (fallback на TokenStore только для объекта/пустого значения не выполняется).
 
 Отзыв и интроспекция:
 
@@ -127,6 +128,7 @@ $redis = new RedisClient(new RedisOptions(
 $stateStore = new RedisAuthorizationStateStore(
     $redis,
     prefix: 'app:oauth2:state:',
+    encryptionKey: 'replace-with-secret-from-secrets-manager',
     clock: static fn (): int => time(),
     ttl: 600,
 );
@@ -134,6 +136,7 @@ $stateStore = new RedisAuthorizationStateStore(
 $tokenStore = new RedisTokenStore(
     $redis,
     prefix: 'app:oauth2:token:',
+    encryptionKey: 'replace-with-secret-from-secrets-manager',
     clock: static fn (): int => time(),
 );
 
@@ -148,8 +151,9 @@ $client = new OAuth2Client($options, $httpClient, $stateStore, $tokenStore);
   или повреждённый state возвращает `null`. `cleanup()` удаляет истёкшие и повреждённые записи своего префикса.
 * `RedisTokenStore implements TokenStoreInterface`: `get()`, `save()`, `clear()`, `has()` с ключом по умолчанию
   `default` и произвольными ключами. Токен сериализуется в JSON вместе с `rawResponse`. Если у токена есть
-  `refreshToken`, запись хранится без TTL, чтобы refresh-токен не терялся после истечения access-токена;
+  `refreshToken`, запись хранится с ограниченным TTL `refreshTokenTtl` (по умолчанию 2592000 секунд);
   иначе TTL вычисляется по `expiresAt` (токен без `refreshToken` и без срока живёт без TTL, уже истёкший не сохраняется).
+  Конструкторы `RedisTokenStore`, `RedisAuthorizationStateStore` и `RedisOidcAuthorizationStateStore` fail-closed: требуется `encryptionKey` (ключ хранится вне Redis), чувствительные JSON-поля шифруются AEAD XChaCha20Poly1305 через `renesans/encryption` (`Encrypter`, префикс `enc:`), а подмена открытого JSON при включённом шифровании отклоняется. Для обратной совместимости/dev допускается явный небезопасный opt-in `allowPlaintext: true` — без него создание хранилища без ключа бросает `InvalidArgumentException`.
 * Префиксы по умолчанию: `renesans:oauth2:state:` и `renesans:oauth2:token:`; пустой префикс запрещён.
 
 ## Опции (OAuth2ClientOptions)
@@ -175,6 +179,7 @@ $options = new OAuth2ClientOptions(
 * `tokenEndpointAuthMethod`: `client_secret_basic` (RFC 6749 url-encoded Basic), `client_secret_post`, `none`.
 * Методы-копии: `withScopes()`, `withRedirectUri()`, `withLeeway()`, `withTokenEndpointAuthMethod()`.
 * Некорректные URL, пустой `clientId`, отсутствие секрета для confidential-метода, отрицательный `leeway` приводят к `InvalidConfigurationException`.
+* По умолчанию endpoint'ы обязаны использовать HTTPS; `http://` разрешён только для loopback и только с `allowInsecureHttp: true`. HTTP-клиент должен быть non-redirecting и поддерживать address filter (`Renesans\Http\Client\HttpClient` либо интерфейсы `NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface`); иначе требуется явный unsafe opt-in `allowUnsafeRedirectingClient: true` (только для разработки). Любые ответы 3xx отклоняются.
 
 ## Модели
 
@@ -292,7 +297,7 @@ $response = $client->sendAuthorizedRequest(new Request('GET', 'https://api.examp
 
 ## JARM response (RFC 9205)
 
-- `JarmResponse::verify(string $jwt, KeySet $keys, string $issuer, string $clientId, int $now, int $leeway = 30): JarmResponse` проверяет подпись через `JwtManager` (только асимметричные алгоритмы, запрет HMAC/none), `iss`, `aud` (содержит `client_id`), `exp`/`iat`/`nbf` с leeway, наличие `code` или `error`, корректность `error_description`/`state`; возвращает `claims`, `code`, `state`, `error`, `errorDescription`.
+- `JarmResponse::verify(string $jwt, KeySet $keys, string $issuer, string $clientId, int $now, int $leeway = 30): JarmResponse` проверяет подпись через `JwtManager` (только асимметричные алгоритмы, запрет HMAC/none), `typ=oauth-authz-resp+jwt`, `iss`, `aud` (содержит `client_id`), `exp`/`iat`/`nbf` с leeway, наличие ровно одного из `code`/`error` (одновременное запрещено), корректность `error_description`/`state`; возвращает `claims`, `code`, `state`, `error`, `errorDescription`.
 - `JarmResponse::extractResponseParameter(array $parameters): string` извлекает JWT из `response` (query/fragment/form_post).
 - `OAuth2Client::parseJarmResponse(string $jwt, KeySet $keys, string $issuer): JarmResponse` — обёртка с часами/leeway/`clientId` из опций.
 

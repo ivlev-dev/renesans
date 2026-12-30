@@ -1,5 +1,7 @@
 # renesans/security
 
+> Пакет входит в монорепозиторий Renesans и не публикуется отдельно в Packagist: подключение — через path-репозиторий `packages/*` корневого `composer.json` (см. [README](../../README.md)) или git-тег монорепозитория `v0.1.0`.
+
 Безопасные HTTP-заголовки, Content Security Policy, Permissions Policy, доверенные прокси и определение клиентского IP, а также детерминированные fuzz/conformance-тесты публичных парсеров экосистемы.
 
 ## Установка
@@ -170,9 +172,10 @@ $port = $resolver->port($request);
 - `TrustedProxies` поддерживает список прокси и исключений; повторный вызов `isTrusted()` — строка.
 - `ClientIpResolver` читает `REMOTE_ADDR` из server params через `RemoteAddress`. Если адрес отсутствует или невалиден — `clientIp()` возвращает `'unknown'`, `scheme()`/`host()`/`port()` используют только URI/server params, заголовки не доверяются.
 - Если `REMOTE_ADDR` не входит в `TrustedProxies`, `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` полностью игнорируются.
-- Для доверенного прокси `Forwarded` (RFC 7239) имеет приоритет над `X-Forwarded-For`; цепочка разбирается справа налево, trusted-hop-ы пропускаются, возвращается первый недоверенный адрес (защита от spoofing левых значений). Поддерживаются несколько элементов, quoted/escaped значения, IPv6 `[addr]:port`, IPv4 `addr:port`, `unknown` и `_obfuscated`.
-- `X-Forwarded-For` также разбирается справа налево, поддерживает список адресов (и `addr:port`/`[ipv6]:port`); при наличии хотя бы одного некорректного элемента заголовок игнорируется целиком.
+- Второй аргумент конструктора — `$headerMode` (по умолчанию `ClientIpResolver::HEADER_STRICT`): `strict` доверяет заголовкам только если присутствует **ровно одно семейство** (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`); при одновременном наличии разных семейств заголовки не доверяются (берётся `REMOTE_ADDR`/URI). Явные режимы `HEADER_FORWARDED`, `HEADER_X_FORWARDED`, `HEADER_X_REAL_IP` фиксируют одно семейство; неизвестный режим — `InvalidArgumentException`.
+- `Forwarded` (RFC 7239) и `X-Forwarded-For` разбираются справа налево, trusted-hop-ы пропускаются, возвращается первый недоверенный адрес (защита от spoofing левых значений); поддерживаются несколько элементов, quoted/escaped значения, IPv6 `[addr]:port`, IPv4 `addr:port`, `unknown` и `_obfuscated`. При наличии хотя бы одного некорректного элемента `X-Forwarded-For` игнорируется целиком. Автоматического fallback `X-Real-IP` при пустом `X-Forwarded-For` больше нет — `X-Real-IP` используется только в режиме `HEADER_X_REAL_IP`.
 - Схема: `Forwarded: proto=` (крайний правый элемент с `proto`), иначе `X-Forwarded-Proto` (крайнее правое значение), иначе URI/server params. `host`/`port`: `Forwarded: host=`, `X-Forwarded-Host` (крайнее правое), `X-Forwarded-Port`, затем URI/Host. `host()` возвращает хост без порта, `port()` — порт (по умолчанию 443 для https и 80 для http).
+- **BC-миграция:** прежний приоритет `Forwarded`/`X-Forwarded-For`/fallback `X-Real-IP` заменён `HEADER_STRICT`. Если прокси/балансировщик добавляет несколько семейств заголовков (например, `Forwarded` и `X-Forwarded-*` или `X-Forwarded-For` и `X-Real-IP`), rate limit/scheme/host начнут использовать `REMOTE_ADDR`/URI; выберите явный режим: `new ClientIpResolver($proxies, ClientIpResolver::HEADER_X_FORWARDED)` (или `HEADER_FORWARDED`/`HEADER_X_REAL_IP`).
 - `ForwardedHeader::parse()` бросает `ForwardedHeaderException` на malformed-заголовки (CR/LF, незакрытые кавычки, дубли параметров, некорректные node/proto/host/port); `tryParse()` возвращает `null`; `ForwardedElement` содержит `for`, `by`, `proto`, `host` и методы `forIp()/forPort()/byIp()/byPort()`.
 
 ## Интеграция с rate-limit и auth

@@ -101,7 +101,7 @@ final class AtomicTransferTest extends TestCase
         $this->assertSame(500, $response->getStatusCode());
         $this->assertSame('new', (string) $inner->read('/source.txt'));
         $this->assertSame('old', (string) $inner->read('/dest.txt'));
-        $this->assertSame(0, $backend->replaceCalls);
+        $this->assertSame(2, $backend->replaceCalls);
         $this->assertSame(['/dest.txt', '/source.txt'], $this->rootPaths($inner));
     }
 

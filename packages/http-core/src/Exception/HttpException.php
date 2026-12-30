@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Exception;
 
+use Renesans\Http\Message\HttpExceptionInterface;
 use RuntimeException;
 
 /**
  * Base HTTP exception carrying a status code and optional response headers.
  */
-class HttpException extends RuntimeException
+class HttpException extends RuntimeException implements HttpExceptionInterface
 {
     /**
      * @param array<string, string|list<string>> $headers

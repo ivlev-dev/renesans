@@ -590,6 +590,21 @@ final class EventDispatcherTest extends TestCase
         $listeners[0]($plain);
         self::assertSame(['high', 'provider:0'], $calls);
     }
+
+    #[Test]
+    public function doesNotInvokeListenersWhenPsrEventIsAlreadyStopped(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $calls = [];
+        $dispatcher->listen(PsrOnlyStoppableEvent::class, static function () use (&$calls): void {
+            $calls[] = 'first';
+        });
+        $event = new PsrOnlyStoppableEvent();
+        $event->stopPropagation();
+
+        self::assertSame($event, $dispatcher->dispatch($event));
+        self::assertSame([], $calls);
+    }
 }
 
 final class TestSubscriber implements EventSubscriberInterface

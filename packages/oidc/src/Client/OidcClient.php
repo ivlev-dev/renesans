@@ -9,11 +9,15 @@ use JsonException;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Renesans\Http\Message\Request;
+use Renesans\Jwt\Exception\KeyNotFoundException;
 use Renesans\OAuth2\Client\DpopProofBuilder;
+use Renesans\OAuth2\Client\Exception\OAuth2ClientException;
+use Renesans\OAuth2\Client\InProcessRefreshLock;
 use Renesans\OAuth2\Client\JarmResponse;
 use Renesans\OAuth2\Client\OAuth2Client;
 use Renesans\OAuth2\Client\Pkce;
 use Renesans\OAuth2\Client\PushedAuthorizationRequest;
+use Renesans\OAuth2\Client\RefreshLockInterface;
 use Renesans\Oidc\Client\Internal\OidcHttpTransport;
 use Renesans\Oidc\Exception\InvalidConfigurationException;
 use Renesans\Oidc\Exception\InvalidIdTokenException;
@@ -55,6 +59,13 @@ class OidcClient
 
     private readonly ClientInterface $httpClient;
 
+    private readonly RefreshLockInterface $refreshLock;
+
+    /**
+     * @var array<string, OidcToken>
+     */
+    private array $recentRefreshResults = [];
+
     /**
      * @param (Closure(): int)|null $clock
      */
@@ -67,6 +78,7 @@ class OidcClient
         ?JwksProviderInterface $jwksFetcher = null,
         ?Closure $clock = null,
         bool $allowUnsafeRedirectingClient = false,
+        ?RefreshLockInterface $refreshLock = null,
     ) {
         $this->clock = $clock ?? $options->clock();
         $this->httpClient = OidcHttpTransport::wrap(
@@ -97,6 +109,7 @@ class OidcClient
             $allowUnsafeRedirectingClient,
         );
         $this->validator = new IdTokenValidator($options, $this->jwksFetcher, $this->clock);
+        $this->refreshLock = $refreshLock ?? new InProcessRefreshLock();
     }
 
     public function getOptions(): OidcOptions
@@ -146,6 +159,21 @@ class OidcClient
         ?bool $usePkce = null,
         ?string $nonce = null,
         ?array $extraParams = [],
+    ): OidcAuthorizationRequest {
+        return $this->buildAuthorizationRequest($scopes, $state, $usePkce, $nonce, $extraParams, true);
+    }
+
+    /**
+     * @param list<string>|null $scopes
+     * @param array<string, mixed> $extraParams
+     */
+    private function buildAuthorizationRequest(
+        ?array $scopes,
+        ?string $state,
+        ?bool $usePkce,
+        ?string $nonce,
+        ?array $extraParams,
+        bool $autoPushedAuthorizationRequest,
     ): OidcAuthorizationRequest {
         $metadata = $this->getDiscovery();
         $resolvedScopes = $this->resolveScopes($scopes);
@@ -213,6 +241,33 @@ class OidcClient
         }
 
         $url = Url::appendQuery($metadata->authorizationEndpoint, $params);
+
+        if ($autoPushedAuthorizationRequest && $metadata->requirePushedAuthorizationRequests) {
+            $endpoint = $metadata->pushedAuthorizationEndpoint;
+
+            if ($endpoint === null) {
+                throw new OidcProviderException('Provider requires pushed authorization requests but does not declare pushed_authorization_request_endpoint');
+            }
+
+            $pushParams = $params;
+
+            if ($this->options->tokenEndpointAuthMethod === OidcOptions::AUTH_CLIENT_SECRET_BASIC) {
+                unset($pushParams['client_id']);
+            }
+
+            $pushedData = $this->tokenClient->requestEndpoint($endpoint, $pushParams);
+            $requestUri = $pushedData['request_uri'] ?? null;
+
+            if (!is_string($requestUri) || trim($requestUri) === '') {
+                throw new OidcProviderException('Pushed authorization response is missing request_uri');
+            }
+
+            $url = Url::appendQuery($metadata->authorizationEndpoint, [
+                'client_id' => $this->options->clientId,
+                'request_uri' => $requestUri,
+            ]);
+        }
+
         $now = $this->now();
 
         $this->stateStore->save(new OidcAuthorizationState(
@@ -251,7 +306,10 @@ class OidcClient
             throw new OidcException('Authorization code must not be empty');
         }
 
-        $authorizationState = $this->stateStore->consume($state, $this->now());
+        $peekable = $this->stateStore instanceof PeekableOidcAuthorizationStateStoreInterface;
+        $authorizationState = $peekable
+            ? $this->stateStore->peek($state, $this->now())
+            : $this->stateStore->consume($state, $this->now());
 
         if ($authorizationState === null) {
             throw new InvalidStateException('Authorization state is invalid, expired or already used');
@@ -306,6 +364,14 @@ class OidcClient
             maxAge: $authorizationState->maxAge,
         );
 
+        if ($peekable) {
+            $consumed = $this->stateStore->consume($state, $this->now());
+
+            if ($consumed === null) {
+                throw new InvalidStateException('Authorization state is invalid, expired or already used');
+            }
+        }
+
         $token = new OidcToken(
             accessToken: $accessToken,
             idToken: $idToken,
@@ -327,56 +393,81 @@ class OidcClient
             throw new OidcException('Token does not contain a refresh token');
         }
 
-        $metadata = $this->getDiscovery();
-        $data = $this->tokenClient->request($metadata->tokenEndpoint, [
-            'grant_type' => 'refresh_token',
-            'refresh_token' => $token->refreshToken,
-        ]);
+        $refreshTokenValue = $token->refreshToken;
+        $lockKey = hash('sha256', $refreshTokenValue);
 
-        $accessToken = $this->requireAccessToken($data);
-        $tokenType = $this->tokenType($data);
-        $refreshToken = $this->optionalString($data, 'refresh_token') ?? $token->refreshToken;
-        $expiresAt = $this->expiresAt($data);
-        $scopes = $this->responseScopes($data, $token->scopes);
-        $idToken = $token->idToken;
-        $claims = $token->claims;
-
-        if (array_key_exists('id_token', $data)) {
-            $newIdToken = $data['id_token'];
-
-            if (!is_string($newIdToken) || trim($newIdToken) === '') {
-                throw new InvalidIdTokenException('Refresh response contains an invalid id_token');
-            }
-
-            $newClaims = $this->validator->validate(
-                idToken: $newIdToken,
-                metadata: $metadata,
-                expectedNonce: null,
-                accessToken: $accessToken,
-            );
-
-            $oldSubject = $token->claims->getSubject();
-            $newSubject = $newClaims->getSubject();
-
-            if ($oldSubject !== null && ($newSubject === null || !hash_equals($oldSubject, $newSubject))) {
-                throw new InvalidIdTokenException('Refreshed ID token subject does not match the original subject');
-            }
-
-            $idToken = $newIdToken;
-            $claims = $newClaims;
+        if (!$this->refreshLock->acquire($lockKey, 10)) {
+            throw new OidcException('Timed out waiting for concurrent token refresh');
         }
 
-        return new OidcToken(
-            accessToken: $accessToken,
-            idToken: $idToken,
-            claims: $claims,
-            tokenType: $tokenType,
-            refreshToken: $refreshToken,
-            expiresAt: $expiresAt,
-            scopes: $scopes,
-            userinfo: $token->userinfo,
-            rawResponse: $data,
-        );
+        try {
+            $cached = $this->recentRefreshResults[$lockKey] ?? null;
+
+            if ($cached !== null) {
+                return $cached;
+            }
+
+            $metadata = $this->getDiscovery();
+            $data = $this->tokenClient->request($metadata->tokenEndpoint, [
+                'grant_type' => 'refresh_token',
+                'refresh_token' => $refreshTokenValue,
+            ]);
+
+            $accessToken = $this->requireAccessToken($data);
+            $tokenType = $this->tokenType($data);
+            $refreshToken = $this->optionalString($data, 'refresh_token') ?? $refreshTokenValue;
+            $expiresAt = $this->expiresAt($data);
+            $scopes = $this->responseScopes($data, $token->scopes);
+            $idToken = $token->idToken;
+            $claims = $token->claims;
+
+            if (array_key_exists('id_token', $data)) {
+                $newIdToken = $data['id_token'];
+
+                if (!is_string($newIdToken) || trim($newIdToken) === '') {
+                    throw new InvalidIdTokenException('Refresh response contains an invalid id_token');
+                }
+
+                $newClaims = $this->validator->validate(
+                    idToken: $newIdToken,
+                    metadata: $metadata,
+                    expectedNonce: null,
+                    accessToken: $accessToken,
+                );
+
+                $oldSubject = $token->claims->getSubject();
+                $newSubject = $newClaims->getSubject();
+
+                if ($oldSubject !== null && ($newSubject === null || !hash_equals($oldSubject, $newSubject))) {
+                    throw new InvalidIdTokenException('Refreshed ID token subject does not match the original subject');
+                }
+
+                $idToken = $newIdToken;
+                $claims = $newClaims;
+            }
+
+            $newToken = new OidcToken(
+                accessToken: $accessToken,
+                idToken: $idToken,
+                claims: $claims,
+                tokenType: $tokenType,
+                refreshToken: $refreshToken,
+                expiresAt: $expiresAt,
+                scopes: $scopes,
+                userinfo: $token->userinfo,
+                rawResponse: $data,
+            );
+
+            if (count($this->recentRefreshResults) >= 64 && !isset($this->recentRefreshResults[$lockKey])) {
+                $this->recentRefreshResults = array_slice($this->recentRefreshResults, 1, null, true);
+            }
+
+            $this->recentRefreshResults[$lockKey] = $newToken;
+
+            return $newToken;
+        } finally {
+            $this->refreshLock->release($lockKey);
+        }
     }
 
     /**
@@ -471,6 +562,10 @@ class OidcClient
             throw new UserInfoException('UserInfo request failed: ' . $error, $status, $error);
         }
 
+        if ($expectedSubject !== null && !array_key_exists('sub', $decoded)) {
+            throw new UserInfoException('UserInfo response is missing the required "sub" claim', $status);
+        }
+
         if (array_key_exists('sub', $decoded)) {
             $subject = $decoded['sub'];
 
@@ -554,7 +649,7 @@ class OidcClient
         ?string $nonce = null,
         ?array $extraParams = [],
     ): PushedAuthorizationRequest {
-        $request = $this->createAuthorizationUrl($scopes, $state, $usePkce, $nonce, $extraParams);
+        $request = $this->buildAuthorizationRequest($scopes, $state, $usePkce, $nonce, $extraParams, false);
 
         return $this->pushAuthorizationRequest($request->parameters);
     }
@@ -564,9 +659,26 @@ class OidcClient
         $metadata = $this->getDiscovery();
         $keys = $this->jwksFetcher->getKeys($metadata->jwksUri);
 
+        try {
+            return JarmResponse::verify(
+                $jwt,
+                $keys,
+                $this->options->issuer,
+                $this->options->clientId,
+                $this->now(),
+                $this->options->leewaySeconds,
+            );
+        } catch (OAuth2ClientException $exception) {
+            if (!$exception->getPrevious() instanceof KeyNotFoundException) {
+                throw $exception;
+            }
+        }
+
+        $refreshedKeys = $this->jwksFetcher->getKeys($metadata->jwksUri, true);
+
         return JarmResponse::verify(
             $jwt,
-            $keys,
+            $refreshedKeys,
             $this->options->issuer,
             $this->options->clientId,
             $this->now(),

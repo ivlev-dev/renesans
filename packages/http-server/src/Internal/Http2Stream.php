@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Internal;
 
+use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Deferred;
 use Renesans\Http2\Connection\Stream;
 use Renesans\Http2\Server\RequestHead;
@@ -33,6 +34,11 @@ final class Http2Stream extends Stream
 
     public float $requestTime = 0.0;
 
+    public ?CancellationSource $deadlineSource = null;
+
+    /** @var list<array{0: string, 1: string}> */
+    public array $trailers = [];
+
     public function __construct(
         int $id,
         int $sendWindow,
@@ -40,5 +46,13 @@ final class Http2Stream extends Stream
         bool $localInitiated = false,
     ) {
         parent::__construct($id, $localInitiated, $sendWindow, $receiveWindow);
+    }
+
+    public function cancelDeadline(): void
+    {
+        if ($this->deadlineSource !== null) {
+            $this->deadlineSource->cancel();
+            $this->deadlineSource = null;
+        }
     }
 }

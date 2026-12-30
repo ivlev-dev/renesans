@@ -10,10 +10,21 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
+        "renesans/coroutine": "^0.1.0",
         "renesans/http-client": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/database": "^0.1.0",
         "renesans/queue": "^0.1.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/application": "^0.1.0",
+        "renesans/application-bindings": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/http-core": "^0.1.0",
+        "renesans/http-server": "^0.1.0",
+        "renesans/redis": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -26,6 +37,8 @@
         }
     },
     "suggest": {
+        "ext-pcntl": "Signal-based health-check timeout interruption (guarded by function_exists/defined)",
+        "ext-posix": "Timer child signaling for sub-second health-check timeouts (guarded by function_exists)",
         "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

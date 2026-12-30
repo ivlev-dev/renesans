@@ -368,6 +368,37 @@ final class DkimSignerTest extends TestCase
         );
     }
 
+    #[Test]
+    public function signsDuplicateHeadersInRfc6376BottomUpOrder(): void
+    {
+        $keyPair = self::keyPair();
+        $mime = "Received: from first.example by mx.example\r\n"
+            . "Received: from second.example by mx.example\r\n"
+            . "From: sender@example.com\r\n"
+            . "To: to@example.com\r\n"
+            . "Subject: First subject\r\n"
+            . "Subject: Second subject\r\n"
+            . "Date: Fri, 02 Jan 2026 03:04:05 +0000\r\n"
+            . "Message-ID: <duplicate@example.com>\r\n"
+            . "MIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\n"
+            . "\r\n"
+            . "Body\r\n";
+        $signer = new DkimSigner(new DkimOptions(
+            'example.com',
+            'mail',
+            $keyPair['private'],
+            headers: ['From', 'Subject', 'Received'],
+        ));
+
+        $signed = $signer->sign($mime);
+        $result = self::verifyDkim($signed, $keyPair['public']);
+
+        self::assertTrue($result['valid']);
+        self::assertSame('from:subject:subject:received:received', $result['tags']['h']);
+        self::assertStringEndsWith($mime, $signed);
+    }
+
     private static function renderSampleMessage(): string
     {
         $message = new Message(
@@ -466,13 +497,19 @@ final class DkimSignerTest extends TestCase
         $bodyHashValid = base64_encode(hash('sha256', $bodyForHash, true)) === ($tags['bh'] ?? '');
         $dataToSign = '';
         $headerNames = explode(':', $tags['h'] ?? '');
+        $usedHeaders = [];
 
         foreach ($headerNames as $headerName) {
             $found = null;
 
-            foreach ($headers as $header) {
-                if (strcasecmp($header['name'], $headerName) === 0) {
-                    $found = $header['raw'];
+            for ($index = count($headers) - 1; $index >= 0; $index--) {
+                if (isset($usedHeaders[$index])) {
+                    continue;
+                }
+
+                if (strcasecmp($headers[$index]['name'], $headerName) === 0) {
+                    $found = $headers[$index]['raw'];
+                    $usedHeaders[$index] = true;
                     break;
                 }
             }

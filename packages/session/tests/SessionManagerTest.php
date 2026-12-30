@@ -341,9 +341,11 @@ final class SessionManagerTest extends TestCase
         self::assertTrue($destroyCookie->secure);
         self::assertTrue($destroyCookie->httpOnly);
         self::assertSame('/', $destroyCookie->path);
-        self::assertTrue($loaded->isDestroyed());
+        self::assertFalse($loaded->isDestroyed());
+        self::assertTrue($loaded->isPersistedDestroyed());
         self::assertNull($store->read($loaded->id()));
         self::assertNotNull($manager->destroy($loaded));
+        self::assertTrue($loaded->isPersistedDestroyed());
     }
 
     #[Test]
@@ -544,6 +546,88 @@ final class SessionManagerTest extends TestCase
         $request = new ServerRequest('GET', 'https://example.com/');
 
         return $cookies === [] ? $request : $request->withCookieParams($cookies);
+    }
+
+    #[Test]
+    public function itInvalidatesPersistedSessionsForUser(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $first = $manager->start($this->request());
+        $first->set('auth.user_id', 'u-1');
+        $firstCookie = $manager->save($first);
+        self::assertNotNull($firstCookie);
+
+        $second = $manager->start($this->request());
+        $second->set('auth.user_id', 'u-1');
+        $secondCookie = $manager->save($second);
+        self::assertNotNull($secondCookie);
+
+        $third = $manager->start($this->request());
+        $third->set('auth.user_id', 'u-2');
+        $thirdCookie = $manager->save($third);
+        self::assertNotNull($thirdCookie);
+
+        self::assertSame(2, $manager->destroyForUser('u-1'));
+
+        $reloaded = $manager->start($this->request([$firstCookie->name => $firstCookie->value]));
+        self::assertTrue($reloaded->isNew());
+        self::assertNull($reloaded->get('auth.user_id'));
+
+        $stillValid = $manager->start($this->request([$thirdCookie->name => $thirdCookie->value]));
+        self::assertFalse($stillValid->isNew());
+        self::assertSame('u-2', $stillValid->get('auth.user_id'));
+    }
+
+    #[Test]
+    public function itDelegatesUserSessionRevocationToStoreAndLegacyDuckType(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $store->write('s1', ['data' => ['auth.user_id' => 'u-1']], 60);
+        $store->write('s2', ['data' => ['auth.user_id' => 'u-2']], 60);
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+
+        self::assertTrue($manager->supportsUserRevocation());
+        self::assertSame(1, $manager->destroyForUser('u-1'));
+        self::assertNull($store->read('s1'));
+        self::assertNotNull($store->read('s2'));
+
+        $legacyStore = new class () implements SessionStoreInterface {
+            /** @var list<array{0: string, 1: string}> */
+            public array $destroyed = [];
+
+            public function read(string $id): ?array
+            {
+                return null;
+            }
+
+            public function write(string $id, array $data, int $ttlSeconds): void
+            {
+            }
+
+            public function destroy(string $id): void
+            {
+            }
+
+            public function gc(int $maxLifetimeSeconds): int
+            {
+                return 0;
+            }
+
+            public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int
+            {
+                $this->destroyed[] = [$userId, $sessionKey];
+
+                return 2;
+            }
+        };
+        $legacyManager = new SessionManager($legacyStore, new SessionOptions(), $this->clock($now));
+        self::assertTrue($legacyManager->supportsUserRevocation());
+        self::assertSame(2, $legacyManager->destroyForUser('u-1', 'custom_key'));
+        self::assertSame([['u-1', 'custom_key']], $legacyStore->destroyed);
+        self::assertSame(0, $legacyManager->destroyForUser(''));
     }
 
     private function clock(mixed &$now): \Closure

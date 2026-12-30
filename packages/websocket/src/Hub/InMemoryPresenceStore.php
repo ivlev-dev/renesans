@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\WebSocket\Hub;
 
-final class InMemoryPresenceStore implements PresenceStoreInterface
+final class InMemoryPresenceStore implements PresenceStoreInterface, PresenceLookupInterface
 {
     /** @var array<string, array<string, array<string, mixed>>> */
     private array $rooms = [];
@@ -35,5 +35,15 @@ final class InMemoryPresenceStore implements PresenceStoreInterface
     public function snapshot(string $room): array
     {
         return $this->rooms[$room] ?? [];
+    }
+
+    public function has(string $room, string $participantId): bool
+    {
+        return isset($this->rooms[$room][$participantId]);
+    }
+
+    public function get(string $room, string $participantId): ?array
+    {
+        return $this->rooms[$room][$participantId] ?? null;
     }
 }

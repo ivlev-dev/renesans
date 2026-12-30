@@ -1,9 +1,9 @@
 # Драйверы баз данных: SQLite, PostgreSQL, MySQL
 
-Пакеты: ядро [`renesans/database`](../../packages/database/README.md),
-драйверы [`renesans/database-sqlite`](../../packages/database-sqlite/README.md),
-[`renesans/database-postgres`](../../packages/database-postgres/README.md),
-[`renesans/database-mysql`](../../packages/database-mysql/README.md). Общий гайд по ORM и миграциям —
+Пакеты: ядро [`renesans/database`](https://github.com/ivlev-dev/renesans/blob/main/packages/database/README.md),
+драйверы [`renesans/database-sqlite`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-sqlite/README.md),
+[`renesans/database-postgres`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-postgres/README.md),
+[`renesans/database-mysql`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-mysql/README.md). Общий гайд по ORM и миграциям —
 [База данных, SQLite, миграции и ORM](database.md).
 
 Все драйверы реализуют `ConnectionInterface`/`DriverInterface` и работают через `ConnectionPool`

@@ -67,6 +67,12 @@ final class ScriptedTransport implements Transport
 
         try {
             if ($this->writeDelay > 0.0) {
+                if ($timeout !== null && $timeout > 0.0 && $timeout < $this->writeDelay) {
+                    delay($timeout);
+
+                    throw new TimeoutException('Write timed out');
+                }
+
                 delay($this->writeDelay);
             }
 

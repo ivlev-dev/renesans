@@ -18,4 +18,7 @@ Shared SSRF address policy: rejects loopback, private, link-local, special-purpo
 - `public static function isBlocked(string $ip): bool`
 - `public static function isLoopback(string $ip): bool`
 - `public static function isPublicUnicast(string $ip): bool`
+- `public static function mappedToIpv4(string $binary): ?string`
+- `public static function normalize(string $ip): ?string`
+- `public static function toBinary(string $ip): ?string`
 

@@ -29,7 +29,11 @@ final class TransferHandler
         $depth = HttpSupport::parseDepth($request, Lock::DEPTH_INFINITY, false);
         $overwrite = HttpSupport::parseOverwrite($request);
 
-        if ($destination === '/' || $destination === $path) {
+        if (
+            $destination === '/'
+            || $destination === $path
+            || PathNormalizer::containsReservedSegment($destination)
+        ) {
             throw new AccessDeniedException('Invalid destination');
         }
 
@@ -94,7 +98,11 @@ final class TransferHandler
 
         $overwrite = HttpSupport::parseOverwrite($request);
 
-        if ($destination === '/' || $destination === $path) {
+        if (
+            $destination === '/'
+            || $destination === $path
+            || PathNormalizer::containsReservedSegment($destination)
+        ) {
             throw new AccessDeniedException('Invalid destination');
         }
 

@@ -514,12 +514,13 @@ final class CsrfMiddlewareTest extends TestCase
     }
 
     #[Test]
-    public function itRewindsRawFormBodyBeforeParsing(): void
+    public function itRewindsRawFormBodyBeforeParsingAndRestoresPosition(): void
     {
         $session = new Session('session-id');
         $token = $session->csrfToken();
         $body = new \Renesans\Http\Message\Stream(http_build_query(['_token' => $token]));
         $body->seek(0, SEEK_END);
+        $end = $body->tell();
         $request = (new ServerRequest('POST', '/submit', ['Content-Type' => 'application/x-www-form-urlencoded']))
             ->withBody($body)
             ->withAttribute(Session::class, $session);
@@ -527,6 +528,50 @@ final class CsrfMiddlewareTest extends TestCase
         $response = (new CsrfMiddleware())->process($request, new RecordingHandler());
 
         self::assertSame(200, $response->getStatusCode());
+        self::assertSame($end, $body->tell());
+
+        $body2 = new \Renesans\Http\Message\Stream(http_build_query(['_token' => $token]));
+        $request2 = (new ServerRequest('POST', '/submit', ['Content-Type' => 'application/x-www-form-urlencoded']))
+            ->withBody($body2)
+            ->withAttribute(Session::class, $session);
+
+        self::assertSame(200, (new CsrfMiddleware())->process($request2, new RecordingHandler())->getStatusCode());
+        self::assertSame(0, $body2->tell());
+    }
+
+    #[Test]
+    public function itNormalizesPathsBeforeMatchingExceptions(): void
+    {
+        $middleware = new CsrfMiddleware(new CsrfOptions(exceptPaths: ['/webhook', '/api/*']));
+        $session = new Session('session-id');
+
+        $skipped = [
+            '/api/orders',
+            '/api/./orders',
+            '/api//orders',
+            '/api%2Forders',
+        ];
+
+        foreach ($skipped as $path) {
+            $request = (new ServerRequest('POST', $path))->withAttribute(Session::class, $session);
+            self::assertSame(200, $middleware->process($request, new RecordingHandler())->getStatusCode(), $path);
+        }
+
+        $protected = [
+            '/api/%2e%2e/admin',
+            '/api/orders/../../admin',
+            '/api/%2E%2E/admin',
+            '/webhook/../submit',
+            '/%77ebhook/extra',
+        ];
+
+        foreach ($protected as $path) {
+            $request = (new ServerRequest('POST', $path))->withAttribute(Session::class, $session);
+            self::assertSame(403, $middleware->process($request, new RecordingHandler())->getStatusCode(), $path);
+        }
+
+        $encodedWebhook = (new ServerRequest('POST', '/%77ebhook'))->withAttribute(Session::class, $session);
+        self::assertSame(200, $middleware->process($encodedWebhook, new RecordingHandler())->getStatusCode());
     }
 
     #[Test]

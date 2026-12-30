@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Renesans\OAuth2\Client;
 
 use InvalidArgumentException;
+use Renesans\Jwt\Base64Url;
+use Renesans\Jwt\Exception\InvalidTokenException;
 
 final class Pkce
 {
@@ -37,23 +39,15 @@ final class Pkce
 
     public static function base64UrlEncode(string $data): string
     {
-        return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+        return Base64Url::encode($data);
     }
 
     public static function base64UrlDecode(string $data): string
     {
-        $remainder = strlen($data) % 4;
-        if ($remainder === 1) {
-            throw new InvalidArgumentException('Invalid base64url input');
+        try {
+            return Base64Url::decode($data);
+        } catch (InvalidTokenException $exception) {
+            throw new InvalidArgumentException('Invalid base64url input', 0, $exception);
         }
-
-        $padded = $remainder === 0 ? $data : $data . str_repeat('=', 4 - $remainder);
-        $decoded = base64_decode(strtr($padded, '-_', '+/'), true);
-
-        if ($decoded === false) {
-            throw new InvalidArgumentException('Invalid base64url input');
-        }
-
-        return $decoded;
     }
 }

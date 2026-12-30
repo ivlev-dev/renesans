@@ -667,6 +667,80 @@ final class ConnectionPoolTest extends DatabaseTestCase
     }
 
     #[Test]
+    public function itPinsExclusiveConnectionUntilUnpin(): void
+    {
+        $pool = $this->createPool(new PoolOptions(maxConnections: 1, maxIdle: 0));
+        $pinnedIds = [];
+
+        $first = async(function () use ($pool, &$pinnedIds): int {
+            $pool->pin();
+
+            try {
+                $pinnedIds[] = (int) $pool->query('select first')->scalar();
+                self::assertSame(1, $pool->stats()['active']);
+                self::assertSame(1, $pool->stats()['created']);
+                self::assertFalse($this->driver->connections[0]->isClosed());
+                delay(0.05);
+                $pinnedIds[] = (int) $pool->query('select second')->scalar();
+                self::assertSame(1, $this->driver->connectCalls);
+
+                return $pinnedIds[1];
+            } finally {
+                $pool->unpin();
+            }
+        });
+        $second = async(function () use ($pool): int {
+            delay(0.01);
+
+            return (int) $pool->query('select queued')->scalar();
+        });
+
+        [$firstId, $waiterId] = array_values($this->awaitFuture(Future::all([$first, $second])));
+
+        self::assertSame([1, 1], $pinnedIds);
+        self::assertSame(1, $firstId);
+        self::assertSame(1, $waiterId);
+        self::assertSame(1, $this->driver->connectCalls);
+        self::assertTrue($this->driver->connections[0]->isClosed());
+        self::assertSame(
+            ['created' => 0, 'idle' => 0, 'active' => 0, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+    }
+
+    #[Test]
+    public function itReferenceCountsPinsAndReleasesAfterTransaction(): void
+    {
+        $pool = $this->createPool(new PoolOptions(maxIdle: 0));
+        $transactionResult = [];
+
+        $this->runInCoroutine(function () use ($pool, &$transactionResult): void {
+            $pool->pin();
+            $pool->pin();
+            self::assertSame(1, $pool->stats()['active']);
+
+            $pool->unpin();
+            self::assertSame(1, $pool->stats()['active']);
+
+            $pool->transaction(static function (ConnectionPool $transactionPool) use (&$transactionResult): void {
+                $transactionResult = [
+                    (int) $transactionPool->query('select inside')->scalar(),
+                    $transactionPool->inTransaction(),
+                ];
+            });
+
+            self::assertSame([1, true], $transactionResult);
+            self::assertSame(1, $pool->stats()['active']);
+            self::assertSame(1, $this->driver->connectCalls);
+            self::assertFalse($this->driver->connections[0]->isClosed());
+
+            $pool->unpin();
+            self::assertSame(0, $pool->stats()['active']);
+            self::assertTrue($this->driver->connections[0]->isClosed());
+        });
+    }
+
+    #[Test]
     public function itWakesWaitersWithErrorWhenClosed(): void
     {
         $pool = $this->createPool(new PoolOptions(maxConnections: 1, acquireTimeout: 5.0));

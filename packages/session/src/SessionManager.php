@@ -9,6 +9,9 @@ use DateTimeZone;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Cookie\Cookie;
 use Renesans\Cookie\CookieParser;
+use Renesans\Coroutine\Coroutine;
+
+use function Renesans\Coroutine\delay;
 
 final class SessionManager
 {
@@ -26,6 +29,15 @@ final class SessionManager
     private ?DateTimeImmutable $cachedDateTime = null;
 
     private static ?DateTimeZone $utc = null;
+
+    private const float LOCK_RETRY_SECONDS = 0.005;
+
+    private const float LOCK_WAIT_TIMEOUT_SECONDS = 5.0;
+
+    /**
+     * @var array<int, array{id: string, token: string}>
+     */
+    private array $sessionLocks = [];
 
     public function __construct(
         private readonly SessionStoreInterface $store,
@@ -67,28 +79,41 @@ final class SessionManager
             return $this->createSession($now);
         }
 
-        $payload = $this->store->read($id);
-
-        if ($payload === null) {
-            return $this->createSession($now);
-        }
+        $lock = $this->acquireSessionLock($id);
 
         try {
-            $session = Session::fromStorage($id, $payload, $this->clock, $this->options->idBytes);
-        } catch (InvalidSessionException) {
-            $this->store->destroy($id);
+            $payload = $this->store->read($id);
 
-            return $this->createSession($now);
-        }
+            if ($payload === null) {
+                $this->releaseLockById($lock);
 
-        $idleExpired = !$this->store instanceof SessionStoreTouchInterface
-            && $now - $session->getLastActivityAt() >= $this->options->idleTimeout;
-        $absoluteExpired = $now - $session->getCreatedAt() >= $this->options->absoluteTimeout;
+                return $this->createSession($now);
+            }
 
-        if ($idleExpired || $absoluteExpired) {
-            $this->store->destroy($id);
+            try {
+                $session = Session::fromStorage($id, $payload, $this->clock, $this->options->idBytes);
+            } catch (InvalidSessionException) {
+                $this->store->destroy($id);
+                $this->releaseLockById($lock);
 
-            return $this->createSession($now);
+                return $this->createSession($now);
+            }
+
+            $idleExpired = $now - $session->getLastActivityAt() >= $this->options->idleTimeout;
+            $absoluteExpired = $now - $session->getCreatedAt() >= $this->options->absoluteTimeout;
+
+            if ($idleExpired || $absoluteExpired) {
+                $this->store->destroy($id);
+                $this->releaseLockById($lock);
+
+                return $this->createSession($now);
+            }
+
+            $this->attachLock($session, $lock);
+        } catch (\Throwable $error) {
+            $this->releaseLockById($lock);
+
+            throw $error;
         }
 
         return $session;
@@ -97,7 +122,21 @@ final class SessionManager
     public function save(Session $session): ?Cookie
     {
         $now = $this->now();
+
+        try {
+            return $this->saveWithLock($session, $now);
+        } finally {
+            $this->releaseLock($session);
+        }
+    }
+
+    private function saveWithLock(Session $session, int $now): ?Cookie
+    {
         $pendingIds = $session->pendingDestroyIds();
+
+        if ($session->isPersistedDestroyed() && !$session->isDestroyed()) {
+            return $this->buildDeletionCookie();
+        }
 
         if ($session->isDestroyed()) {
             $ids = $pendingIds;
@@ -113,12 +152,6 @@ final class SessionManager
             $session->markPersisted($now);
 
             return $this->buildDeletionCookie();
-        }
-
-        if ($pendingIds !== []) {
-            foreach ($pendingIds as $id) {
-                $this->store->destroy($id);
-            }
         }
 
         $absoluteRemaining = $session->getCreatedAt() + $this->options->absoluteTimeout - $now;
@@ -144,6 +177,10 @@ final class SessionManager
                 : $this->store->touch($session->id(), $ttl, $now);
 
             if ($touched) {
+                foreach ($pendingIds as $id) {
+                    $this->store->destroy($id);
+                }
+
                 $session->markPersisted($now);
 
                 if (!$needsCookie) {
@@ -166,6 +203,10 @@ final class SessionManager
             }
         }
 
+        foreach ($pendingIds as $id) {
+            $this->store->destroy($id);
+        }
+
         $session->markPersisted($now);
 
         if (!$needsCookie) {
@@ -173,6 +214,11 @@ final class SessionManager
         }
 
         return $this->buildSessionCookie($session->id(), $now);
+    }
+
+    public function release(Session $session): void
+    {
+        $this->releaseLock($session);
     }
 
     public function invalidate(Session $session): ?Cookie
@@ -216,9 +262,114 @@ final class SessionManager
         return $this->store;
     }
 
+    public function supportsUserRevocation(): bool
+    {
+        return $this->store instanceof SessionStoreUserInterface || is_callable([$this->store, 'destroyForUser']);
+    }
+
+    public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int
+    {
+        if ($userId === '' || $sessionKey === '') {
+            return 0;
+        }
+
+        if ($this->store instanceof SessionStoreUserInterface) {
+            return $this->store->destroyForUser($userId, $sessionKey);
+        }
+
+        if (is_callable([$this->store, 'destroyForUser'])) {
+            $result = \Closure::fromCallable([$this->store, 'destroyForUser'])($userId, $sessionKey);
+
+            return is_int($result) ? $result : 0;
+        }
+
+        error_log(sprintf(
+            'SessionManager: store %s does not implement %s; sessions for user were not revoked.',
+            $this->store::class,
+            SessionStoreUserInterface::class,
+        ));
+
+        return 0;
+    }
+
     public function now(): int
     {
         return ($this->clock)();
+    }
+
+    /**
+     * @return array{id: string, token: string}|null
+     */
+    private function acquireSessionLock(string $id): ?array
+    {
+        if (!$this->store instanceof SessionStoreLockInterface) {
+            return null;
+        }
+
+        $token = bin2hex(random_bytes(16));
+        $ttl = max(30, min($this->options->absoluteTimeout, 300));
+        $deadline = hrtime(true) + (int) (self::LOCK_WAIT_TIMEOUT_SECONDS * 1_000_000_000);
+
+        while (!$this->store->acquireLock($id, $token, $ttl)) {
+            if (hrtime(true) >= $deadline) {
+                throw new SessionStoreException('Unable to acquire session lock');
+            }
+
+            if (Coroutine::getCurrent() !== null) {
+                delay(self::LOCK_RETRY_SECONDS);
+            } else {
+                usleep((int) (self::LOCK_RETRY_SECONDS * 1_000_000));
+            }
+        }
+
+        return ['id' => $id, 'token' => $token];
+    }
+
+    /**
+     * @param array{id: string, token: string}|null $lock
+     */
+    private function attachLock(Session $session, ?array $lock): void
+    {
+        if ($lock === null) {
+            return;
+        }
+
+        $objectId = spl_object_id($session);
+        $this->sessionLocks[$objectId] = $lock;
+        $session->attachLockReleaser(function () use ($objectId): void {
+            $lock = $this->sessionLocks[$objectId] ?? null;
+
+            if ($lock === null) {
+                return;
+            }
+
+            unset($this->sessionLocks[$objectId]);
+            $this->releaseLockById($lock);
+        });
+    }
+
+    private function releaseLock(Session $session): void
+    {
+        $lock = $this->sessionLocks[spl_object_id($session)] ?? null;
+
+        if ($lock === null) {
+            return;
+        }
+
+        unset($this->sessionLocks[spl_object_id($session)]);
+        $this->releaseLockById($lock);
+    }
+
+    /**
+     * @param array{id: string, token: string}|null $lock
+     */
+    private function releaseLockById(?array $lock): void
+    {
+        if ($lock === null || !$this->store instanceof SessionStoreLockInterface) {
+            return;
+        }
+
+        $this->store->releaseLock($lock['id'], $lock['token']);
     }
 
     private function createSession(int $now): Session

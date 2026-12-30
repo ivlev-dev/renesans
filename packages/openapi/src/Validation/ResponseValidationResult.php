@@ -8,6 +8,7 @@ final readonly class ResponseValidationResult
 {
     /**
      * @param list<ValidationError> $errors
+     * @param list<string> $warnings
      */
     public function __construct(
         public bool $matched,
@@ -16,6 +17,7 @@ final readonly class ResponseValidationResult
         public ?string $method,
         public int $status,
         public array $errors,
+        public array $warnings = [],
     ) {
     }
 
@@ -30,6 +32,14 @@ final readonly class ResponseValidationResult
     public function errors(): array
     {
         return $this->errors;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function warnings(): array
+    {
+        return $this->warnings;
     }
 
     /**

@@ -72,6 +72,13 @@ final class TracingFactory
             "observability.tracing.otlp.scope_version",
         ) ?? $serviceVersion;
 
+        $allowInsecureHttp = ConfigReader::boolOption(
+            $otlp,
+            'allow_insecure_http',
+            false,
+            'observability.tracing.otlp.allow_insecure_http',
+        );
+
         try {
             return new OtlpExporterOptions(
                 endpoint: $endpoint,
@@ -81,6 +88,7 @@ final class TracingFactory
                 resourceAttributes: $resourceAttributes,
                 scopeName: $scopeName,
                 scopeVersion: $scopeVersion,
+                allowInsecureHttp: $allowInsecureHttp,
             );
         } catch (Throwable $error) {
             throw new ObservabilityException(

@@ -118,4 +118,22 @@ final class InMemorySchedulerStoreTest extends TestCase
             self::assertNotSame('', $error->getMessage());
         }
     }
+
+    #[Test]
+    public function renewsLockOnlyForOwner(): void
+    {
+        $now = 1000;
+        $store = new InMemorySchedulerStore(static function () use (&$now): int {
+            return $now;
+        });
+
+        self::assertTrue($store->acquireLock('task', 'owner', 5));
+        $now = 1003;
+        self::assertTrue($store->renewLock('task', 'owner', 5));
+        $now = 1007;
+        self::assertTrue($store->isLocked('task'));
+        self::assertFalse($store->renewLock('task', 'other', 5));
+        $now = 1008;
+        self::assertFalse($store->isLocked('task'));
+    }
 }

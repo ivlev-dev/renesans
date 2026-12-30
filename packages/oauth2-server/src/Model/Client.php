@@ -40,6 +40,14 @@ final readonly class Client
             throw new InvalidArgumentException('Public clients must not have a secret hash');
         }
 
+        if (!in_array($this->tokenEndpointAuthMethod, ['client_secret_basic', 'client_secret_post', 'none'], true)) {
+            throw new InvalidArgumentException('Invalid tokenEndpointAuthMethod');
+        }
+
+        if ($this->confidential && $this->tokenEndpointAuthMethod === 'none') {
+            throw new InvalidArgumentException('Confidential clients must use a secret-based authentication method');
+        }
+
         foreach ($redirectUris as $redirectUri) {
             if ($redirectUri === '') {
                 throw new InvalidArgumentException('Redirect URIs must not be empty');
@@ -77,6 +85,7 @@ final readonly class Client
         string $tokenEndpointAuthMethod = 'client_secret_basic',
         bool $requirePushedAuthorizationRequests = false,
         array $jwks = [],
+        ?string $secretPepper = null,
     ): self {
         if ($secret === '') {
             throw new InvalidArgumentException('Client secret must not be empty');
@@ -85,7 +94,7 @@ final readonly class Client
         return new self(
             clientId: $clientId,
             name: $name,
-            secretHash: self::hashSecret($secret),
+            secretHash: self::hashSecret($secret, $secretPepper),
             redirectUris: $redirectUris,
             allowedGrantTypes: $allowedGrantTypes,
             scopes: $scopes,
@@ -125,9 +134,13 @@ final readonly class Client
         );
     }
 
-    public static function hashSecret(#[\SensitiveParameter] string $secret): string
+    public static function hashSecret(#[\SensitiveParameter] string $secret, ?string $pepper = null): string
     {
-        return hash('sha256', $secret);
+        if ($pepper !== null && $pepper !== '') {
+            return 'hmac-sha256$' . hash_hmac('sha256', $secret, $pepper);
+        }
+
+        return ClientSecretHasher::hash($secret);
     }
 
     public function isPublic(): bool
@@ -140,13 +153,21 @@ final readonly class Client
         return $this->confidential;
     }
 
-    public function checkSecret(#[\SensitiveParameter] string $secret): bool
+    public function checkSecret(#[\SensitiveParameter] string $secret, ?string $pepper = null): bool
     {
         if ($this->secretHash === null || $this->secretHash === '') {
             return false;
         }
 
-        return hash_equals($this->secretHash, self::hashSecret($secret));
+        if (str_starts_with($this->secretHash, 'hmac-sha256$')) {
+            if ($pepper === null || $pepper === '') {
+                return false;
+            }
+
+            return hash_equals($this->secretHash, 'hmac-sha256$' . hash_hmac('sha256', $secret, $pepper));
+        }
+
+        return ClientSecretHasher::verify($this->secretHash, $secret);
     }
 
     public function supportsGrant(string $grantType): bool

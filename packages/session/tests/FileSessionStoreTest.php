@@ -72,6 +72,29 @@ final class FileSessionStoreTest extends TestCase
     }
 
     #[Test]
+    public function itDestroysAllSessionsForUser(): void
+    {
+        $directory = $this->newDirectory();
+        $now = 1000;
+        $store = new FileSessionStore($directory, $this->clock($now));
+        $store->write('s1', ['data' => ['auth.user_id' => 'u-1']], 60);
+        $store->write('s2', ['data' => ['auth.user_id' => 'u-1']], 60);
+        $store->write('s3', ['data' => ['auth.user_id' => 'u-2']], 60);
+        $store->write('s4', ['data' => ['user' => 'u-1']], 60);
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'corrupt.session', 'garbage');
+
+        self::assertSame(2, $store->destroyForUser('u-1'));
+        self::assertNull($store->read('s1'));
+        self::assertNull($store->read('s2'));
+        self::assertSame(['data' => ['auth.user_id' => 'u-2']], $store->read('s3'));
+        self::assertSame(['data' => ['user' => 'u-1']], $store->read('s4'));
+        self::assertSame(1, $store->destroyForUser('u-1', 'user'));
+        self::assertNull($store->read('s4'));
+        self::assertSame(0, $store->destroyForUser('u-1'));
+        self::assertSame(0, $store->destroyForUser(''));
+    }
+
+    #[Test]
     public function itRejectsPathTraversalIds(): void
     {
         $directory = $this->newDirectory();

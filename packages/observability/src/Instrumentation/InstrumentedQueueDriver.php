@@ -15,16 +15,18 @@ use Renesans\Observability\Tracing\Span;
 use Renesans\Observability\Tracing\SpanContext;
 use Renesans\Observability\Tracing\SpanKind;
 use Renesans\Observability\Tracing\SpanStatus;
+use Renesans\Observability\Tracing\TraceContext;
 use Renesans\Observability\Tracing\Tracer;
 use Renesans\Queue\Exception\QueueException;
 use Renesans\Queue\FailedJob;
 use Renesans\Queue\FailedJobRetryInterface;
 use Renesans\Queue\QueueDriverInterface;
+use Renesans\Queue\QueueLeaseRenewalInterface;
 use Renesans\Queue\QueueMessage;
 use Renesans\Queue\ReservedJob;
 use Throwable;
 
-final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
+final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRetryInterface, QueueLeaseRenewalInterface
 {
     /**
      * @var (Closure(): ?SpanContext)|null
@@ -107,6 +109,20 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
     public function push(QueueMessage $message): string
     {
         $startedAt = hrtime(true);
+        $context = $this->parentContext();
+
+        if ($context !== null) {
+            $metadata = $message->metadata;
+            $metadata['traceparent'] = TraceContext::format($context);
+
+            if ($context->traceState !== null && $context->traceState !== '') {
+                $metadata['tracestate'] = $context->traceState;
+            } else {
+                unset($metadata['tracestate']);
+            }
+
+            $message = $message->withMetadata($metadata);
+        }
 
         try {
             $id = $this->driver->push($message);
@@ -133,12 +149,17 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
         $message = $reserved->message;
         $attempts = $reserved->attempts;
         $span = null;
+        $key = self::jobKey($message);
+
+        if (isset($this->pending[$key])) {
+            $this->finish($message, 'replaced');
+        }
 
         if ($this->tracer !== null) {
             $span = $this->tracer->startSpan(
                 'queue.process',
                 SpanKind::Consumer,
-                $this->parentContext(),
+                $this->reserveParentContext($message),
                 [
                     'messaging.system' => 'renesans',
                     'messaging.operation' => 'process',
@@ -150,7 +171,6 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
             );
         }
 
-        $key = self::jobKey($message);
         $this->pending[$key] = [
             'span' => $span,
             'startedAt' => hrtime(true),
@@ -209,7 +229,24 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
 
     public function delete(QueueMessage $message): void
     {
-        $this->driver->delete($message);
+        try {
+            $this->driver->delete($message);
+        } catch (Throwable $error) {
+            $this->finish($message, 'failed', $error);
+
+            throw $error;
+        }
+
+        $this->finish($message, 'deleted');
+    }
+
+    public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+    {
+        if (!$this->driver instanceof QueueLeaseRenewalInterface) {
+            throw new QueueException('Wrapped queue driver does not support lease renewal');
+        }
+
+        return $this->driver->renew($message, $now, $visibilityTimeout);
     }
 
     public function size(string $queue): int
@@ -313,6 +350,8 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
                     $span->setStatus(SpanStatus::Error, $errorMessage ?? 'job ' . $status);
                 } elseif ($status === 'released') {
                     $span->setStatus(SpanStatus::Error, 'job released for retry');
+                } elseif ($status === 'replaced') {
+                    $span->setStatus(SpanStatus::Error, 'reservation replaced');
                 } else {
                     $span->setStatus(SpanStatus::Ok);
                 }
@@ -324,7 +363,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
         $this->recordJob($pending['job'], $pending['queue'], $status, $pending['attempts'], $duration);
         $this->collect($pending['queue'], $pending['job'], 'process', $duration * 1000.0, $status);
 
-        if ($status !== 'done' && $this->logger !== null) {
+        if ($status !== 'done' && $status !== 'deleted' && $this->logger !== null) {
             try {
                 $this->logger->warning('Queue job failed', [
                     'queue' => $pending['queue'],
@@ -399,7 +438,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
 
             $histogram->observe($duration);
 
-            if ($status !== 'done') {
+            if ($status !== 'done' && $status !== 'deleted') {
                 $failedKey = $job . "\0" . $queue;
                 $failedCounter = $this->failedCounters[$failedKey] ?? null;
 
@@ -447,6 +486,40 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
         $context = ($this->parentContextProvider)();
 
         return $context instanceof SpanContext ? $context : null;
+    }
+
+    private function reserveParentContext(QueueMessage $message): ?SpanContext
+    {
+        $provider = $this->parentContext();
+        $traceparent = $message->metadata['traceparent'] ?? null;
+
+        if (!is_string($traceparent) || $traceparent === '') {
+            return $provider;
+        }
+
+        $tracestate = $message->metadata['tracestate'] ?? null;
+        $fromMessage = TraceContext::parse(
+            $traceparent,
+            is_string($tracestate) && $tracestate !== '' ? $tracestate : null,
+        );
+
+        if ($fromMessage === null) {
+            return $provider;
+        }
+
+        if ($provider !== null && self::sameContext($provider, $fromMessage)) {
+            return $provider;
+        }
+
+        return $fromMessage;
+    }
+
+    private static function sameContext(SpanContext $left, SpanContext $right): bool
+    {
+        return $left->traceId === $right->traceId
+            && $left->spanId === $right->spanId
+            && $left->traceFlags === $right->traceFlags
+            && $left->traceState === $right->traceState;
     }
 
     private static function jobKey(QueueMessage $message): string

@@ -4,20 +4,23 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Session`. Публичных типов: 14.
+Namespace: `Renesans\Session`. Публичных типов: 16.
 
 ## `Renesans\Session\FileSessionStore`
 
 **final class** · namespace `Renesans\Session`
 
-- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
+- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreLockInterface`, `Renesans\Session\SessionStoreTouchInterface`, `Renesans\Session\SessionStoreUserInterface`
 
 **Methods**
 
 - `public function __construct(string $directory, ?Closure $clock = null)`
+- `public function acquireLock(string $id, string $token, int $ttlSeconds): bool`
 - `public function destroy(string $id): void`
+- `public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int`
 - `public function gc(int $maxLifetimeSeconds): int`
 - `public function read(string $id): ?array`
+- `public function releaseLock(string $id, string $token): void`
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool`
 - `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
@@ -27,16 +30,19 @@ Namespace: `Renesans\Session`. Публичных типов: 14.
 
 **final class** · namespace `Renesans\Session`
 
-- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
+- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreLockInterface`, `Renesans\Session\SessionStoreTouchInterface`, `Renesans\Session\SessionStoreUserInterface`
 
 **Methods**
 
 - `public function __construct(?Closure $clock = null)`
+- `public function acquireLock(string $id, string $token, int $ttlSeconds): bool`
 - `public function clear(): void`
 - `public function count(): int`
 - `public function destroy(string $id): void`
+- `public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int`
 - `public function gc(int $maxLifetimeSeconds): int`
 - `public function read(string $id): ?array`
+- `public function releaseLock(string $id, string $token): void`
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool`
 - `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
@@ -55,14 +61,17 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Session`
 
-- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
+- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreLockInterface`, `Renesans\Session\SessionStoreTouchInterface`, `Renesans\Session\SessionStoreUserInterface`
 
 **Methods**
 
 - `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:session:', ?Closure $clock = null)`
+- `public function acquireLock(string $id, string $token, int $ttlSeconds): bool`
 - `public function destroy(string $id): void`
+- `public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int`
 - `public function gc(int $maxLifetimeSeconds): int`
 - `public function read(string $id): ?array`
+- `public function releaseLock(string $id, string $token): void`
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool`
 - `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
@@ -75,6 +84,7 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(string $id, array $data = [], ?int $createdAt = null, ?int $lastActivityAt = null, array $flash = [], ?string $csrfToken = null, bool $isNew = true, ?Closure $clock = null, int $idBytes = 32)`
+- `public function __destruct()`
 - `public function ageFlash(): void`
 - `public function all(): array`
 - `public function allFlash(): array`
@@ -95,6 +105,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function isDestroyed(): bool`
 - `public function isDirty(): bool`
 - `public function isNew(): bool`
+- `public function isPersistedDestroyed(): bool`
 - `public function isRegenerated(): bool`
 - `public function keep(?string $key = null): void`
 - `public function markPersisted(int $now): void`
@@ -148,13 +159,16 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(Renesans\Session\SessionStoreInterface $store, Renesans\Session\SessionOptions $options = new \Renesans\Session\SessionOptions(...), ?Closure $clock = null)`
 - `public function destroy(Renesans\Session\Session $session): ?Renesans\Cookie\Cookie`
+- `public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int`
 - `public function gc(bool $force = false): int`
 - `public function getOptions(): Renesans\Session\SessionOptions`
 - `public function getStore(): Renesans\Session\SessionStoreInterface`
 - `public function invalidate(Renesans\Session\Session $session): ?Renesans\Cookie\Cookie`
 - `public function now(): int`
+- `public function release(Renesans\Session\Session $session): void`
 - `public function save(Renesans\Session\Session $session): ?Renesans\Cookie\Cookie`
 - `public function start(Psr\Http\Message\ServerRequestInterface $request): Renesans\Session\Session`
+- `public function supportsUserRevocation(): bool`
 
 ## `Renesans\Session\SessionMiddleware`
 
@@ -224,6 +238,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public function read(string $id): ?array`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
 
+## `Renesans\Session\SessionStoreLockInterface`
+
+**interface** · namespace `Renesans\Session`
+
+**Methods**
+
+- `public function acquireLock(string $id, string $token, int $ttlSeconds): bool`
+- `public function releaseLock(string $id, string $token): void`
+
 ## `Renesans\Session\SessionStoreTouchInterface`
 
 **interface** · namespace `Renesans\Session`
@@ -233,4 +256,12 @@ Optional store capability: refresh session TTL and activity metadata without rew
 **Methods**
 
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool` — Extend the session TTL and update activity metadata if the session exists.
+
+## `Renesans\Session\SessionStoreUserInterface`
+
+**interface** · namespace `Renesans\Session`
+
+**Methods**
+
+- `public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int`
 

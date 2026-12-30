@@ -37,8 +37,8 @@ make cs-fix
 ```
 
 PHPStan level 8, strict types, no baseline; analyzed paths: `src`, `packages` (including
-`packages/*/tests` of all 76 packages), `skeleton/src`, root `tests`, `benchmarks/src` — 0 errors.
-Package tests are part of the CI PHPStan job (`static-analysis`) on the same terms as `src`.
+`packages/*/tests` of all 76 packages), `skeleton/src`, root `tests`, `benchmarks/src`. Package
+tests are part of the CI PHPStan job (`static-analysis`) on the same terms as `src`.
 Style is checked
 with PHP-CS-Fixer (`@PSR12` config `.php-cs-fixer.dist.php`); CI runs a whole-project
 `php-cs-fixer fix --dry-run --diff`, not only skeleton/benchmarks. All code must use
@@ -47,7 +47,7 @@ with PHP-CS-Fixer (`@PSR12` config `.php-cs-fixer.dist.php`); CI runs a whole-pr
 CI (`.github/workflows/ci.yml`) runs `composer validate --strict` for root, skeleton, all packages
 and benchmarks, `scripts/check-package-dependencies.php` (`deps:check`, empty layer baseline),
 `composer audit --locked`, `php -l`, PHPUnit with PCOV coverage + `scripts/check-coverage.php
---min-total=80 --min-critical=70` (critical packages: http-core, http-server, http2, quic, jwt,
+--min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1` (per-file/per-class floors skip bootstrap aliases and subprocess-only entrypoints; critical packages: http-core, http-server, http2, quic, jwt,
 auth, security, application-bindings, auth-audit, auth-storage/auth-storage-*, testing-phpunit),
 skeleton
 tests, PHPStan level 8, code-hygiene check (`scripts/check-code-hygiene.php`), API-reference drift check
@@ -70,8 +70,8 @@ The script scans `packages/*/src` (exit code 0 = clean, 1 = violations) and enfo
   (`packages/orm/src/Internal/ProxyGenerator.php` for ORM proxy generation);
 - `unserialize()` must pass `allowed_classes` and must never use `allowed_classes => true`.
 
-Temporary allowlists for justified `catch`/`@` in event-loop/coroutine are gone: every case is
-justified by a comment, and the only allowlist left is `eval` in `ProxyGenerator.php`.
+Temporary allowlists for `catch`/`@` are gone: violations are fixed by handling errors, logging
+or safe wrappers without `@`; the only allowlist left is `eval` in `ProxyGenerator.php`.
 
 CI runs this check in the `static-analysis` job after PHPStan. It complements, but does not
 replace, code review and static analysis.
@@ -132,10 +132,10 @@ Loop::scoped($loop, static function () use ($loop): void {
 
 ## Package `renesans/testing`
 
-Dev package ([README](../../packages/testing/README.md)) with in-process client and fakes — no real
+Dev package ([README](https://github.com/ivlev-dev/renesans/blob/main/packages/testing/README.md)) with in-process client and fakes — no real
 sockets/servers/network. The base package has **no PHPUnit runtime dependency**; PHPUnit assertions
 helpers (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) live in
-[`renesans/testing-phpunit`](../../packages/testing-phpunit/README.md) under
+[`renesans/testing-phpunit`](https://github.com/ivlev-dev/renesans/blob/main/packages/testing-phpunit/README.md) under
 `Renesans\Testing\PhpUnit\*` (old `Renesans\Testing\*` names are BC aliases when installed):
 
 - `TestClient`/`HttpTestClient` (`fromHandler`, `fromRouter`, `fromApplication`) and `TestResponse`
@@ -234,9 +234,11 @@ Validate `docs/mkdocs.yml` YAML and relative links separately before committing 
 - PHPStan level 8 covers `packages/*/tests` too; there is no baseline, so fix types instead of
   adding ignores.
 - Benchmark thresholds depend on machine/environment; local runs are informational, CI compares
-  quick reports against `benchmarks/thresholds.json` (`quick_min_ops_per_sec` for `latest.json`/
-  `servers-latest.json`, JIT parity with `opcache.jit=tracing`/`128M`); `run-packages.php --only=`
+  report metadata (`config.quick`/`config.mode`) against `thresholds.json` v2 (required
+  `quick_min_ops_per_sec` for `latest.json`/`servers-latest.json`; `--quick` is a legacy override
+  for old reports; `--require-services`/`CI_REQUIRE_BENCH_SERVICES=1` fail on skipped/missing; JIT
+  parity with `opcache.jit=tracing`/`128M`); `run-packages.php --only=`
   writes partial reports without overwriting `packages-latest.json`, `run-micro.php --self-test`
   checks even/odd median, QUIC quick uses 3 rounds vs 5 full, OpenSwoole may be skipped.
 
-See also: [Russian testing guide](../guides/testing.md), [Skeleton](../../skeleton/README.md).
+See also: [Russian testing guide](../guides/testing.md), [Skeleton](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md).

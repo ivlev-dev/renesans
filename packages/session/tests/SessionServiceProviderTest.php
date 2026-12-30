@@ -168,7 +168,7 @@ final class SessionServiceProviderTest extends TestCase
                 'cookie_lifetime' => 3600,
                 'idle_timeout' => 600,
                 'absolute_timeout' => 7200,
-                'secure' => false,
+                'secure' => true,
                 'http_only' => false,
                 'same_site' => 'strict',
                 'cookie_path' => '/app',
@@ -194,7 +194,7 @@ final class SessionServiceProviderTest extends TestCase
         self::assertSame(3600, $options->cookieLifetime);
         self::assertSame(600, $options->idleTimeout);
         self::assertSame(7200, $options->absoluteTimeout);
-        self::assertFalse($options->secure);
+        self::assertTrue($options->secure);
         self::assertFalse($options->httpOnly);
         self::assertSame(SameSite::Strict, $options->sameSite);
         self::assertSame('/app', $options->path);

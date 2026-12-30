@@ -1,19 +1,19 @@
 # Production deployment, релиз и масштабирование
 
-Пакеты: [`renesans/runtime`](../../packages/runtime/README.md),
-[`renesans/application`](../../packages/application/README.md),
-[`renesans/http`](../../packages/http/README.md) (метапакет),
-[`renesans/http-core`](../../packages/http-core/README.md),
-[`renesans/http-server`](../../packages/http-server/README.md),
-[`renesans/server`](../../packages/server/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md),
-[`renesans/observability`](../../packages/observability/README.md),
-[`renesans/mailer`](../../packages/mailer/README.md),
-[`renesans/queue`](../../packages/queue/README.md),
-[`renesans/scheduler`](../../packages/scheduler/README.md),
-[`renesans/filesystem`](../../packages/filesystem/README.md),
-[`renesans/encryption`](../../packages/encryption/README.md),
-[`renesans/security`](../../packages/security/README.md).
+Пакеты: [`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md),
+[`renesans/application`](https://github.com/ivlev-dev/renesans/blob/main/packages/application/README.md),
+[`renesans/http`](https://github.com/ivlev-dev/renesans/blob/main/packages/http/README.md) (метапакет),
+[`renesans/http-core`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-core/README.md),
+[`renesans/http-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-server/README.md),
+[`renesans/server`](https://github.com/ivlev-dev/renesans/blob/main/packages/server/README.md),
+[`renesans/auth-storage`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md),
+[`renesans/observability`](https://github.com/ivlev-dev/renesans/blob/main/packages/observability/README.md),
+[`renesans/mailer`](https://github.com/ivlev-dev/renesans/blob/main/packages/mailer/README.md),
+[`renesans/queue`](https://github.com/ivlev-dev/renesans/blob/main/packages/queue/README.md),
+[`renesans/scheduler`](https://github.com/ivlev-dev/renesans/blob/main/packages/scheduler/README.md),
+[`renesans/filesystem`](https://github.com/ivlev-dev/renesans/blob/main/packages/filesystem/README.md),
+[`renesans/encryption`](https://github.com/ivlev-dev/renesans/blob/main/packages/encryption/README.md),
+[`renesans/security`](https://github.com/ivlev-dev/renesans/blob/main/packages/security/README.md).
 
 ## Сборка и релиз
 
@@ -307,11 +307,11 @@ MIME-заголовки и логи `LogTransport`.
 
 ## Фоновые задачи: события, очереди и планировщик
 
-- [`renesans/events`](../../packages/events/README.md) — `EventDispatcher::listen()`/`listenOnce()`/
+- [`renesans/events`](https://github.com/ivlev-dev/renesans/blob/main/packages/events/README.md) — `EventDispatcher::listen()`/`listenOnce()`/
   `subscribe()`, приоритеты, wildcard `user.*`, `NamedEvent`, остановка распространения
   `StoppableEventInterface`, строковые слушатели через `CallableResolver` и async-доставка на
   корутинах.
-- [`renesans/queue`](../../packages/queue/README.md) — `QueueManager`/`Queue`, драйверы
+- [`renesans/queue`](https://github.com/ivlev-dev/renesans/blob/main/packages/queue/README.md) — `QueueManager`/`Queue`, драйверы
   `InMemoryQueueDriver`, `RedisQueueDriver` (Lua-операции), `DatabaseQueueDriver` + `QueueSchema`
   (SQLite/PostgreSQL/MySQL). `Worker` резервирует задачу с visibility timeout, повторяет с
   экспоненциальным backoff (`retryBackoff * multiplier^(attempts-1)`), после исчерпания
@@ -321,7 +321,7 @@ MIME-заголовки и логи `LogTransport`.
   `Renesans\Bindings\Queue\QueueServiceProvider` регистрирует сервисы/воркер из конфигурации, а
   команды `queue:work` (graceful `SIGTERM`/`SIGINT` при наличии `ext-pcntl`), `queue:failed`,
   `queue:retry`, `queue:flush` — управляют фоновыми воркерами и failed-задачами.
-- [`renesans/scheduler`](../../packages/scheduler/README.md) — `CronExpression` (5 полей, таймзона
+- [`renesans/scheduler`](https://github.com/ivlev-dev/renesans/blob/main/packages/scheduler/README.md) — `CronExpression` (5 полей, таймзона
   и DST), `Scheduler::runDue()` с атомарным `claimRun()` и блокировками `withoutOverlapping`;
   `RedisSchedulerStore` использует Lua для занятия минуты и `SET NX EX` для блокировки.
   Выполнение задачи ограничено `taskTimeoutSeconds` (по умолчанию `300.0` с; `null` — явное
@@ -338,12 +338,12 @@ MIME-заголовки и логи `LogTransport`.
 
 ## Файлы, шифрование и секреты
 
-- [`renesans/filesystem`](../../packages/filesystem/README.md) — единый `FilesystemInterface`:
+- [`renesans/filesystem`](https://github.com/ivlev-dev/renesans/blob/main/packages/filesystem/README.md) — единый `FilesystemInterface`:
   `LocalFilesystem` (атомарная запись, проверка symlink/root, signed URL через `UrlSigner`) и
   `S3Filesystem` для AWS S3/MinIO (path-style, префикс, AWS SigV4, presigned GET до 7 дней,
   `UploadManager` с лимитами/типами/безопасными именами). Для приватных бакетов отдавайте
   пользователю `temporaryUrl()`, а не публичный URL.
-- [`renesans/encryption`](../../packages/encryption/README.md) — AEAD XChaCha20-Poly1305 с
+- [`renesans/encryption`](https://github.com/ivlev-dev/renesans/blob/main/packages/encryption/README.md) — AEAD XChaCha20-Poly1305 с
   envelope `v1:<kid>:<nonce>:<ciphertext>:<tag>`, AAD и `KeyRing` с ротацией/reencrypt; удаление
   старого ключа возможно только после перешифрования данных. Секреты — `EnvSecrets`,
   `CompositeSecrets`, `CachedSecrets`, `JsonFileSecrets` (значения `enc:` расшифровываются
@@ -380,11 +380,16 @@ MIME-заголовки и логи `LogTransport`.
   `TwoFactorManager::create()` бросает `InsecureTimeStepStoreException`;
   `allowInMemoryReplayProtection: true` — только тесты/один процесс);
 - Redis/БД для сессий, кэша, auth-хранилищ (`auth-storage-*`), очередей и блокировок
-  планировщика при нескольких воркерах; для существующих БД после обновления перезапустите
-  `AuthSchema`/миграцию (таблица `auth_remember_token_consumed`);
-- 2FA: `APP_KEY` (≥32 символа) для шифрования TOTP-секретов at rest; без него 2FA fail-closed
-  (`DatabaseTwoFactorStore`/`RedisTwoFactorStore` требуют callbacks), старые base64-секреты
-  требуют re-enrollment;
+  планировщика при нескольких воркерах; для существующих БД после обновления выполните
+  идемпотентные `AuthSchema::upgrade()` (создаёт `auth_remember_token_consumed`, новые колонки и
+  индексы; дубли по умолчанию сохраняются с warning) и `QueueSchema::upgrade()`/`create()`
+  (колонка `metadata`); `RedisStore`/`cache.prefix` сменили формат/дефолт namespace — очистите
+  старые ключи/файлы, `Cookie::$secure=true` и `CookieSigner` v2 учитывайте при rolling-деплое;
+- 2FA: `APP_KEY` (≥32 символа) для шифрования TOTP-секретов at rest и как `recoveryPepper`; без
+  него 2FA fail-closed (`DatabaseTwoFactorStore`/`RedisTwoFactorStore` требуют callbacks), старые
+  base64-секреты требуют re-enrollment или одноразовой миграции, recovery-коды — HMAC `r1$`
+  (legacy Argon2 читается), throttle `verify*()`/`confirmEnrollment()` бросает
+  `TooManyAttemptsException` (для нескольких воркеров — общий `ThrottleStoreInterface`);
 - CORS: не комбинируйте `allowedOrigins: ['*']` с `allowCredentials: true` (fail-fast);
   WebSocket Hub держите fail-closed (`allowAnonymous: false` по умолчанию);
 - webhooks: HTTPS, `SafeWebhookUrlPolicy` (общая `NetworkPolicy\IpAddressPolicy`) без
@@ -401,7 +406,10 @@ MIME-заголовки и логи `LogTransport`.
   зафиксированный `swagger-ui-dist@5.36.0` с SRI; Qdrant/Manticore/S3 — HTTPS (без
   `allowInsecureHttp`);
 - `SecurityHeadersMiddleware` (CSP/nonce, HSTS, Permissions-Policy), `TrustedProxies`/`ClientIpResolver`
-  и корректные `trustedProxies` для rate-limit/access log; CSRF на изменяющих запросах;
+  и корректные `trustedProxies` для rate-limit/access log; при нескольких семействах proxy-заголовков
+  задайте явный `ClientIpResolver::HEADER_X_FORWARDED`/`HEADER_FORWARDED` (дефолт `HEADER_STRICT`
+  не доверяет заголовкам при конфликте); CSRF на изменяющих запросах (`SessionGuard` ротирует
+  токен при login/logout);
 - почта через SMTP с TLS/AUTH и DKIM, секреты — из `EnvSecrets`/`JsonFileSecrets`, не из репозитория;
 - QUIC/WebTransport: `QuicServer` с Retry/rate-limit/лимитами и `maxIdleTimeout=30s` по умолчанию;
   TLS-клиент проверяет сертификат по системным CA с обязательным `serverName` (без явного
@@ -416,9 +424,10 @@ MIME-заголовки и логи `LogTransport`.
   (обоснованные `catch`/`@`, временных allowlist нет, `eval` только по allowlist,
   `unserialize` с `allowed_classes`);
 - мониторинг RSS воркеров (`memoryLimitMb`), метрик Prometheus, трейсинга/OTLP и логов ошибок;
-- тесты приложения через `renesans/testing` без сети; пороги бенчмарков (`thresholds.json`,
-  `check-thresholds.php`) проверяются в CI job `thresholds-check` на свежих quick-отчётах.
+- тесты приложения через `renesans/testing` без сети; пороги бенчмарков (`thresholds.json` v2 с
+  обязательными `min_ops_per_sec`/`quick_min_ops_per_sec`, `check-thresholds.php` с метаданными
+  отчётов/`--require-services`) проверяются в CI job `thresholds-check` на свежих quick-отчётах.
 
-См. также [`packages/runtime/README.md`](../../packages/runtime/README.md),
-[`packages/runtime/examples/README.md`](../../packages/runtime/examples/README.md),
-[`packages/observability/README.md`](../../packages/observability/README.md).
+См. также [`packages/runtime/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md),
+[`packages/runtime/examples/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/examples/README.md),
+[`packages/observability/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/observability/README.md).

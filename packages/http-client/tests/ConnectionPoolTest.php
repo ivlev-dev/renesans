@@ -19,6 +19,7 @@ use Time\Duration;
 
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
+use function Renesans\Coroutine\delay;
 
 final class ConnectionPoolTest extends TestCase
 {
@@ -198,6 +199,44 @@ final class ConnectionPoolTest extends TestCase
 
         $this->assertTrue($this->resolveFuture($future));
         $pool->releaseReservation($origin);
+        $pool->close();
+    }
+
+    #[Test]
+    public function waitersAreWokenInFifoOrderWithSingleSlot(): void
+    {
+        $pool = new ConnectionPool(
+            new HttpClientOptions(maxConnectionsPerOrigin: 1, maxConnectionsTotal: 1),
+            $this->loop,
+        );
+        $origin = new Origin('http', '127.0.0.1', 8080);
+        self::assertTrue($pool->tryReserve($origin));
+        $order = [];
+        $futures = [];
+
+        for ($index = 1; $index <= 3; $index++) {
+            $futures[] = async(function () use ($pool, $origin, &$order, $index): void {
+                $pool->waitForAvailability($origin, null);
+
+                if (!$pool->tryReserve($origin)) {
+                    throw new \RuntimeException('Waiter woke without available slot');
+                }
+
+                $order[] = $index;
+                delay(0.005);
+                $pool->releaseReservation($origin);
+            });
+        }
+
+        $this->loop->delay(0.01, static function () use ($pool, $origin): void {
+            $pool->releaseReservation($origin);
+        });
+
+        foreach ($futures as $future) {
+            $this->resolveFuture($future);
+        }
+
+        self::assertSame([1, 2, 3], $order);
         $pool->close();
     }
 

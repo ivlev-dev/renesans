@@ -18,9 +18,23 @@ final class Runtime
             'amphp' => class_exists('Amp\\Http\\Server\\SocketHttpServer') && class_exists('Amp\\Websocket\\Server\\Websocket'),
             'reactphp' => class_exists('React\\Http\\HttpServer') && class_exists('React\\Socket\\SocketServer'),
             'roadrunner' => is_executable(self::roadRunnerBinary()) && class_exists('Spiral\\RoadRunner\\Http\\PSR7Worker'),
-            'frankenphp' => is_executable(self::frankenPhpBinary()),
+            'frankenphp' => self::frankenPhpWorks(),
             default => false,
         };
+    }
+
+    public static function frankenPhpWorks(): bool
+    {
+        $binary = self::frankenPhpBinary();
+
+        if (!is_executable($binary)) {
+            return false;
+        }
+
+        $output = @shell_exec(escapeshellarg($binary) . ' version 2>&1');
+        $text = is_string($output) ? trim($output) : '';
+
+        return $text !== '' && !str_contains($text, 'GLIBC') && !str_contains($text, 'not found') && str_contains($text, 'FrankenPHP');
     }
 
     public static function unavailableReason(string $runtime): string
@@ -33,7 +47,9 @@ final class Runtime
             'amphp' => 'amphp/http-server or amphp/websocket-server is not installed',
             'reactphp' => 'react/http or react/socket is not installed',
             'roadrunner' => 'RoadRunner binary or spiral/roadrunner-http is not available',
-            'frankenphp' => 'FrankenPHP binary is not available',
+            'frankenphp' => is_executable(self::frankenPhpBinary())
+                ? 'FrankenPHP binary is unusable in this environment (GLIBC/profile mismatch or failed version check)'
+                : 'FrankenPHP binary is not available',
             default => "unknown runtime: {$runtime}",
         };
     }

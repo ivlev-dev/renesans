@@ -28,6 +28,8 @@ final class Translator
     /** @var list<string> */
     private array $localeScopeStack = [];
 
+    private static ?bool $coroutineAvailable = null;
+
     public function __construct(
         private readonly CatalogInterface $catalog,
         string $locale = 'en',
@@ -238,7 +240,9 @@ final class Translator
 
     private static function currentCoroutine(): ?object
     {
-        if (!class_exists(\Renesans\Coroutine\Coroutine::class)) {
+        self::$coroutineAvailable ??= class_exists(\Renesans\Coroutine\Coroutine::class);
+
+        if (!self::$coroutineAvailable) {
             return null;
         }
 

@@ -16,9 +16,14 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
     public function __construct(
         private readonly CacheItemPoolInterface $pool,
         string $indexPrefix = 'renesans_tag_',
+        private readonly ?int $indexTtlSeconds = null,
     ) {
         if ($indexPrefix === '' || strspn($indexPrefix, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.') !== strlen($indexPrefix)) {
             throw new InvalidArgumentException('Tag index prefix must contain only A-Za-z0-9_. characters');
+        }
+
+        if ($indexTtlSeconds !== null && $indexTtlSeconds < 1) {
+            throw new InvalidArgumentException('Tag index TTL must be a positive number of seconds');
         }
 
         $this->indexPrefix = $indexPrefix;
@@ -53,7 +58,7 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
             $removed = $this->pool->deleteItem($key);
 
             if ($this->isValidKey($key)) {
-                $this->removeItemFromTags($key);
+                $this->removeItemsFromTags([$key]);
             }
 
             return $removed;
@@ -64,11 +69,16 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
     {
         return $this->synchronize(function () use ($keys): bool {
             $removed = $this->pool->deleteItems($keys);
+            $validKeys = [];
 
             foreach ($keys as $key) {
                 if ($this->isValidKey($key)) {
-                    $this->removeItemFromTags($key);
+                    $validKeys[] = $key;
                 }
+            }
+
+            if ($validKeys !== []) {
+                $this->removeItemsFromTags($validKeys);
             }
 
             return $removed;
@@ -83,7 +93,7 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
             $saved = $this->pool->save($cacheItem);
 
             if ($saved) {
-                $this->removeItemFromTags($key);
+                $this->removeItemsFromTags([$key]);
             }
 
             return $saved;
@@ -120,32 +130,68 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
                 return false;
             }
 
-            $oldTags = $this->loadList($this->itemTagsKey($key));
-            $success = true;
-
-            foreach ($oldTags as $tag) {
-                if (!in_array($tag, $normalizedTags, true)) {
-                    $success = $this->updateTagIndex($tag, $key, false) && $success;
-                }
-            }
-
-            foreach ($normalizedTags as $tag) {
-                if (!in_array($tag, $oldTags, true)) {
-                    $success = $this->updateTagIndex($tag, $key, true) && $success;
-                }
-            }
-
             $itemTagsKey = $this->itemTagsKey($key);
+            $oldTags = $this->loadList($itemTagsKey);
+            $oldMap = [];
+            foreach ($oldTags as $tag) {
+                $oldMap[$tag] = true;
+            }
+            $newMap = [];
+            foreach ($normalizedTags as $tag) {
+                $newMap[$tag] = true;
+            }
+
+            $removedTags = [];
+            foreach ($oldMap as $tag => $_) {
+                if (!isset($newMap[$tag])) {
+                    $removedTags[] = $tag;
+                }
+            }
+
+            $addedTags = [];
+            foreach ($newMap as $tag => $_) {
+                if (!isset($oldMap[$tag])) {
+                    $addedTags[] = $tag;
+                }
+            }
+
+            $success = true;
+            $itemExpiresAt = $item instanceof CacheItem ? $item->getExpiresAt() : null;
+
+            if ($removedTags !== [] || $addedTags !== []) {
+                $tagKeys = [];
+                foreach (array_merge($removedTags, $addedTags) as $tag) {
+                    $tagKeys[$this->tagIndexKey($tag)] = $tag;
+                }
+
+                $loaded = $this->loadLists(array_keys($tagKeys));
+                $changes = [];
+
+                foreach ($removedTags as $tag) {
+                    $tagKey = $this->tagIndexKey($tag);
+                    $current = $loaded[$tagKey] ?? [];
+                    $changes[$tagKey] = array_values(array_filter(
+                        $current,
+                        static fn (string $existing): bool => $existing !== $key,
+                    ));
+                }
+
+                foreach ($addedTags as $tag) {
+                    $tagKey = $this->tagIndexKey($tag);
+                    $current = $loaded[$tagKey] ?? [];
+                    if (!in_array($key, $current, true)) {
+                        $current[] = $key;
+                    }
+                    $changes[$tagKey] = $current;
+                }
+
+                $success = $this->saveIndexValues($changes, $itemExpiresAt);
+            }
 
             if ($normalizedTags === []) {
                 $this->pool->deleteItem($itemTagsKey);
             } else {
-                $indexItem = $this->pool->getItem($itemTagsKey);
-                $indexItem->set($normalizedTags);
-
-                if (!$this->pool->save($indexItem)) {
-                    $success = false;
-                }
+                $success = $this->saveIndexValues([$itemTagsKey => $normalizedTags], $itemExpiresAt) && $success;
             }
 
             return $success;
@@ -169,20 +215,58 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
         }
 
         return $this->synchronize(function () use ($normalizedTags): bool {
+            $tagIndexKeys = [];
             foreach ($normalizedTags as $tag) {
-                $tagIndexKey = $this->tagIndexKey($tag);
-                $keys = $this->loadList($tagIndexKey);
+                $tagIndexKeys[$this->tagIndexKey($tag)] = true;
+            }
 
-                if ($keys !== []) {
-                    $this->pool->deleteItems($keys);
+            $loaded = $this->loadLists(array_keys($tagIndexKeys));
+            $keysToDelete = [];
 
-                    foreach ($keys as $key) {
-                        $this->removeItemFromTags($key);
+            foreach ($loaded as $keys) {
+                foreach ($keys as $key) {
+                    $keysToDelete[$key] = true;
+                }
+            }
+
+            if ($keysToDelete !== []) {
+                $keys = array_keys($keysToDelete);
+                $this->pool->deleteItems($keys);
+
+                $itemTagsKeys = [];
+                foreach ($keys as $key) {
+                    $itemTagsKeys[$this->itemTagsKey($key)] = true;
+                }
+
+                $itemTagsMap = $this->loadLists(array_keys($itemTagsKeys));
+                $tagKeys = [];
+                foreach ($itemTagsMap as $tags) {
+                    foreach ($tags as $tag) {
+                        if (!in_array($tag, $normalizedTags, true)) {
+                            $tagKeys[$this->tagIndexKey($tag)] = true;
+                        }
                     }
                 }
 
-                $this->pool->deleteItem($tagIndexKey);
+                $this->pool->deleteItems(array_keys($itemTagsKeys));
+
+                if ($tagKeys !== []) {
+                    $affected = $this->loadLists(array_keys($tagKeys));
+                    $changes = [];
+                    foreach ($affected as $tagKey => $existingKeys) {
+                        $filtered = [];
+                        foreach ($existingKeys as $existingKey) {
+                            if (!isset($keysToDelete[$existingKey])) {
+                                $filtered[] = $existingKey;
+                            }
+                        }
+                        $changes[$tagKey] = $filtered;
+                    }
+                    $this->saveIndexValues($changes);
+                }
             }
+
+            $this->pool->deleteItems(array_keys($tagIndexKeys));
 
             return true;
         });
@@ -223,41 +307,146 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
         return array_keys($normalized);
     }
 
-    private function removeItemFromTags(string $key): void
+    /**
+     * @param list<string> $keys
+     */
+    private function removeItemsFromTags(array $keys): void
     {
-        $itemTagsKey = $this->itemTagsKey($key);
-        $tags = $this->loadList($itemTagsKey);
-
-        foreach ($tags as $tag) {
-            $this->updateTagIndex($tag, $key, false);
+        if ($keys === []) {
+            return;
         }
 
-        if ($tags !== []) {
-            $this->pool->deleteItem($itemTagsKey);
+        $itemTagsKeys = [];
+        foreach ($keys as $key) {
+            $itemTagsKeys[$this->itemTagsKey($key)] = true;
         }
+
+        $itemTagsMap = $this->loadLists(array_keys($itemTagsKeys));
+        $tagKeys = [];
+
+        foreach ($itemTagsMap as $tags) {
+            foreach ($tags as $tag) {
+                $tagKeys[$this->tagIndexKey($tag)] = true;
+            }
+        }
+
+        $this->pool->deleteItems(array_keys($itemTagsKeys));
+
+        if ($tagKeys === []) {
+            return;
+        }
+
+        $loaded = $this->loadLists(array_keys($tagKeys));
+        $keyMap = [];
+        foreach ($keys as $key) {
+            $keyMap[$key] = true;
+        }
+        $changes = [];
+
+        foreach ($loaded as $tagKey => $existingKeys) {
+            $filtered = [];
+            foreach ($existingKeys as $existingKey) {
+                if (!isset($keyMap[$existingKey])) {
+                    $filtered[] = $existingKey;
+                }
+            }
+            $changes[$tagKey] = $filtered;
+        }
+
+        $this->saveIndexValues($changes);
     }
 
-    private function updateTagIndex(string $tag, string $key, bool $add): bool
+    /**
+     * @param array<string, list<string>> $values key => list
+     */
+    private function saveIndexValues(array $values, ?float $expiresAt = null): bool
     {
-        $tagIndexKey = $this->tagIndexKey($tag);
-        $keys = $this->loadList($tagIndexKey);
+        if ($values === []) {
+            return true;
+        }
 
-        if ($add) {
-            if (!in_array($key, $keys, true)) {
-                $keys[] = $key;
+        $deletes = [];
+        $saves = [];
+
+        foreach ($values as $indexKey => $list) {
+            if ($list === []) {
+                $deletes[] = $indexKey;
+                continue;
             }
-        } else {
-            $keys = array_values(array_filter($keys, static fn (string $existing): bool => $existing !== $key));
+
+            $indexItem = $this->pool->getItem($indexKey);
+            $indexItem->set($list);
+            $targetExpiresAt = $expiresAt;
+
+            if ($this->indexTtlSeconds !== null) {
+                $configured = microtime(true) + $this->indexTtlSeconds;
+                $targetExpiresAt = $targetExpiresAt === null ? $configured : max($targetExpiresAt, $configured);
+            }
+
+            if ($targetExpiresAt !== null) {
+                if ($indexItem instanceof CacheItem && $indexItem->getExpiresAt() !== null) {
+                    $targetExpiresAt = max($targetExpiresAt, (float) $indexItem->getExpiresAt());
+                }
+                $indexItem->expiresAt(new \DateTimeImmutable('@' . (string) $targetExpiresAt));
+            }
+
+            $saves[] = $indexItem;
         }
 
+        $success = true;
+
+        if ($deletes !== []) {
+            $success = $this->pool->deleteItems($deletes);
+        }
+
+        if (count($saves) === 1) {
+            return $this->pool->save($saves[0]) && $success;
+        }
+
+        foreach ($saves as $indexItem) {
+            $success = $this->pool->saveDeferred($indexItem) && $success;
+        }
+
+        if (count($saves) > 1) {
+            $success = $this->pool->commit() && $success;
+        }
+
+        return $success;
+    }
+
+    /**
+     * @param list<string> $keys
+     * @return array<string, list<string>>
+     */
+    private function loadLists(array $keys): array
+    {
         if ($keys === []) {
-            return $this->pool->deleteItem($tagIndexKey);
+            return [];
         }
 
-        $indexItem = $this->pool->getItem($tagIndexKey);
-        $indexItem->set($keys);
+        $result = [];
+        $items = $this->pool->getItems($keys);
 
-        return $this->pool->save($indexItem);
+        foreach ($items as $indexKey => $item) {
+            if (!$item->isHit()) {
+                continue;
+            }
+
+            $value = $item->get();
+            if (!is_array($value)) {
+                continue;
+            }
+
+            $list = [];
+            foreach ($value as $entry) {
+                if (is_string($entry)) {
+                    $list[] = $entry;
+                }
+            }
+            $result[(string) $indexKey] = $list;
+        }
+
+        return $result;
     }
 
     /**
@@ -265,27 +454,7 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
      */
     private function loadList(string $key): array
     {
-        $item = $this->pool->getItem($key);
-
-        if (!$item->isHit()) {
-            return [];
-        }
-
-        $value = $item->get();
-
-        if (!is_array($value)) {
-            return [];
-        }
-
-        $list = [];
-
-        foreach ($value as $entry) {
-            if (is_string($entry)) {
-                $list[] = $entry;
-            }
-        }
-
-        return $list;
+        return $this->loadLists([$key])[$key] ?? [];
     }
 
     private function tagIndexKey(string $tag): string

@@ -36,6 +36,7 @@ final readonly class WebAuthnOptions
         public string $userVerification = 'preferred',
         public string $residentKey = 'preferred',
         ?Closure $clock = null,
+        public bool $allowUnverifiedX5c = false,
     ) {
         $normalizedRpId = strtolower($rpId);
         $label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';

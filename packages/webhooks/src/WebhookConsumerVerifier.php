@@ -18,6 +18,8 @@ final class WebhookConsumerVerifier
     /** @var Closure(): int */
     private readonly Closure $clock;
 
+    private readonly WebhookReplayStoreInterface $replayStore;
+
     /**
      * @param WebhookSecret|array<array-key, mixed> $secrets
      */
@@ -26,7 +28,8 @@ final class WebhookConsumerVerifier
         private readonly WebhookSigner $signer = new WebhookSigner(),
         private readonly int $tolerance = WebhookSigner::DEFAULT_TOLERANCE,
         ?callable $clock = null,
-        private readonly ?WebhookReplayStoreInterface $replayStore = null,
+        ?WebhookReplayStoreInterface $replayStore = null,
+        bool $allowInMemoryReplayStore = false,
     ) {
         if ($tolerance < 0) {
             throw new InvalidArgumentException('Webhook verification tolerance must not be negative');
@@ -48,6 +51,21 @@ final class WebhookConsumerVerifier
             $normalized[] = $secret;
         }
 
+        if ($replayStore === null) {
+            if (!$allowInMemoryReplayStore) {
+                throw new InvalidArgumentException(
+                    'WebhookConsumerVerifier requires an explicit WebhookReplayStoreInterface (for example JsonFileWebhookReplayStore or a shared Redis/database store) to prevent replays across workers; pass allowInMemoryReplayStore: true only for single-process/dev use.',
+                );
+            }
+
+            $replayStore = new InMemoryWebhookReplayStore();
+        } elseif ($replayStore instanceof InMemoryWebhookReplayStore && !$allowInMemoryReplayStore) {
+            throw new InvalidArgumentException(
+                'InMemoryWebhookReplayStore protects only a single process; pass allowInMemoryReplayStore: true explicitly for dev/single-process use or use a shared persistent replay store.',
+            );
+        }
+
+        $this->replayStore = $replayStore;
         $this->secrets = $normalized;
         $clock = $clock === null ? static fn (): int => time() : Closure::fromCallable($clock);
         /** @var Closure(): int $clock */
@@ -95,14 +113,12 @@ final class WebhookConsumerVerifier
             return false;
         }
 
-        if ($this->replayStore !== null) {
-            try {
-                if (!$this->replayStore->remember($id, $currentTime, max(1, $this->tolerance))) {
-                    return false;
-                }
-            } catch (\Throwable) {
+        try {
+            if (!$this->replayStore->remember($id, $currentTime, max(1, $this->tolerance))) {
                 return false;
             }
+        } catch (\Throwable) {
+            return false;
         }
 
         return true;

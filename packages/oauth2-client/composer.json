@@ -10,7 +10,16 @@
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
         "renesans/http-message": "^0.1.0",
-        "renesans/jwt": "^0.1.0"
+        "renesans/jwt": "^0.1.0",
+        "renesans/http-client": "^0.1.0",
+        "renesans/network-policy": "^0.1.0",
+        "renesans/encryption": "^0.1.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/redis": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -23,6 +32,7 @@
         }
     },
     "suggest": {
+        "renesans/coroutine": "Неблокирующая пауза в waitForDeviceToken при вызове внутри корутины (иначе sleep)",
         "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Encryption`. Публичных типов: 16.
+Namespace: `Renesans\Encryption`. Публичных типов: 18.
 
 ## `Renesans\Encryption\Algorithm`
 
@@ -81,6 +81,7 @@ _Публичных членов, объявленных в этом типе, �
 **Cases / Constants**
 
 - `public const VERSION = '1'`
+- `public const int MAX_ENCODED_LENGTH = 22369626`
 
 **Properties**
 
@@ -110,7 +111,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function decryptPayload(Renesans\Encryption\EncryptedPayload $payload, string $aad = ''): string`
 - `public function encrypt(string $plaintext, string $aad = ''): string`
 - `public function encryptPayload(string $plaintext, string $aad = ''): Renesans\Encryption\EncryptedPayload`
-- `public static function fromSecret(string $secret, string $kid = 'default', string $salt = ''): Renesans\Encryption\Encrypter`
+- `public static function fromSecret(string $secret, string $kid = 'default', string $salt = '', Renesans\Encryption\KeyDerivation $derivation = Renesans\Encryption\KeyDerivation::V2): Renesans\Encryption\Encrypter`
 - `public function kid(): string`
 
 ## `Renesans\Encryption\EncryptionException`
@@ -168,10 +169,28 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $bytes)`
 - `public function bytes(): string`
-- `public static function derive(string $secret, string $salt = ''): Renesans\Encryption\Key`
+- `public static function derive(string $secret, string $salt = '', Renesans\Encryption\KeyDerivation $derivation = Renesans\Encryption\KeyDerivation::V2): Renesans\Encryption\Key`
+- `public static function deriveLegacy(string $secret, string $salt = ''): Renesans\Encryption\Key`
 - `public static function fromBase64(string $encoded): Renesans\Encryption\Key`
 - `public static function fromBytes(string $bytes): Renesans\Encryption\Key`
 - `public static function fromHex(string $hex): Renesans\Encryption\Key`
+
+## `Renesans\Encryption\KeyDerivation`
+
+**final enum** · namespace `Renesans\Encryption`
+
+- Реализует: `BackedEnum`, `UnitEnum`
+
+**Properties**
+
+- `public readonly string $name`
+- `public readonly string $value`
+
+**Methods**
+
+- `public static function cases(): array`
+- `public static function from(string|int $value): static`
+- `public static function tryFrom(string|int $value): ?static`
 
 ## `Renesans\Encryption\KeyNotFoundException`
 
@@ -196,7 +215,8 @@ _Публичных членов, объявленных в этом типе, �
 - `public function encrypt(string $plaintext, string $aad = ''): string`
 - `public function encryptPayload(string $plaintext, string $aad = ''): Renesans\Encryption\EncryptedPayload`
 - `public function encryptWithKeyId(string $kid, string $plaintext, string $aad = ''): string`
-- `public static function fromSecrets(array $secrets, string $currentKid, string $salt = ''): Renesans\Encryption\KeyRing`
+- `public static function fromLegacySecrets(array $secrets, string $currentKid, string $salt = ''): Renesans\Encryption\KeyRing`
+- `public static function fromSecrets(array $secrets, string $currentKid, string $salt = '', Renesans\Encryption\KeyDerivation $derivation = Renesans\Encryption\KeyDerivation::V2): Renesans\Encryption\KeyRing`
 - `public function has(string $kid): bool`
 - `public function key(string $kid): Renesans\Encryption\Key`
 - `public function kids(): array`
@@ -205,6 +225,21 @@ _Публичных членов, объявленных в этом типе, �
 - `public function remove(string $kid): void`
 - `public function rotate(string $newKid, Renesans\Encryption\Key $newKey): void`
 - `public function setCurrent(string $kid): void`
+
+## `Renesans\Encryption\KeyRingMigrator`
+
+**final class** · namespace `Renesans\Encryption`
+
+**Methods**
+
+- `public function __construct(Renesans\Encryption\KeyRing $current, Renesans\Encryption\KeyRing $legacy)`
+- `public function current(): Renesans\Encryption\KeyRing`
+- `public function decrypt(string $payload, string $aad = ''): string`
+- `public function decryptPayload(Renesans\Encryption\EncryptedPayload $payload, string $aad = ''): string`
+- `public static function fromSecrets(array $secrets, string $currentKid, string $salt = ''): Renesans\Encryption\KeyRingMigrator`
+- `public function legacy(): Renesans\Encryption\KeyRing`
+- `public function reencrypt(string $payload, string $aad = ''): string`
+- `public function reencryptPayload(Renesans\Encryption\EncryptedPayload $payload, string $aad = ''): Renesans\Encryption\EncryptedPayload`
 
 ## `Renesans\Encryption\SecretsException`
 

@@ -1,23 +1,23 @@
 # Персистентность и auth-хранилища
 
-Пакеты: [`renesans/database`](../../packages/database/README.md),
-[`renesans/database-postgres`](../../packages/database-postgres/README.md),
-[`renesans/database-mysql`](../../packages/database-mysql/README.md),
-[`renesans/database-sqlite`](../../packages/database-sqlite/README.md),
-[`renesans/mongodb`](../../packages/mongodb/README.md),
-[`renesans/mongodb-odm`](../../packages/mongodb-odm/README.md),
-[`renesans/orm`](../../packages/orm/README.md),
-[`renesans/migrations`](../../packages/migrations/README.md),
-[`renesans/redis`](../../packages/redis/README.md),
-[`renesans/cache`](../../packages/cache/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро) и адаптеры
-[`auth-storage-auth`](../../packages/auth-storage-auth/README.md),
-[`auth-storage-oauth2-server`](../../packages/auth-storage-oauth2-server/README.md),
-[`auth-storage-oauth2-client`](../../packages/auth-storage-oauth2-client/README.md),
-[`auth-storage-oidc`](../../packages/auth-storage-oidc/README.md),
-[`auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md),
-[`auth-storage-two-factor`](../../packages/auth-storage-two-factor/README.md),
-[`auth-storage-rate-limit`](../../packages/auth-storage-rate-limit/README.md).
+Пакеты: [`renesans/database`](https://github.com/ivlev-dev/renesans/blob/main/packages/database/README.md),
+[`renesans/database-postgres`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-postgres/README.md),
+[`renesans/database-mysql`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-mysql/README.md),
+[`renesans/database-sqlite`](https://github.com/ivlev-dev/renesans/blob/main/packages/database-sqlite/README.md),
+[`renesans/mongodb`](https://github.com/ivlev-dev/renesans/blob/main/packages/mongodb/README.md),
+[`renesans/mongodb-odm`](https://github.com/ivlev-dev/renesans/blob/main/packages/mongodb-odm/README.md),
+[`renesans/orm`](https://github.com/ivlev-dev/renesans/blob/main/packages/orm/README.md),
+[`renesans/migrations`](https://github.com/ivlev-dev/renesans/blob/main/packages/migrations/README.md),
+[`renesans/redis`](https://github.com/ivlev-dev/renesans/blob/main/packages/redis/README.md),
+[`renesans/cache`](https://github.com/ivlev-dev/renesans/blob/main/packages/cache/README.md),
+[`renesans/auth-storage`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md) (ядро) и адаптеры
+[`auth-storage-auth`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-auth/README.md),
+[`auth-storage-oauth2-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-oauth2-server/README.md),
+[`auth-storage-oauth2-client`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-oauth2-client/README.md),
+[`auth-storage-oidc`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-oidc/README.md),
+[`auth-storage-webauthn`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-webauthn/README.md),
+[`auth-storage-two-factor`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-two-factor/README.md),
+[`auth-storage-rate-limit`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage-rate-limit/README.md).
 
 ## Слои доступа к данным
 
@@ -191,7 +191,11 @@ flowchart LR
 
 - `RedisClient` — пул соединений, pipeline, `MULTI/EXEC`, pub/sub, `EVAL`; handshake `AUTH`/`HELLO 3`
   с fallback на RESP2, `SELECT`, `CLIENT SETNAME`.
-- `RedisStore` (PSR-6/16) хранит `serialize()` значения под `prefix . sha256(key)` с TTL `PX`.
+- `RedisStore` (PSR-6/16) хранит `serialize()` значения в изолированном namespace
+  `prefix . 'store:' . substr(sha256(prefix), 0, 16) . ':' . sha256(key)` с TTL `PX`; пустой
+  `prefix` запрещён, старые ключи формата `prefix . sha256(key)` не читаются и не удаляются
+  `clear()` (нужен одноразовый `SCAN`+`DEL`). Дефолтный `cache.prefix` — `renesans:cache:`
+  (ранее `renesans:`), поэтому старые файловые/Redis-кэши становятся промахами.
 - `TagAwareCacheItemPool` сериализует тег-индексы через `LockingStoreInterface::withLock`
   (MemoryStore Mutex, FileStore `flock`, RedisStore распределённая блокировка `SET NX PX`).
 - `MemoryStore`/`FileStore`/`RedisStore` взаимозаменяемы через `StoreInterface`;
@@ -205,23 +209,23 @@ flowchart LR
 
 ## Файлы, очереди, планировщик и секреты
 
-- [`renesans/filesystem`](../../packages/filesystem/README.md) — `FilesystemInterface` с
+- [`renesans/filesystem`](https://github.com/ivlev-dev/renesans/blob/main/packages/filesystem/README.md) — `FilesystemInterface` с
   `LocalFilesystem` (атомарная запись, защита от выхода за root/symlink) и `S3Filesystem`
   (AWS SigV4, path-style MinIO, presigned URL, `ListObjectsV2`, `UploadManager`); локальные
   подписанные URL проверяются через `UrlSigner`; S3 endpoint HTTPS по умолчанию
   (`allowInsecureHttp: true` — только явный dev opt-in). Qdrant/Manticore-клиенты также требуют
   HTTPS по умолчанию.
-- [`renesans/queue`](../../packages/queue/README.md) — `InMemoryQueueDriver`, `RedisQueueDriver`
+- [`renesans/queue`](https://github.com/ivlev-dev/renesans/blob/main/packages/queue/README.md) — `InMemoryQueueDriver`, `RedisQueueDriver`
   (Lua-операции ready/delayed/reserved) и `DatabaseQueueDriver` (SQLite/PostgreSQL/MySQL, схема
   `QueueSchema` с таблицами `queue_jobs`/`queue_failed_jobs`); воркеры с visibility timeout,
   продлением lease долгих задач (`QueueLeaseRenewalInterface`), повторами, экспоненциальным backoff
   и dead-letter. Сериализация только JSON, без `unserialize`.
-- [`renesans/scheduler`](../../packages/scheduler/README.md) — `CronExpression` (5 полей, таймзоны
+- [`renesans/scheduler`](https://github.com/ivlev-dev/renesans/blob/main/packages/scheduler/README.md) — `CronExpression` (5 полей, таймзоны
   и DST), `Scheduler` с `claimRun()` и `withoutOverlapping`-блокировками; `InMemorySchedulerStore`
   для тестов и `RedisSchedulerStore` (атомарный Lua-claim минуты и `SET NX EX`-блокировки) для
   нескольких процессов, режим `daemon()`/`runDue()`; выполнение задач ограничено
   `taskTimeoutSeconds=300` (зависшая задача не блокирует тики).
-- [`renesans/encryption`](../../packages/encryption/README.md) — XChaCha20-Poly1305 через
+- [`renesans/encryption`](https://github.com/ivlev-dev/renesans/blob/main/packages/encryption/README.md) — XChaCha20-Poly1305 через
   ext-sodium, envelope `v1:<kid>:...`, `KeyRing` с ротацией и повторным шифрованием, секреты из
   окружения/JSON-файла/композиции провайдеров.
 

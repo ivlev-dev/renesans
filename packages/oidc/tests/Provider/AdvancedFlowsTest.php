@@ -183,8 +183,8 @@ final class AdvancedFlowsTest extends OidcTestCase
         self::assertContains('query.jwt', $metadata->responseModesSupported);
         self::assertContains('form_post.jwt', $metadata->responseModesSupported);
         self::assertContains('jwt', $metadata->responseModesSupported);
-        self::assertTrue($metadata->requestParameterSupported);
-        self::assertTrue($metadata->requestUriParameterSupported);
+        self::assertFalse($metadata->requestParameterSupported);
+        self::assertFalse($metadata->requestUriParameterSupported);
         self::assertFalse($metadata->requirePushedAuthorizationRequests);
         self::assertSame(['RS256'], $metadata->authorizationSigningAlgValuesSupported);
         self::assertContains('ES256', $metadata->dpopSigningAlgValuesSupported);
@@ -193,7 +193,7 @@ final class AdvancedFlowsTest extends OidcTestCase
         self::assertTrue($metadata->supportsGrantType('urn:ietf:params:oauth:grant-type:device_code'));
         $array = $metadata->toArray();
         self::assertSame('https://op.example.com/par', $array['pushed_authorization_request_endpoint']);
-        self::assertTrue($array['request_parameter_supported']);
+        self::assertFalse($array['request_parameter_supported']);
         self::assertContains('jwt', $array['response_modes_supported']);
     }
 

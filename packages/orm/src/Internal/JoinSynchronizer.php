@@ -41,6 +41,8 @@ final class JoinSynchronizer
         $driver = SqlHelper::normalizeDriver($connection->getDriverName());
         $insertedJoins = [];
         $deletedJoins = [];
+        $pendingDeletes = [];
+        $pendingInserts = [];
 
         foreach ($this->state->managed as $owner => $state) {
             $ownerId = spl_object_id($owner);
@@ -125,8 +127,7 @@ final class JoinSynchronizer
 
                 $deleteRow = function (mixed $targetValue) use (
                     &$deletedJoins,
-                    $connection,
-                    $driver,
+                    &$pendingDeletes,
                     $joinTable,
                     $columnA,
                     $columnB,
@@ -149,16 +150,16 @@ final class JoinSynchronizer
                     }
 
                     $deletedJoins[$key] = true;
-                    $sql = 'DELETE FROM ' . $joinTable
-                        . ' WHERE ' . SqlHelper::quoteColumn($columnA, $driver) . ' = ?'
-                        . ' AND ' . SqlHelper::quoteColumn($columnB, $driver) . ' = ?';
-                    $connection->execute($sql, [$valueA, $valueB]);
+                    $groupKey = $association->joinTable . '|' . $columnA . '|' . $columnB;
+                    $pendingDeletes[$groupKey]['joinTable'] = $joinTable;
+                    $pendingDeletes[$groupKey]['columnA'] = $columnA;
+                    $pendingDeletes[$groupKey]['columnB'] = $columnB;
+                    $pendingDeletes[$groupKey]['pairs'][] = [$valueA, $valueB];
                 };
 
                 $insertRow = function (mixed $targetValue) use (
                     &$insertedJoins,
-                    $connection,
-                    $driver,
+                    &$pendingInserts,
                     $joinTable,
                     $columnA,
                     $columnB,
@@ -187,10 +188,11 @@ final class JoinSynchronizer
                     }
 
                     $insertedJoins[$key] = true;
-                    $sql = 'INSERT INTO ' . $joinTable
-                        . ' (' . SqlHelper::quoteColumn($columnA, $driver) . ', ' . SqlHelper::quoteColumn($columnB, $driver) . ')'
-                        . ' VALUES (?, ?)';
-                    $connection->execute($sql, [$valueA, $valueB]);
+                    $groupKey = $association->joinTable . '|' . $columnA . '|' . $columnB;
+                    $pendingInserts[$groupKey]['joinTable'] = $joinTable;
+                    $pendingInserts[$groupKey]['columnA'] = $columnA;
+                    $pendingInserts[$groupKey]['columnB'] = $columnB;
+                    $pendingInserts[$groupKey]['pairs'][] = [$valueA, $valueB];
                 };
 
                 foreach ($removeObjects as $element) {
@@ -208,6 +210,41 @@ final class JoinSynchronizer
 
                     $insertRow($this->joinSnapshot->joinTargetValue($association, $element));
                 }
+            }
+        }
+        foreach ($pendingDeletes as $group) {
+            foreach (array_chunk($group['pairs'], 200) as $chunk) {
+                $conditions = [];
+                $params = [];
+
+                foreach ($chunk as [$valueA, $valueB]) {
+                    $conditions[] = '(' . SqlHelper::quoteColumn($group['columnA'], $driver) . ' = ? AND '
+                        . SqlHelper::quoteColumn($group['columnB'], $driver) . ' = ?)';
+                    $params[] = $valueA;
+                    $params[] = $valueB;
+                }
+
+                $sql = 'DELETE FROM ' . $group['joinTable'] . ' WHERE ' . implode(' OR ', $conditions);
+                $connection->execute($sql, $params);
+            }
+        }
+
+        foreach ($pendingInserts as $group) {
+            foreach (array_chunk($group['pairs'], 500) as $chunk) {
+                $placeholders = [];
+                $params = [];
+
+                foreach ($chunk as [$valueA, $valueB]) {
+                    $placeholders[] = '(?, ?)';
+                    $params[] = $valueA;
+                    $params[] = $valueB;
+                }
+
+                $sql = 'INSERT INTO ' . $group['joinTable']
+                    . ' (' . SqlHelper::quoteColumn($group['columnA'], $driver) . ', '
+                    . SqlHelper::quoteColumn($group['columnB'], $driver) . ')'
+                    . ' VALUES ' . implode(', ', $placeholders);
+                $connection->execute($sql, $params);
             }
         }
     }

@@ -140,4 +140,12 @@ final class Loop
     {
         return self::get()->isRunning();
     }
+
+    /**
+     * @internal
+     */
+    public static function isDefault(EventLoop $loop): bool
+    {
+        return self::$default === $loop;
+    }
 }

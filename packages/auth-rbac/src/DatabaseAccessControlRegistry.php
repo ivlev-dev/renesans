@@ -788,6 +788,12 @@ final class DatabaseAccessControlRegistry implements MutableAccessControlRegistr
                 $this->incrementRevision();
             });
         });
+
+        $this->audit->record(
+            AuditAction::RBAC_PERMISSION_CREATED,
+            resource: 'permission:' . $permission,
+            metadata: ['permission' => $permission, 'description' => $description],
+        );
     }
 
     public function deletePermission(string $permission): void
@@ -816,6 +822,12 @@ final class DatabaseAccessControlRegistry implements MutableAccessControlRegistr
                 $this->incrementRevision();
             });
         });
+
+        $this->audit->record(
+            AuditAction::RBAC_PERMISSION_DELETED,
+            resource: 'permission:' . $permission,
+            metadata: ['permission' => $permission],
+        );
     }
 
     /**
@@ -874,9 +886,10 @@ final class DatabaseAccessControlRegistry implements MutableAccessControlRegistr
     {
         $userId = self::assertName($userId, 'User identifier');
         $role = self::assertName($role, 'Role');
+        $changed = false;
 
-        $this->run(function () use ($userId, $role): void {
-            $this->executor->transaction(function () use ($userId, $role): void {
+        $this->run(function () use ($userId, $role, &$changed): void {
+            $this->executor->transaction(function () use ($userId, $role, &$changed): void {
                 $this->assertRoleExists($role);
                 $existing = $this->executor->select(
                     'SELECT 1 AS present FROM ' . $this->table(RbacSchema::USER_ROLES)
@@ -896,17 +909,27 @@ final class DatabaseAccessControlRegistry implements MutableAccessControlRegistr
                     [$userId, $role],
                 );
                 $this->incrementRevision();
+                $changed = true;
             });
         });
+
+        if ($changed) {
+            $this->audit->record(
+                AuditAction::RBAC_USER_ROLE_ASSIGNED,
+                resource: 'user:' . $userId,
+                metadata: ['user_id' => $userId, 'role' => $role],
+            );
+        }
     }
 
     public function revokeRole(string $userId, string $role): void
     {
         $userId = self::assertName($userId, 'User identifier');
         $role = self::assertName($role, 'Role');
+        $changed = false;
 
-        $this->run(function () use ($userId, $role): void {
-            $this->executor->transaction(function () use ($userId, $role): void {
+        $this->run(function () use ($userId, $role, &$changed): void {
+            $this->executor->transaction(function () use ($userId, $role, &$changed): void {
                 $deleted = $this->executor->execute(
                     'DELETE FROM ' . $this->table(RbacSchema::USER_ROLES)
                     . ' WHERE ' . $this->column('user_id') . ' = ?'
@@ -919,8 +942,17 @@ final class DatabaseAccessControlRegistry implements MutableAccessControlRegistr
                 }
 
                 $this->incrementRevision();
+                $changed = true;
             });
         });
+
+        if ($changed) {
+            $this->audit->record(
+                AuditAction::RBAC_USER_ROLE_REVOKED,
+                resource: 'user:' . $userId,
+                metadata: ['user_id' => $userId, 'role' => $role],
+            );
+        }
     }
 
     /**

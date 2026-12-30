@@ -123,9 +123,10 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Features\FeatureStoreInterface $store, bool $defaultEnabled = false, Renesans\Features\Audit\FeatureAuditLogInterface|callable|null $audit = null, ?Closure $clock = null)`
+- `public function __construct(Renesans\Features\FeatureStoreInterface $store, bool $defaultEnabled = false, Renesans\Features\Audit\FeatureAuditLogInterface|callable|null $audit = null, ?Closure $clock = null, ?float $storeCacheTtlSeconds = 1.0)`
 - `public function active(): array`
 - `public function all(): array`
+- `public function clearCache(): void`
 - `public function define(Renesans\Features\FeatureFlag $flag, ?string $actor = null): void`
 - `public function forget(string $name, ?string $actor = null): void`
 - `public function get(string $name): ?Renesans\Features\FeatureFlag`

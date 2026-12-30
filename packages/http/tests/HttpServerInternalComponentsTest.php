@@ -305,7 +305,10 @@ final class HttpServerInternalComponentsTest extends TestCase
         $this->assertSame(['a' => 'b', 'c' => 'd'], $upgrade->request->getCookieParams());
         $this->assertSame(['name' => 'John'], $upgrade->request->getParsedBody());
         $this->assertSame(['one', 'two'], $upgrade->request->getHeader('X-Test'));
-        $this->assertSame('h2c', $upgrade->request->getHeaderLine('Upgrade'));
+        $this->assertArrayHasKey('x-test', $upgrade->request->getHeaders());
+        $this->assertFalse($upgrade->request->hasHeader('Upgrade'));
+        $this->assertFalse($upgrade->request->hasHeader('Connection'));
+        $this->assertFalse($upgrade->request->hasHeader('HTTP2-Settings'));
         $this->assertStringContainsString('HTTP/1.1 101 Switching Protocols', $upgrade->switchingProtocolsResponse());
         $this->assertStringContainsString("Upgrade: h2c\r\n", $upgrade->switchingProtocolsResponse());
     }
@@ -575,19 +578,23 @@ final class HttpServerInternalComponentsTest extends TestCase
     #[Test]
     public function errorResponseFactoryHandlesInternalErrorsRendererAndProblemDetails(): void
     {
-        $handlerCalled = false;
         $factory = new ErrorResponseFactory();
+        $internal = $factory->resolve(new HttpException(413), new ServerRequest('GET', '/'));
+        $this->assertSame(413, $internal->getStatusCode());
+        $this->assertSame('application/problem+json', $internal->getHeaderLine('Content-Type'));
+        $payload = \json_decode((string) $internal->getBody(), true, 512, \JSON_THROW_ON_ERROR);
+        $this->assertSame('Content Too Large', $payload['detail']);
+        $this->assertSame('close', $internal->getHeaderLine('Connection'));
+
+        $handlerCalled = false;
         $factory->setErrorHandler(static function () use (&$handlerCalled): ResponseInterface {
             $handlerCalled = true;
 
             return new Response(503, [], 'custom');
         });
-
-        $internal = $factory->resolve(new HttpException(413), new ServerRequest('GET', '/'));
-        $this->assertSame(413, $internal->getStatusCode());
-        $this->assertSame('Content Too Large', (string) $internal->getBody());
-        $this->assertSame('close', $internal->getHeaderLine('Connection'));
-        $this->assertFalse($handlerCalled);
+        $custom = $factory->resolve(new HttpException(413), new ServerRequest('GET', '/'));
+        $this->assertSame(503, $custom->getStatusCode());
+        $this->assertTrue($handlerCalled);
 
         $renderer = new class () implements ErrorRendererInterface {
             /** @var list<array{string, bool}> */

@@ -19,6 +19,10 @@ final class Runtime
 
     private const MANAGED_SIGNALS = [\SIGTERM, \SIGINT, \SIGHUP, \SIGUSR1];
 
+    private const MAX_PIPE_LINE_BYTES = 65536;
+
+    private const MAX_PIPE_READ_CHUNKS = 16;
+
     /** @var (\Closure(int): mixed)|null */
     private readonly ?\Closure $workerFactory;
 
@@ -71,7 +75,11 @@ final class Runtime
 
     private float $reloadDeadline = 0.0;
 
-    private int $reloadAttempts = 0;
+    /** @var array<int, int> */
+    private array $reloadAttempts = [];
+
+    /** @var array<int, true> */
+    private array $failedReloadSlots = [];
 
     /** @var array<int, bool> */
     private array $suppressedRestartSlots = [];
@@ -162,7 +170,8 @@ final class Runtime
         $this->reloadActive = false;
         $this->pendingReload = false;
         $this->reloadDeadline = 0.0;
-        $this->reloadAttempts = 0;
+        $this->reloadAttempts = [];
+        $this->failedReloadSlots = [];
         $this->suppressedRestartSlots = [];
         $this->workers = [];
         $this->restartCounts = [];
@@ -292,7 +301,8 @@ final class Runtime
         $this->reloadActive = true;
         $this->pendingReload = false;
         $this->reloadDeadline = $now + $this->options->reloadTimeout;
-        $this->reloadAttempts = 0;
+        $this->reloadAttempts = [];
+        $this->failedReloadSlots = [];
         $this->suppressedRestartSlots = [];
         $this->pendingStarts = [];
         $this->pendingRetire = [];
@@ -312,7 +322,10 @@ final class Runtime
         }
 
         foreach ($this->workers as $worker) {
-            if ($worker->getGeneration() < $this->generation) {
+            if (
+                $worker->getGeneration() < $this->generation
+                && !isset($this->failedReloadSlots[$worker->getId()])
+            ) {
                 return;
             }
         }
@@ -322,6 +335,10 @@ final class Runtime
         }
 
         for ($slot = 0; $slot < $this->options->workers; $slot++) {
+            if (isset($this->failedReloadSlots[$slot])) {
+                continue;
+            }
+
             $target = $this->findTargetWorker($slot);
 
             if ($target === null || !$target->isReady()) {
@@ -331,7 +348,8 @@ final class Runtime
 
         $this->reloadActive = false;
         $this->reloadDeadline = 0.0;
-        $this->reloadAttempts = 0;
+        $this->reloadAttempts = [];
+        $this->failedReloadSlots = [];
         $this->suppressedRestartSlots = [];
         $this->log('info', 'reload complete', ['generation' => $this->generation]);
 
@@ -407,23 +425,17 @@ final class Runtime
         $this->workers = [];
         $this->resetChildSignals();
 
+        if (\function_exists('posix_setsid')) {
+            self::quietInt(fn (): int => \posix_setsid());
+        } elseif (\function_exists('posix_setpgid')) {
+            self::quietBool(fn (): bool => \posix_setpgid(0, 0));
+        }
+
         \putenv('RENESANS_WORKER_ID=' . $slot);
         \putenv('RENESANS_WORKER_GENERATION=' . $generation);
 
         if ($this->workerFactory === null) {
-            self::writePipe($write, "READY\n");
-            \fclose($write);
-
-            $command = $this->workerCommand ?? [];
-
-            if ($command !== []) {
-                // Process/signal may already have exited or be unavailable; failure is handled by caller.
-                $executable = \array_shift($command);
-                @\pcntl_exec($executable, $command);
-            }
-
-            \fwrite(\STDERR, '[runtime] failed to exec worker command' . \PHP_EOL);
-            exit(127);
+            $this->runCommandChild($slot, $generation, $write);
         }
 
         try {
@@ -446,6 +458,344 @@ final class Runtime
             \fwrite(\STDERR, '[runtime] worker failed: ' . $error->getMessage() . \PHP_EOL);
             exit(1);
         }
+    }
+
+    /**
+     * @param resource $write
+     */
+    private function runCommandChild(int $slot, int $generation, mixed $write): never
+    {
+        $command = $this->workerCommand ?? [];
+        $readyFile = self::readyFilePath((int) \getmypid(), $slot);
+        self::quietBool(fn (): bool => \unlink($readyFile));
+        \putenv('RENESANS_READY_FILE=' . $readyFile);
+
+        if (\function_exists('pcntl_async_signals')) {
+            \pcntl_async_signals(true);
+        }
+
+        foreach (self::MANAGED_SIGNALS as $signal) {
+            self::quietBool(fn (): bool => \pcntl_signal($signal, static function (): void {
+            }));
+        }
+
+        $descriptors = [
+            0 => ['file', '/dev/null', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $pipes = [];
+        $process = (static function () use (&$pipes, $command, $descriptors): mixed {
+            set_error_handler(static function (): bool {
+                return true;
+            });
+
+            try {
+                return \proc_open($command, $descriptors, $pipes);
+            } finally {
+                restore_error_handler();
+            }
+        })();
+
+        if (!\is_resource($process)) {
+            self::quietBool(fn (): bool => \unlink($readyFile));
+            self::writePipe($write, "ERR failed to start worker command\n");
+            \fclose($write);
+            exit(127);
+        }
+
+        $pipesOut = [];
+        foreach ($pipes as $index => $pipe) {
+            if (\is_resource($pipe)) {
+                \stream_set_blocking($pipe, false);
+                $pipesOut[$index] = $pipe;
+            }
+        }
+
+        $readySent = false;
+        $errorSent = false;
+        $lastError = null;
+        $lineBuffers = [1 => '', 2 => ''];
+        $startedAt = \microtime(true);
+        $fallbackSeconds = $this->options->commandReadyFallback;
+        $fallbackAt = $fallbackSeconds !== null ? $startedAt + $fallbackSeconds : null;
+        $lastSocketCheck = 0.0;
+        $commandPid = null;
+        $exitCode = 0;
+
+        while (true) {
+            $status = \proc_get_status($process);
+            $commandPid ??= $status['pid'] > 0 ? (int) $status['pid'] : null;
+            $this->pumpCommandPipes($pipesOut, $lineBuffers, $write, $lastError, $readySent, $errorSent);
+
+            if (!$status['running']) {
+                $exitCode = $status['exitcode'] >= 0 ? (int) $status['exitcode'] : 0;
+                break;
+            }
+
+            if (!$readySent) {
+                if (\is_file($readyFile)) {
+                    $content = \trim((string) self::quietStringOrFalse(fn (): string|false => \file_get_contents($readyFile)));
+                    self::quietBool(fn (): bool => \unlink($readyFile));
+
+                    if (\str_starts_with($content, 'ERR ')) {
+                        $lastError = \substr($content, 4);
+                        $this->sendCommandError($write, $lastError, $errorSent);
+                    } else {
+                        self::writePipe($write, "READY\n");
+                        $readySent = true;
+                    }
+                }
+
+                if (!$readySent) {
+                    $now = \microtime(true);
+                    if ($now - $lastSocketCheck >= 0.05 && $commandPid !== null) {
+                        $lastSocketCheck = $now;
+
+                        if (self::commandHasListeningSocket($commandPid)) {
+                            self::writePipe($write, "READY\n");
+                            $readySent = true;
+                        }
+                    }
+                }
+
+                if (!$readySent && $fallbackAt !== null && \microtime(true) >= $fallbackAt) {
+                    $this->log('warning', 'command worker marked ready without confirmation', [
+                        'worker' => $slot,
+                        'pid' => (int) \getmypid(),
+                        'generation' => $generation,
+                        'fallback_seconds' => $fallbackSeconds,
+                    ]);
+                    self::writePipe($write, "READY\n");
+                    $readySent = true;
+                }
+            }
+
+            \usleep(5000);
+        }
+
+        $this->pumpCommandPipes($pipesOut, $lineBuffers, $write, $lastError, $readySent, $errorSent);
+
+        foreach ($pipesOut as $pipe) {
+            if (\is_resource($pipe)) {
+                self::quietBool(fn (): bool => \fclose($pipe));
+            }
+        }
+
+        $closedCode = self::quietInt(fn (): int => \proc_close($process));
+        if ($exitCode === 0 && $closedCode !== -1) {
+            $exitCode = $closedCode;
+        }
+
+        self::quietBool(fn (): bool => \unlink($readyFile));
+
+        if (!$readySent) {
+            $message = $lastError ?? ('command exited with code ' . $exitCode . ' before becoming ready');
+            $this->sendCommandError($write, $message, $errorSent);
+        }
+
+        \fclose($write);
+        exit($exitCode);
+    }
+
+    /**
+     * @param array<int, resource> $pipes
+     * @param array<int, string> $lineBuffers
+     * @param resource $write
+     */
+    private function pumpCommandPipes(
+        array &$pipes,
+        array &$lineBuffers,
+        mixed $write,
+        ?string &$lastError,
+        bool &$readySent,
+        bool &$errorSent,
+    ): void {
+        foreach ([1 => \STDOUT, 2 => \STDERR] as $index => $target) {
+            $pipe = $pipes[$index] ?? null;
+
+            if (!\is_resource($pipe)) {
+                unset($pipes[$index]);
+                continue;
+            }
+
+            while (true) {
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
+                $chunk = @\fread($pipe, 8192);
+
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+
+                self::quietIntOrFalse(fn (): int|false => \fwrite($target, $chunk));
+                $lineBuffers[$index] .= $chunk;
+                $this->scanCommandLines($lineBuffers[$index], $write, $lastError, $readySent, $errorSent);
+            }
+
+            if (\feof($pipe)) {
+                if ($lineBuffers[$index] !== '') {
+                    $lineBuffers[$index] .= "\n";
+                    $this->scanCommandLines($lineBuffers[$index], $write, $lastError, $readySent, $errorSent);
+                }
+
+                self::quietBool(fn (): bool => \fclose($pipe));
+                unset($pipes[$index]);
+            } elseif (\strlen($lineBuffers[$index]) > self::MAX_PIPE_LINE_BYTES) {
+                $lineBuffers[$index] = \substr($lineBuffers[$index], -self::MAX_PIPE_LINE_BYTES);
+            }
+        }
+    }
+
+    /**
+     * @param resource $write
+     */
+    private function scanCommandLines(
+        string &$buffer,
+        mixed $write,
+        ?string &$lastError,
+        bool &$readySent,
+        bool &$errorSent,
+    ): void {
+        while (($position = \strpos($buffer, "\n")) !== false) {
+            $line = \trim(\substr($buffer, 0, $position));
+            $buffer = \substr($buffer, $position + 1);
+
+            if ($line === '') {
+                continue;
+            }
+
+            if ($line === 'READY' && !$readySent) {
+                self::writePipe($write, "READY\n");
+                $readySent = true;
+                continue;
+            }
+
+            if (\str_starts_with($line, 'ERR ')) {
+                $lastError = \substr($line, 4);
+                $this->sendCommandError($write, $lastError, $errorSent);
+                continue;
+            }
+
+            if (self::isPortConflictError($line)) {
+                $lastError = $line;
+                $this->sendCommandError($write, $line, $errorSent);
+            }
+        }
+    }
+
+    /**
+     * @param resource $write
+     */
+    private function sendCommandError(mixed $write, string $message, bool &$errorSent): void
+    {
+        if ($errorSent) {
+            return;
+        }
+
+        $errorSent = true;
+        self::writePipe($write, 'ERR ' . \str_replace("\n", ' ', $message) . "\n");
+    }
+
+    private static function readyFilePath(int $pid, int $slot): string
+    {
+        return \sys_get_temp_dir() . '/renesans-runtime-ready-' . $pid . '-' . $slot . '.ready';
+    }
+
+    private static function commandHasListeningSocket(int $pid): bool
+    {
+        if (!\is_dir('/proc')) {
+            return false;
+        }
+
+        $inodes = [];
+
+        foreach (['/proc/net/tcp', '/proc/net/tcp6'] as $table) {
+            $contents = self::quietStringOrFalse(fn (): string|false => \file_get_contents($table));
+            if (!\is_string($contents)) {
+                continue;
+            }
+
+            foreach (\explode("\n", $contents) as $line) {
+                if ($line === '' || \str_starts_with($line, '  sl')) {
+                    continue;
+                }
+
+                $fields = \preg_split('/\s+/', \trim($line));
+                if (!\is_array($fields) || \count($fields) < 10 || $fields[3] !== '0A') {
+                    continue;
+                }
+
+                if (\ctype_digit($fields[9])) {
+                    $inodes[$fields[9]] = true;
+                }
+            }
+        }
+
+        $unixContents = self::quietStringOrFalse(fn (): string|false => \file_get_contents('/proc/net/unix'));
+
+        if (\is_string($unixContents)) {
+            foreach (\explode("\n", $unixContents) as $line) {
+                if ($line === '' || \str_starts_with($line, 'Num')) {
+                    continue;
+                }
+
+                $fields = \preg_split('/\s+/', \trim($line));
+
+                if (!\is_array($fields) || \count($fields) < 7 || $fields[3] !== '00010000') {
+                    continue;
+                }
+
+                if (\ctype_digit($fields[6])) {
+                    $inodes[$fields[6]] = true;
+                }
+            }
+        }
+
+        if ($inodes === []) {
+            return false;
+        }
+
+        $queue = [$pid];
+        $seen = [];
+        $scanned = 0;
+
+        while ($queue !== [] && $scanned < 64) {
+            $current = \array_shift($queue);
+            if (isset($seen[$current])) {
+                continue;
+            }
+
+            $seen[$current] = true;
+            $scanned++;
+
+            $children = self::quietStringOrFalse(fn (): string|false => \file_get_contents('/proc/' . $current . '/task/' . $current . '/children'));
+            if (\is_string($children)) {
+                foreach (\preg_split('/\s+/', \trim($children)) ?: [] as $child) {
+                    if (\ctype_digit($child)) {
+                        $queue[] = (int) $child;
+                    }
+                }
+            }
+
+            $fds = self::quietMixed(fn (): mixed => \glob('/proc/' . $current . '/fd/*'));
+            if (!\is_array($fds)) {
+                continue;
+            }
+
+            foreach ($fds as $fdPath) {
+                $target = self::quietStringOrFalse(fn (): string|false => \readlink($fdPath));
+                if (!\is_string($target) || !\str_starts_with($target, 'socket:[')) {
+                    continue;
+                }
+
+                $inode = \substr($target, 8, -1);
+                if (isset($inodes[$inode])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function createWorker(mixed $result): WorkerInterface
@@ -482,7 +832,9 @@ final class Runtime
                 continue;
             }
 
-            while (true) {
+            $chunks = 0;
+
+            while ($chunks < self::MAX_PIPE_READ_CHUNKS) {
                 // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $chunk = @\fread($pipe, 8192);
 
@@ -490,12 +842,24 @@ final class Runtime
                     break;
                 }
 
+                $chunks++;
                 $this->pipeBuffers[$pid] = ($this->pipeBuffers[$pid] ?? '') . $chunk;
+
+                if (\strlen($this->pipeBuffers[$pid]) > self::MAX_PIPE_LINE_BYTES && \strpos($this->pipeBuffers[$pid], "\n") === false) {
+                    $this->handlePipeOverflow($pid);
+                    continue 2;
+                }
             }
 
             $buffer = $this->pipeBuffers[$pid] ?? '';
+            $overflow = false;
 
             while (($position = \strpos($buffer, "\n")) !== false) {
+                if ($position > self::MAX_PIPE_LINE_BYTES) {
+                    $overflow = true;
+                    break;
+                }
+
                 $line = \trim(\substr($buffer, 0, $position));
                 $buffer = \substr($buffer, $position + 1);
 
@@ -504,12 +868,33 @@ final class Runtime
                 }
             }
 
+            if ($overflow || \strlen($buffer) > self::MAX_PIPE_LINE_BYTES) {
+                $this->handlePipeOverflow($pid);
+                continue;
+            }
+
             $this->pipeBuffers[$pid] = $buffer;
 
             if (\feof($pipe)) {
                 $this->closePipe($pid);
             }
         }
+    }
+
+    private function handlePipeOverflow(int $pid): void
+    {
+        $worker = $this->workers[$pid] ?? null;
+
+        if ($worker instanceof WorkerProcess) {
+            $worker->setLastError('IPC buffer limit exceeded');
+            $this->log('error', 'worker IPC buffer limit exceeded', [
+                'worker' => $worker->getId(),
+                'pid' => $pid,
+            ]);
+            $this->signalWorker($worker, \SIGKILL);
+        }
+
+        $this->closePipe($pid);
     }
 
     private function handlePipeLine(int $pid, string $line): void
@@ -528,12 +913,8 @@ final class Runtime
                     'pid' => $pid,
                     'generation' => $worker->getGeneration(),
                 ]);
-                if ($this->workerFactory === null) {
-                    $this->pendingRetire[$worker->getId()] = \microtime(true) + 0.15;
-                } else {
-                    $this->stopRetiringInSlot($worker->getId());
-                    $this->checkReloadCompletion();
-                }
+                $this->stopRetiringInSlot($worker->getId());
+                $this->checkReloadCompletion();
             }
 
             return;
@@ -669,12 +1050,32 @@ final class Runtime
                 $this->stopRetiringInSlot($slot);
             }
 
-            $this->reloadAttempts++;
+            $this->reloadAttempts[$slot] = ($this->reloadAttempts[$slot] ?? 0) + 1;
+            $attempts = $this->reloadAttempts[$slot];
             $now = \microtime(true);
             $deadlineReached = $this->reloadDeadline > 0.0 && $now >= $this->reloadDeadline;
 
-            if ($deadlineReached || $this->reloadAttempts >= $this->options->maxReloadAttempts) {
-                $this->abortReload($deadlineReached ? 'timeout' : 'max_attempts');
+            if ($deadlineReached) {
+                $this->abortReload('timeout');
+
+                return;
+            }
+
+            if ($attempts >= $this->options->maxReloadAttempts) {
+                $this->failedReloadSlots[$slot] = true;
+
+                if (\count($this->failedReloadSlots) >= $this->options->workers) {
+                    $this->abortReload('max_attempts');
+
+                    return;
+                }
+
+                $this->suppressFailedSlot($slot);
+                $this->log('error', 'reload slot failed after maximum attempts', [
+                    'worker' => $slot,
+                    'attempts' => $attempts,
+                ]);
+                $this->checkReloadCompletion();
 
                 return;
             }
@@ -777,22 +1178,6 @@ final class Runtime
             }
 
             $slot = $worker->getId();
-
-            if (
-                $this->reloadActive
-                && $worker->getGeneration() === $this->generation
-                && $this->stopRetiringInSlot($slot)
-            ) {
-                $reloadRemaining = $this->reloadDeadline - $now;
-
-                if ($reloadRemaining > 0.0) {
-                    $grace = \min($this->options->startupTimeout, $reloadRemaining);
-                    $worker->setStartupDeadline($now + $grace);
-
-                    continue;
-                }
-            }
-
             $worker->setStatus(WorkerStatus::Stopping);
             $worker->setStopDeadline($now + $this->options->gracefulTimeout);
             $worker->markKillSent();
@@ -826,8 +1211,9 @@ final class Runtime
         $this->reloadActive = false;
         $this->pendingReload = false;
         $this->reloadDeadline = 0.0;
-        $attempts = $this->reloadAttempts;
-        $this->reloadAttempts = 0;
+        $attempts = \array_sum($this->reloadAttempts);
+        $this->reloadAttempts = [];
+        $this->failedReloadSlots = [];
         $this->suppressFailedReloadSlots();
 
         $this->log('error', $reason === 'timeout' ? 'reload timed out' : 'reload aborted after maximum attempts', [
@@ -839,42 +1225,46 @@ final class Runtime
 
     private function suppressFailedReloadSlots(): void
     {
-        $now = \microtime(true);
-
         for ($slot = 0; $slot < $this->options->workers; $slot++) {
-            $oldActive = $this->hasActiveOlderWorkerInSlot($slot);
-            $current = $this->findTargetWorker($slot);
+            $this->suppressFailedSlot($slot);
+        }
+    }
 
-            if ($oldActive && ($current === null || !$current->isReady())) {
-                $this->suppressedRestartSlots[$slot] = true;
-                unset($this->pendingStarts[$slot], $this->pendingRetire[$slot]);
+    private function suppressFailedSlot(int $slot): void
+    {
+        $now = \microtime(true);
+        $oldActive = $this->hasActiveOlderWorkerInSlot($slot);
+        $current = $this->findTargetWorker($slot);
 
-                foreach ($this->workers as $worker) {
-                    if ($worker->getId() !== $slot || $worker->getGeneration() !== $this->generation) {
-                        continue;
-                    }
+        if ($oldActive && ($current === null || !$current->isReady())) {
+            $this->suppressedRestartSlots[$slot] = true;
+            unset($this->pendingStarts[$slot], $this->pendingRetire[$slot]);
 
-                    if ($worker->isReady() || $worker->getStatus() === WorkerStatus::Exited) {
-                        continue;
-                    }
-
-                    if ($worker->getStatus() !== WorkerStatus::Stopping) {
-                        $worker->setStatus(WorkerStatus::Stopping);
-                        $worker->setStopDeadline($now);
-                    }
-
-                    if (!$worker->isKillSent()) {
-                        $worker->markKillSent();
-                        $this->signalWorker($worker, \SIGKILL);
-                    }
+            foreach ($this->workers as $worker) {
+                if ($worker->getId() !== $slot || $worker->getGeneration() !== $this->generation) {
+                    continue;
                 }
 
-                continue;
+                if ($worker->isReady() || $worker->getStatus() === WorkerStatus::Exited) {
+                    continue;
+                }
+
+                if ($worker->getStatus() !== WorkerStatus::Stopping) {
+                    $worker->setStatus(WorkerStatus::Stopping);
+                    $worker->setStopDeadline($now);
+                }
+
+                if (!$worker->isKillSent()) {
+                    $worker->markKillSent();
+                    $this->signalWorker($worker, \SIGKILL);
+                }
             }
 
-            if (!$oldActive && $current === null && !isset($this->pendingStarts[$slot])) {
-                $this->pendingStarts[$slot] = $now;
-            }
+            return;
+        }
+
+        if (!$oldActive && $current === null && !isset($this->pendingStarts[$slot])) {
+            $this->pendingStarts[$slot] = $now;
         }
     }
 
@@ -997,9 +1387,13 @@ final class Runtime
     }
 
     private function signalWorker(WorkerProcess $worker, int $signal): void
-    // Process/signal may already have exited or be unavailable; failure is handled by caller.
     {
-        @\posix_kill($worker->getPid(), $signal);
+        $pid = $worker->getPid();
+        $sent = self::quietBool(fn (): bool => \posix_kill(-$pid, $signal));
+
+        if (!$sent) {
+            self::quietBool(fn (): bool => \posix_kill($pid, $signal));
+        }
     }
 
     private function computeBackoff(int $restartsSoFar): float
@@ -1122,9 +1516,10 @@ final class Runtime
         foreach ($workers as $worker) {
             $pid = $worker->getPid();
 
-            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             if ($worker->getStatus() !== WorkerStatus::Exited) {
-                @\posix_kill($pid, \SIGKILL);
+                if (!self::quietBool(fn (): bool => \posix_kill(-$pid, \SIGKILL))) {
+                    self::quietBool(fn (): bool => \posix_kill($pid, \SIGKILL));
+                }
             }
 
             $status = 0;
@@ -1261,5 +1656,76 @@ final class Runtime
         }
 
         ($this->logger)($level, $message, $context);
+    }
+
+    private static function quietBool(callable $operation): bool
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return (bool) $operation();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietInt(callable $operation): int
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_int($result) ? $result : 0;
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietIntOrFalse(callable $operation): int|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_int($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietMixed(callable $operation): mixed
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            return $operation();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    private static function quietStringOrFalse(callable $operation): string|false
+    {
+        set_error_handler(static function (): bool {
+            return true;
+        });
+
+        try {
+            $result = $operation();
+
+            return is_string($result) ? $result : false;
+        } finally {
+            restore_error_handler();
+        }
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Coroutine;
 
+use Renesans\Coroutine\Internal\WaiterQueue;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 
@@ -13,21 +14,26 @@ final class TaskGroup
 
     private bool $closed = false;
 
+    private bool $observed = false;
+
     private ?\Throwable $failure = null;
 
-    /** @var array<int, array{coroutine: ?Coroutine, done: bool, fulfilled: bool, value: mixed, error: ?\Throwable}> */
+    /** @var array<int, array{coroutine: ?Coroutine, deferred: Deferred<mixed>, done: bool, fulfilled: bool, value: mixed, error: ?\Throwable}> */
     private array $entries = [];
 
-    /** @var array<int, array{0: Coroutine, 1: ?CancellationToken, 2: ?int}> */
-    private array $waiters = [];
+    /** @var WaiterQueue */
+    private readonly WaiterQueue $waiters;
 
     private int $nextEntryId = 0;
 
     private int $nextWaiterId = 0;
 
+    private int $pendingCount = 0;
+
     public function __construct(?EventLoop $loop = null)
     {
         $this->loop = $loop ?? (Coroutine::getCurrent()?->getLoop() ?? Loop::get());
+        $this->waiters = new WaiterQueue();
     }
 
     /**
@@ -41,18 +47,28 @@ final class TaskGroup
 
         $id = $this->nextEntryId++;
         $coroutine = Coroutine::createOn($this->loop, $callback, ...$args);
+        $future = $coroutine->getFuture();
+        $deferred = $future->getDeferred();
+        $deferred->enableUnhandledReporting();
+
+        if ($this->observed) {
+            $deferred->markHandled();
+        }
+
         $this->entries[$id] = [
             'coroutine' => $coroutine,
+            'deferred' => $deferred,
             'done' => false,
             'fulfilled' => false,
             'value' => null,
             'error' => null,
         ];
+        $this->pendingCount++;
         $coroutine->onComplete(function (bool $fulfilled, mixed $payload) use ($id): void {
             $this->completeChild($id, $fulfilled, $payload);
         });
 
-        return $coroutine->getFuture();
+        return $future;
     }
 
     /**
@@ -61,6 +77,11 @@ final class TaskGroup
     public function await(?CancellationToken $token = null): array
     {
         $coroutine = Coroutine::requireCurrent();
+        $this->observed = true;
+
+        foreach ($this->entries as $entry) {
+            $entry['deferred']->markHandled();
+        }
 
         if ($token !== null && $token->isCancelled()) {
             $error = $token->getCancellationError();
@@ -69,7 +90,7 @@ final class TaskGroup
             throw $error;
         }
 
-        if ($this->getPendingCount() === 0) {
+        if ($this->pendingCount === 0) {
             if ($this->failure !== null) {
                 throw $this->failure;
             }
@@ -82,13 +103,13 @@ final class TaskGroup
 
         if ($token !== null) {
             $tokenId = $token->addListener(function () use ($id, $token): void {
-                $waiter = $this->waiters[$id] ?? null;
+                $waiter = $this->waiters->get($id);
 
                 if ($waiter === null) {
                     return;
                 }
 
-                unset($this->waiters[$id]);
+                $this->waiters->remove($id);
                 $token->removeListener($waiter[2]);
                 $error = $token->getCancellationError();
                 $this->cancel($error);
@@ -96,33 +117,25 @@ final class TaskGroup
             });
         }
 
-        $this->waiters[$id] = [$coroutine, $token, $tokenId];
+        $this->waiters->push($id, [$coroutine, $token, $tokenId]);
 
-        $onCancel = function () use ($id): void {
-            $waiter = $this->waiters[$id] ?? null;
+        $onCancel = function (?\Throwable $reason = null) use ($id): void {
+            $waiter = $this->waiters->remove($id);
 
-            if ($waiter === null) {
-                return;
-            }
-
-            unset($this->waiters[$id]);
-
-            if ($waiter[1] !== null) {
+            if ($waiter !== null && $waiter[1] !== null) {
                 $waiter[1]->removeListener($waiter[2]);
             }
+
+            $this->cancel($reason);
         };
 
         try {
             return Coroutine::suspend($onCancel);
         } finally {
-            $waiter = $this->waiters[$id] ?? null;
+            $waiter = $this->waiters->remove($id);
 
-            if ($waiter !== null) {
-                unset($this->waiters[$id]);
-
-                if ($waiter[1] !== null) {
-                    $waiter[1]->removeListener($waiter[2]);
-                }
+            if ($waiter !== null && $waiter[1] !== null) {
+                $waiter[1]->removeListener($waiter[2]);
             }
         }
     }
@@ -159,20 +172,12 @@ final class TaskGroup
 
     public function getPendingCount(): int
     {
-        $count = 0;
-
-        foreach ($this->entries as $entry) {
-            if (!$entry['done']) {
-                $count++;
-            }
-        }
-
-        return $count;
+        return $this->pendingCount;
     }
 
     public function count(): int
     {
-        return $this->getPendingCount();
+        return $this->pendingCount;
     }
 
     private function completeChild(int $id, bool $fulfilled, mixed $payload): void
@@ -184,6 +189,7 @@ final class TaskGroup
         $this->entries[$id]['done'] = true;
         $this->entries[$id]['fulfilled'] = $fulfilled;
         $this->entries[$id]['coroutine'] = null;
+        $this->pendingCount--;
 
         if ($fulfilled) {
             $this->entries[$id]['value'] = $payload;
@@ -213,20 +219,19 @@ final class TaskGroup
 
             try {
                 $entry['coroutine']->cancel();
-            } catch (\Throwable) {
-                // Отмена дочерней корутины не должна прерывать остановку группы.
+            } catch (\Throwable $error) {
+                \error_log(sprintf('Swallowed %s: %s', $error::class, $error->getMessage()));
             }
         }
     }
 
     private function notifyWaitersIfDone(): void
     {
-        if ($this->getPendingCount() > 0 || $this->waiters === []) {
+        if ($this->pendingCount > 0 || $this->waiters->isEmpty()) {
             return;
         }
 
-        $waiters = $this->waiters;
-        $this->waiters = [];
+        $waiters = $this->waiters->drain();
         $failure = $this->failure;
         $results = $failure === null ? $this->results() : null;
 

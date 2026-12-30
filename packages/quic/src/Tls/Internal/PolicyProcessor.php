@@ -16,33 +16,42 @@ final class PolicyProcessor
      */
     public static function assertAllowed(array $chain, array $allowedPolicies): void
     {
-        if ($allowedPolicies === []) {
-            return;
-        }
-
+        $hasAllowedPolicies = $allowedPolicies !== [];
         $expected = self::initialExpectedPolicies($allowedPolicies);
         $inhibitAnyPolicy = null;
         $inhibitPolicyMapping = null;
+        $explicitPolicy = null;
         $chainCount = \count($chain);
 
         for ($index = $chainCount - 1; $index >= 0; $index--) {
             $certificate = $chain[$index];
             $isTrustAnchor = $index === $chainCount - 1 && $chainCount > 1;
+            $explicitRequired = $explicitPolicy !== null && $explicitPolicy === 0;
 
             if (!$isTrustAnchor) {
                 $policiesDer = $certificate->extension(CertificateData::EXT_CERTIFICATE_POLICIES);
 
                 if ($policiesDer === null) {
-                    if ($certificate->extension(CertificateData::EXT_POLICY_MAPPINGS) === null) {
+                    if ($certificate->extension(CertificateData::EXT_POLICY_MAPPINGS) === null
+                        && ($hasAllowedPolicies || $explicitRequired)) {
                         throw new QuicException('Certificate has no certificatePolicies extension');
                     }
                 } else {
                     $policies = self::parseCertificatePolicies($policiesDer);
                     $anyPolicyAllowed = \in_array(self::ANY_POLICY, $policies, true)
-                        && !self::isConstraintActive($inhibitAnyPolicy);
+                        && !self::isConstraintActive($inhibitAnyPolicy)
+                        && !$explicitRequired;
 
                     if ($anyPolicyAllowed) {
                         $result = $expected;
+
+                        if ($result === [] && $hasAllowedPolicies) {
+                            throw new QuicException('Certificate policy is not allowed');
+                        }
+
+                        if ($result !== null) {
+                            $expected = $result;
+                        }
                     } else {
                         $concretePolicies = \array_values(\array_filter(
                             $policies,
@@ -50,19 +59,25 @@ final class PolicyProcessor
                         ));
 
                         if ($expected === null) {
-                            $result = $concretePolicies === []
-                                ? []
-                                : \array_fill_keys($concretePolicies, true);
+                            if ($concretePolicies === []) {
+                                if ($explicitRequired) {
+                                    throw new QuicException('Certificate policy is not allowed');
+                                }
+                            } else {
+                                $expected = \array_fill_keys($concretePolicies, true);
+                            }
                         } else {
                             $result = \array_intersect_key($expected, \array_fill_keys($concretePolicies, true));
+
+                            if ($result === [] && ($hasAllowedPolicies || $explicitRequired)) {
+                                throw new QuicException('Certificate policy is not allowed');
+                            }
+
+                            if ($result !== []) {
+                                $expected = $result;
+                            }
                         }
                     }
-
-                    if ($result === []) {
-                        throw new QuicException('Certificate policy is not allowed');
-                    }
-
-                    $expected = $result;
                 }
             }
 
@@ -117,12 +132,20 @@ final class PolicyProcessor
                 $inhibitPolicyMapping--;
             }
 
+            if ($explicitPolicy !== null && $explicitPolicy > 0) {
+                $explicitPolicy--;
+            }
+
             if ($inhibitAnyDer !== null) {
                 $inhibitAnyPolicy = self::tightenCounter($inhibitAnyPolicy, $inhibitAny);
             }
 
             if ($newInhibitMapping !== null) {
                 $inhibitPolicyMapping = self::tightenCounter($inhibitPolicyMapping, $newInhibitMapping);
+            }
+
+            if ($newRequireExplicit !== null) {
+                $explicitPolicy = self::tightenCounter($explicitPolicy, $newRequireExplicit);
             }
         }
     }
@@ -133,6 +156,10 @@ final class PolicyProcessor
      */
     private static function initialExpectedPolicies(array $allowedPolicies): ?array
     {
+        if ($allowedPolicies === []) {
+            return null;
+        }
+
         $expected = [];
 
         foreach ($allowedPolicies as $policy) {

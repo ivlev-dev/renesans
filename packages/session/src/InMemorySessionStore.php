@@ -6,12 +6,17 @@ namespace Renesans\Session;
 
 use InvalidArgumentException;
 
-final class InMemorySessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface
+final class InMemorySessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface, SessionStoreLockInterface, SessionStoreUserInterface
 {
     /**
      * @var array<string, array{data: array<string, mixed>, expiresAt: int, updatedAt: int}>
      */
     private array $sessions = [];
+
+    /**
+     * @var array<string, array{token: string, expiresAt: int}>
+     */
+    private array $locks = [];
 
     /**
      * @var \Closure(): int
@@ -21,6 +26,39 @@ final class InMemorySessionStore implements SessionStoreInterface, SessionStoreT
     public function __construct(?\Closure $clock = null)
     {
         $this->clock = $clock ?? static fn (): int => time();
+    }
+
+    public function acquireLock(string $id, string $token, int $ttlSeconds): bool
+    {
+        if ($id === '' || $token === '') {
+            throw new InvalidArgumentException('Session lock id and token must not be empty');
+        }
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session lock TTL must be positive');
+        }
+
+        $now = $this->now();
+        $existing = $this->locks[$id] ?? null;
+
+        if ($existing !== null && $existing['expiresAt'] > $now) {
+            return false;
+        }
+
+        $this->locks[$id] = ['token' => $token, 'expiresAt' => $now + $ttlSeconds];
+
+        return true;
+    }
+
+    public function releaseLock(string $id, string $token): void
+    {
+        $existing = $this->locks[$id] ?? null;
+
+        if ($existing === null || !hash_equals($existing['token'], $token)) {
+            return;
+        }
+
+        unset($this->locks[$id]);
     }
 
     public function read(string $id): ?array
@@ -154,9 +192,48 @@ final class InMemorySessionStore implements SessionStoreInterface, SessionStoreT
         return $removed;
     }
 
+    public function destroyForUser(string $userId, string $sessionKey = 'auth.user_id'): int
+    {
+        if ($userId === '' || $sessionKey === '') {
+            return 0;
+        }
+
+        $removed = 0;
+        $now = $this->now();
+
+        foreach ($this->sessions as $id => $entry) {
+            if ($entry['expiresAt'] <= $now) {
+                unset($this->sessions[$id]);
+
+                continue;
+            }
+
+            if (self::matchesUser($entry['data'], $sessionKey, $userId)) {
+                unset($this->sessions[$id]);
+                $removed++;
+            }
+        }
+
+        return $removed;
+    }
+
     public function clear(): void
     {
         $this->sessions = [];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function matchesUser(array $payload, string $sessionKey, string $userId): bool
+    {
+        $value = $payload[$sessionKey] ?? null;
+
+        if (is_array($payload['data'] ?? null)) {
+            $value = $payload['data'][$sessionKey] ?? $value;
+        }
+
+        return (is_string($value) || is_int($value)) && (string) $value === $userId;
     }
 
     public function count(): int

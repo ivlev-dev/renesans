@@ -55,6 +55,7 @@ final class SessionGuard implements GuardInterface
 
         $session->set($this->sessionKey, $user->getAuthIdentifier());
         $session->regenerate();
+        $session->regenerateCsrfToken();
     }
 
     public function logout(ServerRequestInterface $request): void
@@ -67,6 +68,7 @@ final class SessionGuard implements GuardInterface
 
         $session->remove($this->sessionKey);
         $session->regenerate();
+        $session->regenerateCsrfToken();
     }
 
     public function id(ServerRequestInterface $request): ?string

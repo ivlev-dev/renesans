@@ -9,6 +9,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Renesans\Http\Internal\PathNormalizer;
 
 /**
  * Adds Deprecation/Sunset/Link/Warning headers to responses for selected
@@ -102,11 +103,7 @@ final class DeprecationMiddleware implements MiddlewareInterface
             }
         }
 
-        $path = $request->getUri()->getPath();
-
-        if ($path === '') {
-            $path = '/';
-        }
+        $path = PathNormalizer::normalize($request->getUri()->getPath());
 
         $pathMatched = false;
 

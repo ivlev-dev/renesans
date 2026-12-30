@@ -202,6 +202,35 @@ final class RateLimitMiddlewareTest extends TestCase
     }
 
     #[Test]
+    public function rejectedRuleStopsProcessingRemainingBuckets(): void
+    {
+        $now = 120;
+        $store = new InMemoryRateLimitStore();
+        $limiter = new RateLimiter($store, static function () use (&$now): int {
+            return $now;
+        });
+        $middleware = new RateLimitMiddleware($limiter, [
+            new RateLimitRule('short', 1, 60),
+            new RateLimitRule('long', 5, 60),
+        ]);
+        $handler = $this->handler(new Response(200, [], 'ok'));
+        $request = $this->request();
+
+        self::assertSame(200, $middleware->process($request, $handler)->getStatusCode());
+        $longAfterFirst = $limiter->check('rate_limit:long:203.0.113.5', 5, 60);
+        self::assertSame(1, $longAfterFirst->used);
+
+        $firstRejected = $middleware->process($request, $handler);
+        self::assertSame(429, $firstRejected->getStatusCode());
+        $secondRejected = $middleware->process($request, $handler);
+        self::assertSame(429, $secondRejected->getStatusCode());
+
+        $longAfterRejects = $limiter->check('rate_limit:long:203.0.113.5', 5, 60);
+        self::assertSame(1, $longAfterRejects->used);
+        self::assertSame(4, $longAfterRejects->remaining);
+    }
+
+    #[Test]
     public function multipleRulesAreAllEvaluatedAndLimitingRuleHeadersAreUsed(): void
     {
         $middleware = new RateLimitMiddleware($this->limiter(), [

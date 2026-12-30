@@ -354,6 +354,32 @@ final class Tls13Extensions
         return $result;
     }
 
+    /**
+     * @return list<int>
+     */
+    public static function parsePskKeyExchangeModes(string $data): array
+    {
+        $total = \strlen($data);
+
+        if ($total < 1) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $length = \ord($data[0]);
+
+        if (1 + $length !== $total || $length === 0) {
+            throw new QuicException('Invalid psk_key_exchange_modes extension');
+        }
+
+        $modes = [];
+
+        for ($offset = 1; $offset <= $length; $offset++) {
+            $modes[] = \ord($data[$offset]);
+        }
+
+        return $modes;
+    }
+
     public static function parseServerSupportedVersion(string $data): int
     {
         $total = \strlen($data);

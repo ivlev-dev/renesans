@@ -17,14 +17,35 @@
   `require` манифеста пакета (кроме самого пакета). Опциональные/динамические
   ссылки оформляются через `suggest` + guard и явный allowlist в
   `scripts/check-package-dependencies.php`.
+- Импорты `Renesans\...` в `packages/<pkg>/tests` должны быть объявлены в
+  `require` или `require-dev`; пакеты с тестами также объявляют
+  `phpunit/phpunit` в `require-dev` и `autoload-dev`. Интеграционный набор
+  `http-core`/`http-server` закреплён за `packages/http/tests` (метапакет
+  `renesans/http`); тесты `auth-audit` распределены по `packages/auth/tests`,
+  `packages/auth-rbac/tests`, `packages/auth-passkeys/tests` и
+  `packages/two-factor/tests`, а SQL-адаптеров `auth-storage-*` — за
+  `packages/auth-storage/tests`; владение описано в README пакетов.
 - Используемые расширения PHP (`ext-pcntl`, `ext-openssl`, `ext-mbstring`,
   `ext-dom`, `ext-xml`, `ext-sqlite3`, `ext-inotify` и т.п.) объявляются в
   `require` для безусловного использования или в `suggest` вместе с
   проверкой доступности для опционального.
 - Новые зависимости на прикладной слой (`renesans/application`,
-  `renesans/console`) запрещены; существующие нарушения зафиксированы в
-  baseline скрипта проверки зависимостей и перечислены в
-  [`docs/architecture/overview.md`](docs/architecture/overview.md).
+  `renesans/console`) запрещены; baseline слоёв пуст (`layerBaseline = []`),
+  единственное исключение — интеграционный `renesans/application-bindings`
+  (см. [`docs/architecture/overview.md`](docs/architecture/overview.md)).
+- Гигиена кода (`scripts/check-code-hygiene.php`): пустой `catch` и `@`
+  требуют обоснования, языковой `eval()` запрещён вне allowlist,
+  `unserialize()` обязан задавать `allowed_classes`.
+- Размер пакетов контролируется `scripts/check-package-size.php` (файлы/LOC/типы
+  в `packages/*/src`, baseline-лимиты крупных пакетов; план декомпозиции и
+  правила повышения лимитов — в
+  [`docs/architecture/package-decomposition.md`](docs/architecture/package-decomposition.md)).
+  Новые пакеты не должны превышать дефолтные лимиты без ADR и явного baseline.
+- Новые доменные исключения, которым нужен HTTP-статус, следуют контракту
+  `Renesans\Http\Message\HttpExceptionInterface` либо добавляются в allowlist
+  `ExceptionMapper` по правилам
+  [`docs/architecture/exception-contract.md`](docs/architecture/exception-contract.md)
+  (без новых зависимостей `http-core` на доменные пакеты).
 
 ## Подготовка окружения
 
@@ -66,9 +87,19 @@ make test                                  # корневой PHPUnit (паке�
 make test ARGS="--testsuite=Auth"          # один набор
 make test-skeleton                         # тесты каркаса (skeleton/phpunit.xml)
 make analyse                               # PHPStan level 8
-make deps-check                            # зависимости packages/*/composer.json
+make deps-check                            # зависимости src/tests, require-dev, расширения, слои
 make lint                                  # php -l по всем PHP-файлам
+php scripts/check-code-hygiene.php         # гигиена исходников
+make size-check                            # guard размера пакетов (файлы/LOC/типы)
+php scripts/check-package-size.php --self-test  # self-test guard размера пакетов
 ```
+
+Покрытие проверяется через PCOV:
+`docker compose exec -T php php -d pcov.enabled=1 -d pcov.directory=/app ./vendor/bin/phpunit --coverage-clover=coverage.xml`
+и `php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1`.
+Per-file/per-class floor не учитывает bootstrap-алиасы (`packages/*/src/aliases.php`) и
+subprocess-only entrypoint'ы (`Runtime.php`, `WorkerProcess.php`, `application/src/Runtime/*Worker.php`,
+`sqlite_worker.php`), покрытие которых не собирается в родительском процессе PCOV.
 
 Без Docker (если PHP 8.6 и зависимости установлены на хосте):
 
@@ -95,7 +126,9 @@ composer cs
   `repositories[].options.versions` в корневом `composer.json`,
   `skeleton/composer.json` и `benchmarks/composer.json`, а для внешних
   потребителей — git-тегами вида `v0.1.0` (пакеты публикуются/подключаются
-  по тегам монорепозитория).
+  по тегам монорепозитория). Отдельной публикации в Packagist нет: workflow
+  `release.yml` проверяет SemVer-тег, синхронизацию версий и создаёт GitHub
+  Release.
 - При выпуске версии синхронно обновляются: `CHANGELOG.md`, версии в
   `options.versions` всех трёх манифестов и git-тег.
 - `composer.lock` и `benchmarks/composer.lock` обновляются через Composer

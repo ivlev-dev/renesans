@@ -207,7 +207,7 @@ final class SchemaClassSchemaBuilder
                 continue;
             }
 
-            if (!$property->isPublic && !$property->isPromoted) {
+            if (!$property->isPublic) {
                 continue;
             }
 

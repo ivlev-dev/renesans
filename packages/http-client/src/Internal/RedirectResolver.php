@@ -64,36 +64,51 @@ final class RedirectResolver
 
     private static function removeDotSegments(string $path): string
     {
-        $leadingSlash = str_starts_with($path, '/');
-        $trailingSlash = str_ends_with($path, '/')
-            || str_ends_with($path, '/.')
-            || str_ends_with($path, '/..');
-        $output = [];
+        $output = '';
+        $input = $path;
 
-        foreach (explode('/', $path) as $segment) {
-            if ($segment === '' || $segment === '.') {
-                continue;
+        while ($input !== '') {
+            if (str_starts_with($input, '../')) {
+                $input = substr($input, 3);
+            } elseif (str_starts_with($input, './')) {
+                $input = substr($input, 2);
+            } elseif (str_starts_with($input, '/./')) {
+                $input = '/' . substr($input, 3);
+            } elseif ($input === '/.') {
+                $input = '/';
+            } elseif (str_starts_with($input, '/../')) {
+                $input = '/' . substr($input, 4);
+                $output = self::removeLastSegment($output);
+            } elseif ($input === '/..') {
+                $input = '/';
+                $output = self::removeLastSegment($output);
+            } elseif ($input === '.' || $input === '..') {
+                $input = '';
+            } else {
+                $start = $input[0] === '/' ? 1 : 0;
+                $slash = strpos($input, '/', $start);
+
+                if ($slash === false) {
+                    $output .= $input;
+                    $input = '';
+                } else {
+                    $output .= substr($input, 0, $slash);
+                    $input = substr($input, $slash);
+                }
             }
-
-            if ($segment === '..') {
-                array_pop($output);
-
-                continue;
-            }
-
-            $output[] = $segment;
         }
 
-        $result = ($leadingSlash ? '/' : '') . implode('/', $output);
+        return $output;
+    }
 
-        if ($trailingSlash && $result !== '' && !str_ends_with($result, '/')) {
-            $result .= '/';
+    private static function removeLastSegment(string $output): string
+    {
+        $slash = strrpos($output, '/');
+
+        if ($slash === false) {
+            return '';
         }
 
-        if ($result === '' && $leadingSlash) {
-            return '/';
-        }
-
-        return $result;
+        return substr($output, 0, $slash);
     }
 }

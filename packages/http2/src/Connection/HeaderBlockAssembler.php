@@ -17,7 +17,10 @@ final class HeaderBlockAssembler
 {
     private ?int $pendingStreamId = null;
 
-    private string $pendingBlock = '';
+    /** @var list<string> */
+    private array $pendingChunks = [];
+
+    private int $pendingLength = 0;
 
     private bool $pendingEndStream = false;
 
@@ -98,6 +101,13 @@ final class HeaderBlockAssembler
         ?string &$block,
         bool &$endStream,
     ): bool {
+        if ($this->pendingStreamId !== null) {
+            throw ConnectionError::connection(
+                ErrorCode::PROTOCOL_ERROR,
+                'Header block start while a continuation block is pending',
+            );
+        }
+
         $this->lastPriority = null;
         $length = \strlen($payload);
         $offset = 0;
@@ -120,7 +130,6 @@ final class HeaderBlockAssembler
             $this->lastPriority = FrameValidator::decodePriorityPayload(
                 \substr($payload, $offset, 5),
                 $streamId,
-                false,
             );
             $offset += 5;
         }
@@ -150,7 +159,8 @@ final class HeaderBlockAssembler
         }
 
         $this->pendingStreamId = $streamId;
-        $this->pendingBlock = $fragment;
+        $this->pendingChunks = [$fragment];
+        $this->pendingLength = \strlen($fragment);
         $this->pendingEndStream = $endStream;
         $this->pendingType = HeaderBlockType::Headers;
         $this->pendingPromisedStreamId = null;
@@ -197,25 +207,27 @@ final class HeaderBlockAssembler
             throw ConnectionError::connection(ErrorCode::ENHANCE_YOUR_CALM, 'Too many CONTINUATION frames');
         }
 
-        $length = \strlen($this->pendingBlock) + \strlen($payload);
+        $length = $this->pendingLength + \strlen($payload);
 
         if ($length > $maxHeaderBytes) {
             throw ConnectionError::connection(ErrorCode::ENHANCE_YOUR_CALM, 'Header block is too large');
         }
 
-        $block = $this->pendingBlock . $payload;
+        $this->pendingChunks[] = $payload;
+        $this->pendingLength = $length;
 
         if (($flags & Flags::END_HEADERS) === 0) {
-            $this->pendingBlock = $block;
             $block = null;
 
             return null;
         }
 
+        $block = \count($this->pendingChunks) === 1 ? $this->pendingChunks[0] : \implode('', $this->pendingChunks);
         $streamId = $this->pendingStreamId;
         $endStream = $this->pendingEndStream;
         $this->pendingStreamId = null;
-        $this->pendingBlock = '';
+        $this->pendingChunks = [];
+        $this->pendingLength = 0;
         $this->pendingEndStream = false;
         $this->pendingType = HeaderBlockType::Headers;
         $this->pendingPromisedStreamId = null;
@@ -232,12 +244,14 @@ final class HeaderBlockAssembler
         ?string &$block,
         int &$promisedStreamId,
     ): bool {
+        if ($this->pendingStreamId !== null) {
+            throw ConnectionError::connection(
+                ErrorCode::PROTOCOL_ERROR,
+                'Header block start while a continuation block is pending',
+            );
+        }
+
         $this->lastPriority = null;
-        $this->pendingStreamId = null;
-        $this->pendingBlock = '';
-        $this->pendingEndStream = false;
-        $this->pendingPromisedStreamId = null;
-        $this->pendingContinuationFrames = 0;
 
         if (($flags & Flags::PADDED) !== 0) {
             if ($payload === '') {
@@ -269,7 +283,7 @@ final class HeaderBlockAssembler
             );
         }
 
-        $promisedStreamId = (int) $unpacked['id'];
+        $promisedStreamId = ((int) $unpacked['id']) & Frame::MAX_STREAM_ID;
 
         if ($promisedStreamId <= 0 || ($promisedStreamId % 2) !== 0) {
             throw ConnectionError::connection(ErrorCode::PROTOCOL_ERROR, 'Invalid PUSH_PROMISE promised stream ID');
@@ -288,7 +302,8 @@ final class HeaderBlockAssembler
         }
 
         $this->pendingStreamId = $streamId;
-        $this->pendingBlock = $blockFragment;
+        $this->pendingChunks = [$blockFragment];
+        $this->pendingLength = \strlen($blockFragment);
         $this->pendingEndStream = false;
         $this->pendingType = HeaderBlockType::PushPromise;
         $this->pendingPromisedStreamId = $promisedStreamId;
@@ -376,7 +391,8 @@ final class HeaderBlockAssembler
     public function reset(): void
     {
         $this->pendingStreamId = null;
-        $this->pendingBlock = '';
+        $this->pendingChunks = [];
+        $this->pendingLength = 0;
         $this->pendingEndStream = false;
         $this->pendingType = HeaderBlockType::Headers;
         $this->pendingPromisedStreamId = null;

@@ -301,6 +301,83 @@ final class ConnectionUnitTest extends TestCase
         $this->assertSame('q', $frames[5]->payload);
     }
 
+    #[Test]
+    public function fragmentationSplitsOutgoingMessagesByMaxFrameBytes(): void
+    {
+        $transport = new ScriptedTransport([]);
+        $connection = new WebSocketConnection($transport, true, new WebSocketOptions());
+        $payload = \str_repeat('a', 2_097_157);
+
+        $connection->sendText($payload);
+
+        $frames = $transport->writtenFrames(true);
+        $this->assertCount(3, $frames);
+        $this->assertSame(Opcode::Text, $frames[0]->opcode);
+        $this->assertFalse($frames[0]->fin);
+        $this->assertSame(1_048_576, \strlen($frames[0]->payload));
+        $this->assertSame(Opcode::Continuation, $frames[1]->opcode);
+        $this->assertFalse($frames[1]->fin);
+        $this->assertSame(1_048_576, \strlen($frames[1]->payload));
+        $this->assertSame(Opcode::Continuation, $frames[2]->opcode);
+        $this->assertTrue($frames[2]->fin);
+        $this->assertSame(5, \strlen($frames[2]->payload));
+
+        $received = new WebSocketConnection(
+            new ScriptedTransport([$transport->writtenBytes()]),
+            false,
+            new WebSocketOptions(),
+        );
+        $message = $received->receive(0.5);
+        $this->assertNotNull($message);
+        $this->assertSame($payload, $message->payload);
+    }
+
+    #[Test]
+    public function sendingRejectsMessagesAboveMaxMessageBytes(): void
+    {
+        $transport = new ScriptedTransport([]);
+        $connection = new WebSocketConnection($transport, true, new WebSocketOptions(maxFrameBytes: 100, maxMessageBytes: 50));
+
+        $error = $this->assertThrows(MessageTooBigException::class, static fn () => $connection->sendText(\str_repeat('a', 51)));
+        $this->assertSame(1009, $error->getCloseCode());
+        $this->assertFalse($connection->isClosed());
+        $this->assertSame([], $transport->written);
+
+        $this->assertThrows(MessageTooBigException::class, static fn () => $connection->send(Message::binary(\str_repeat('b', 51))));
+        $this->assertEmpty($transport->written);
+    }
+
+    #[Test]
+    public function writeFailureMarksConnectionClosed(): void
+    {
+        $transport = new ScriptedTransport([]);
+        $transport->writeError = new TimeoutException('write timed out after partial write');
+        $connection = new WebSocketConnection($transport, true, new WebSocketOptions());
+
+        $this->assertThrows(TimeoutException::class, static fn () => $connection->sendText('payload'));
+        $this->assertTrue($connection->isClosed());
+        $this->assertTrue($transport->closed);
+        $this->assertThrows(ConnectionClosedException::class, static fn () => $connection->sendText('again'));
+    }
+
+    #[Test]
+    public function ioAwaitRejectsExpiredTimeoutInsteadOfWaitingForever(): void
+    {
+        $stream = \fopen('php://memory', 'r+');
+        $this->assertIsResource($stream);
+
+        foreach ([0.0, -0.1] as $timeout) {
+            try {
+                \Renesans\WebSocket\Internal\Io::await(true, $stream, $timeout, 'expired');
+                $this->fail('Expected expired timeout');
+            } catch (TimeoutException $error) {
+                $this->assertSame('expired', $error->getMessage());
+            }
+        }
+
+        \fclose($stream);
+    }
+
     private static function closeCode(string $payload): int
     {
         $unpacked = \unpack('ncode', \substr($payload, 0, 2));

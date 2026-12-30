@@ -7,6 +7,7 @@ namespace Renesans\Bindings\Observability;
 use Renesans\Application\Application;
 use Renesans\Application\ServiceProviderInterface;
 use Renesans\Bindings\Observability\Internal\AccessLogRegistrar;
+use Renesans\Bindings\Observability\Internal\AccessRegistrar;
 use Renesans\Bindings\Observability\Internal\ConfigReader;
 use Renesans\Bindings\Observability\Internal\HealthRegistrar;
 use Renesans\Bindings\Observability\Internal\InstrumentationRegistrar;
@@ -23,6 +24,7 @@ final class ObservabilityServiceProvider implements ServiceProviderInterface
         $container = $app->getContainer();
         $preRegisteredOtlpProcessor = $container->isRegistered(OtlpSpanExporter::class);
 
+        AccessRegistrar::register($app);
         HealthRegistrar::register($app);
         MetricsRegistrar::register($app);
         TracingRegistrar::register($app, $preRegisteredOtlpProcessor);

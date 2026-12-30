@@ -1,6 +1,6 @@
 # Кэш PSR-6/PSR-16
 
-Пакет: [`renesans/cache`](../../packages/cache/README.md). Пространство имён `Renesans\Cache`.
+Пакет: [`renesans/cache`](https://github.com/ivlev-dev/renesans/blob/main/packages/cache/README.md). Пространство имён `Renesans\Cache`.
 Корутино-безопасные хранилища в памяти, на файлах и в Redis, а также сервис-провайдер для
 `Application`. Обзор Redis-клиента — в [Redis](redis.md), краткий общий пример — в
 [Redis и кэш](redis-cache.md).
@@ -69,8 +69,17 @@ $callback): mixed`; реализовано в `MemoryStore`/`FileStore`/`RedisSt
   имена — SHA-256 namespace + SHA-256 ключа, запись атомарная (temp + `rename`). `clear()` удаляет
   только файлы своего namespace. Повреждённые файлы удаляются и считаются промахом.
 - `RedisStore(RedisClient $redis, string $prefix = 'renesans:cache:',
-  array $allowedClasses = [])` — ключ `prefix . sha256(key)`, TTL через `SET ... PX` (минимум 1 мс),
-  `clear()` через `SCAN MATCH` + пакетный `DEL`. Требует корутину.
+  array $allowedClasses = [])` — пустой `$prefix` запрещён (`RedisStoreException`); изолированный
+  namespace ключа: `prefix . 'store:' . substr(sha256(prefix), 0, 16) . ':' . sha256(key)`, TTL через
+  `SET ... PX` (минимум 1 мс), `clear()` через `SCAN MATCH` только по этому namespace + пакетный
+  `DEL`. Требует корутину.
+- **BC-предупреждение (кэш):** формат ключей `RedisStore` изменился (появился namespace
+  `store:<hash(prefix)>:`), а дефолтный `cache.prefix` в `CacheServiceProvider` сменился с
+  `'renesans:'` на `'renesans:cache:'`. Старые записи Redis и файловые кэши (`FileStore` использует
+  namespace в имени файла) после обновления недоступны (cache miss) и **не удаляются** новым
+  `clear()`; для Redis удалите сиротские ключи одноразовым `SCAN MATCH '<old-prefix>*'` + `DEL`
+  (или задайте прежний `cache.prefix`/`prefix` явно), для `FileStore` — очистите прежний namespace
+  файлов. Пустой/пробельный `prefix` теперь даёт исключение (`RedisStoreException`/`CacheException`).
 
 **Безопасность сериализации:** значения сериализуются PHP `serialize()`, но при чтении
 `unserialize()` получает только явный `allowedClasses` (по умолчанию `[]` — разрешены скаляры и

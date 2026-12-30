@@ -31,10 +31,12 @@ final class Http3InternalComponentsTest extends TestCase
             [['x-a', '1'], ['x-b', '2']],
             Http3HeaderSupport::normalize([['x-a', '1'], ['x-b', '2']]),
         );
-        self::assertSame(
-            [[':status', '200'], ['x', '1']],
-            Http3HeaderSupport::normalize([':status' => '200', 'x' => '1']),
-        );
+        try {
+            Http3HeaderSupport::normalize([':status' => '200', 'x' => '1']);
+            self::fail('Additional pseudo-header must be rejected');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
 
         foreach ([
             'Invalid HTTP/3 header pair' => static fn (): array => Http3HeaderSupport::normalize([['only-one']]),
@@ -191,12 +193,9 @@ final class Http3InternalComponentsTest extends TestCase
             self::assertSame('Push ID used by multiple HTTP/3 push streams', $exception->getMessage());
         }
 
-        try {
-            $manager->applyPushHeaders(0, [['x-test', 'no-status']]);
-            self::fail('Expected invalid push response status');
-        } catch (Http3Exception $exception) {
-            self::assertSame('HTTP/3 push response has no valid :status', $exception->getMessage());
-        }
+        $manager->applyPushHeaders(0, [['x-trailer', 'value']]);
+        self::assertSame([['x-trailer', 'value']], $bound->trailers);
+        self::assertSame([200], $responseEvents);
 
         try {
             $manager->applyPushPromise(4, 0, $validHeaders);
@@ -206,8 +205,8 @@ final class Http3InternalComponentsTest extends TestCase
         }
 
         foreach ([
-            'HTTP/3 PUSH_PROMISE must not contain :status' => [[':status', '200'], [':method', 'GET'], [':scheme', 'https'], [':authority', 'a'], [':path', '/']],
-            'Missing HTTP/3 PUSH_PROMISE pseudo-header: :path' => [[':method', 'GET'], [':scheme', 'https'], [':authority', 'a']],
+            'Response pseudo-header in HTTP/3 request' => [[':status', '200'], [':method', 'GET'], [':scheme', 'https'], [':authority', 'a'], [':path', '/']],
+            'Missing HTTP/3 pseudo-header: :path' => [[':method', 'GET'], [':scheme', 'https'], [':authority', 'a']],
         ] as $message => $headers) {
             try {
                 $manager->applyPushPromise(4, 9, $headers);

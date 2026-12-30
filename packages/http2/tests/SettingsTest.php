@@ -21,7 +21,7 @@ final class SettingsTest extends TestCase
         $settings = new Settings();
         self::assertSame(4096, $settings->headerTableSize);
         self::assertTrue($settings->enablePush);
-        self::assertSame(0, $settings->maxConcurrentStreams);
+        self::assertSame(Settings::UNLIMITED, $settings->maxConcurrentStreams);
         self::assertSame(65535, $settings->initialWindowSize);
         self::assertSame(16384, $settings->maxFrameSize);
         self::assertSame(0, $settings->maxHeaderListSize);
@@ -81,7 +81,8 @@ final class SettingsTest extends TestCase
         self::assertSame('', $ack->payload);
         self::assertTrue(Settings::isAck($ack));
         self::assertFalse(Settings::isAck($settings->toFrame()));
-        self::assertEquals(new Settings(), Settings::fromFrame($ack));
+        $this->expectException(ProtocolException::class);
+        Settings::fromFrame($ack);
     }
 
     #[Test]

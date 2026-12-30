@@ -156,8 +156,22 @@ final class OrmSchemaDiffer
                     continue;
                 }
 
+                $definition = $actual['rawType'];
+
+                if (!$actual['nullable']) {
+                    $definition .= ' NOT NULL';
+                }
+
+                if ($actual['default'] !== null) {
+                    $definition .= ' DEFAULT ' . $this->restoreDefault($actual['default'], $driver);
+                }
+
+                if ($actual['unique']) {
+                    $definition .= ' UNIQUE';
+                }
+
                 $extraDown[] = 'ALTER TABLE ' . SqlHelper::quoteTable($table, $driver)
-                    . ' ADD COLUMN ' . SqlHelper::quoteColumn($columnName, $driver) . ' ' . $actual['rawType'];
+                    . ' ADD COLUMN ' . SqlHelper::quoteColumn($columnName, $driver) . ' ' . $definition;
             }
         }
 
@@ -221,7 +235,7 @@ final class OrmSchemaDiffer
     }
 
     /**
-     * @return list<array{name: string, rawType: string, canonicalType: string, nullable: bool}>
+     * @return list<array{name: string, rawType: string, canonicalType: string, nullable: bool, default: ?string, unique: bool}>
      */
     private function actualColumns(string $driver, string $table): array
     {
@@ -229,17 +243,21 @@ final class OrmSchemaDiffer
 
         if ($driver === 'sqlite') {
             $rows = $connection->query('PRAGMA table_info(' . SqlHelper::quoteTable($table, $driver) . ')')->rows();
+            $uniqueColumns = $this->sqliteUniqueColumns($table, $driver);
             $columns = [];
 
             foreach ($rows as $row) {
                 $rawType = trim((string) ($row['type'] ?? ''));
                 $pk = (int) ($row['pk'] ?? 0);
                 $notNull = (int) ($row['notnull'] ?? 0) !== 0;
+                $name = (string) ($row['name'] ?? '');
                 $columns[] = [
-                    'name' => (string) ($row['name'] ?? ''),
+                    'name' => $name,
                     'rawType' => $rawType,
                     'canonicalType' => $this->normalizeType($rawType),
                     'nullable' => !$notNull && $pk === 0,
+                    'default' => $row['dflt_value'] === null ? null : (string) $row['dflt_value'],
+                    'unique' => isset($uniqueColumns[$name]),
                 ];
             }
 
@@ -248,21 +266,25 @@ final class OrmSchemaDiffer
 
         if ($driver === 'pgsql') {
             $rows = $connection->query(
-                'SELECT column_name, data_type, udt_name, is_nullable, character_maximum_length, numeric_precision, numeric_scale'
+                'SELECT column_name, data_type, udt_name, is_nullable, column_default, character_maximum_length, numeric_precision, numeric_scale'
                 . ' FROM information_schema.columns'
                 . ' WHERE table_schema = current_schema() AND table_name = ?'
                 . ' ORDER BY ordinal_position',
                 [$table],
             )->rows();
+            $uniqueColumns = $this->postgresUniqueColumns($table);
             $columns = [];
 
             foreach ($rows as $row) {
                 $rawType = $this->postgresRawType($row);
+                $name = (string) ($row['column_name'] ?? '');
                 $columns[] = [
-                    'name' => (string) ($row['column_name'] ?? ''),
+                    'name' => $name,
                     'rawType' => $rawType,
                     'canonicalType' => $this->normalizeType($rawType),
                     'nullable' => (string) ($row['is_nullable'] ?? 'YES') === 'YES',
+                    'default' => $row['column_default'] === null ? null : (string) $row['column_default'],
+                    'unique' => isset($uniqueColumns[$name]),
                 ];
             }
 
@@ -274,15 +296,105 @@ final class OrmSchemaDiffer
 
         foreach ($rows as $row) {
             $rawType = trim((string) ($row['Type'] ?? $row['type'] ?? ''));
+            $default = $row['Default'] ?? $row['default'] ?? null;
+            $key = strtoupper((string) ($row['Key'] ?? $row['key'] ?? ''));
             $columns[] = [
                 'name' => (string) ($row['Field'] ?? $row['field'] ?? ''),
                 'rawType' => $rawType,
                 'canonicalType' => $this->normalizeMysqlType($rawType),
                 'nullable' => strtoupper((string) ($row['Null'] ?? $row['null'] ?? 'YES')) === 'YES',
+                'default' => $default === null ? null : (string) $default,
+                'unique' => $key === 'UNI',
             ];
         }
 
         return $columns;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function sqliteUniqueColumns(string $table, string $driver): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $indexes = $connection->query('PRAGMA index_list(' . SqlHelper::quoteTable($table, $driver) . ')')->rows();
+        $unique = [];
+
+        foreach ($indexes as $index) {
+            if ((int) ($index['unique'] ?? 0) !== 1) {
+                continue;
+            }
+
+            $name = (string) ($index['name'] ?? '');
+
+            if ($name === '') {
+                continue;
+            }
+
+            $info = $connection->query(
+                'PRAGMA index_info(' . SqlHelper::quoteTable($name, $driver) . ')',
+            )->rows();
+
+            if (count($info) === 1) {
+                $column = (string) ($info[0]['name'] ?? '');
+
+                if ($column !== '') {
+                    $unique[$column] = true;
+                }
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function postgresUniqueColumns(string $table): array
+    {
+        $rows = $this->entityManager->getConnection()->query(
+            'SELECT tc.constraint_name, kcu.column_name'
+            . ' FROM information_schema.table_constraints tc'
+            . ' JOIN information_schema.key_column_usage kcu'
+            . ' ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema'
+            . " WHERE tc.constraint_type = 'UNIQUE' AND tc.table_schema = current_schema() AND tc.table_name = ?",
+            [$table],
+        )->rows();
+        $byConstraint = [];
+
+        foreach ($rows as $row) {
+            $constraint = (string) ($row['constraint_name'] ?? '');
+            $column = (string) ($row['column_name'] ?? '');
+            $byConstraint[$constraint][] = $column;
+        }
+
+        $unique = [];
+
+        foreach ($byConstraint as $columns) {
+            if (count($columns) === 1 && $columns[0] !== '') {
+                $unique[$columns[0]] = true;
+            }
+        }
+
+        return $unique;
+    }
+
+    private function restoreDefault(string $value, string $driver): string
+    {
+        if ($driver !== 'mysql') {
+            return $value;
+        }
+
+        $trimmed = trim($value);
+
+        if (
+            preg_match('/^-?[0-9]+(?:\.[0-9]+)?$/', $trimmed) === 1
+            || in_array(strtoupper($trimmed), ['NULL', 'CURRENT_TIMESTAMP', 'CURRENT_TIMESTAMP()', 'CURRENT_DATE'], true)
+        ) {
+            return $trimmed;
+        }
+
+        return "'" . str_replace("'", "''", $value) . "'";
     }
 
     /**

@@ -230,6 +230,56 @@ final class UserInfoAndIdTokenProviderTest extends OidcTestCase
     }
 
     #[Test]
+    public function idTokenIssuerUsesScopesCodeHashAndOriginalAuthTime(): void
+    {
+        $key = $this->rsaKey();
+        $options = $this->providerOptions($key);
+        $issuer = new IdTokenIssuer($options);
+
+        $token = $issuer->issue(
+            subject: 'user-1',
+            clientId: 'client-1',
+            scopes: ['openid'],
+            accessToken: 'access',
+            authTime: $this->now - 90,
+            extraClaims: ['name' => 'Alice', 'email' => 'a@example.com', 'cnf' => ['jkt' => 'thumbprint']],
+            code: 'auth-code',
+        );
+        $claims = $this->jwtManager($key)->validate($token)->getClaims();
+        self::assertArrayNotHasKey('name', $claims);
+        self::assertArrayNotHasKey('email', $claims);
+        self::assertSame(['jkt' => 'thumbprint'], $claims['cnf']);
+        self::assertSame($this->now - 90, $claims['auth_time']);
+        self::assertSame($this->leftHalfHash(Algorithm::RS256, 'auth-code'), $claims['c_hash']);
+        self::assertSame($this->leftHalfHash(Algorithm::RS256, 'access'), $claims['at_hash']);
+
+        $profileToken = $issuer->issue(
+            subject: 'user-1',
+            clientId: 'client-1',
+            scopes: ['openid', 'profile'],
+            extraClaims: ['name' => 'Alice', 'email' => 'a@example.com'],
+        );
+        $profileClaims = $this->jwtManager($key)->validate($profileToken)->getClaims();
+        self::assertSame('Alice', $profileClaims['name']);
+        self::assertArrayNotHasKey('email', $profileClaims);
+
+        $provider = new OidcIdTokenProvider($issuer);
+        $refresh = new RefreshToken(
+            tokenHash: 'hash',
+            clientId: 'client-1',
+            userId: 'user-1',
+            scopes: ScopeSet::fromArray(['openid']),
+            expiresAt: $this->now + 600,
+            createdAt: $this->now - 300,
+            familyId: 'family-1',
+            authTime: $this->now - 120,
+        );
+        $refreshed = $provider->issueForRefresh($refresh, 'access-refresh');
+        self::assertIsString($refreshed);
+        self::assertSame($this->now - 120, $this->jwtManager($key)->validate($refreshed)->getClaim('auth_time'));
+    }
+
+    #[Test]
     public function idTokenProviderIssuesTokensForAuthorizationCodeAndRefresh(): void
     {
         $key = $this->rsaKey();
@@ -248,7 +298,7 @@ final class UserInfoAndIdTokenProviderTest extends OidcTestCase
             createdAt: $this->now,
         );
 
-        $token = $provider->issueForAuthorizationCode($code, 'access-code');
+        $token = $provider->issueForAuthorizationCode($code, 'access-code', ['code' => 'raw-code']);
         self::assertIsString($token);
         $claims = $this->jwtManager($key)->validate($token)->getClaims();
         self::assertSame('user-1', $claims['sub']);
@@ -256,6 +306,7 @@ final class UserInfoAndIdTokenProviderTest extends OidcTestCase
         self::assertSame('nonce-code', $claims['nonce']);
         self::assertSame($this->now - 30, $claims['auth_time']);
         self::assertSame($this->leftHalfHash(Algorithm::RS256, 'access-code'), $claims['at_hash']);
+        self::assertSame($this->leftHalfHash(Algorithm::RS256, 'raw-code'), $claims['c_hash']);
 
         $nonOidcCode = new AuthorizationCode(
             codeHash: 'hash',

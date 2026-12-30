@@ -34,6 +34,10 @@ final class RedirectResolverTest extends TestCase
         yield 'root relative empty base path' => ['http://example.com', 'next', 'http://example.com/next'];
         yield 'empty location strips fragment' => ['http://example.com/a#f', '', 'http://example.com/a'];
         yield 'relative with fragment' => [$base, 'rel#frag', 'http://example.com/a/rel'];
+        yield 'absolute path preserves double slash' => [$base, '/a//b', 'http://example.com/a//b'];
+        yield 'dot segment preserves empty segment' => [$base, '/a//b/../c', 'http://example.com/a//c'];
+        yield 'dot segment after empty segment' => [$base, '/a//./b', 'http://example.com/a//b'];
+        yield 'relative preserves double slash' => [$base, 'sub//x', 'http://example.com/a/sub//x'];
     }
 
     #[Test]

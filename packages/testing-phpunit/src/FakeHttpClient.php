@@ -13,9 +13,10 @@ use Renesans\Http\Message\Request;
 use Renesans\Testing\FakeHttpClientException;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
+use Renesans\Webhooks\SafeWebhookHttpClientInterface;
 use Throwable;
 
-final class FakeHttpClient implements ClientInterface
+final class FakeHttpClient implements ClientInterface, SafeWebhookHttpClientInterface
 {
     /**
      * @var list<array{method: string, url: string|callable, response: ResponseInterface|callable|string}>
@@ -77,12 +78,13 @@ final class FakeHttpClient implements ClientInterface
         $body = self::captureBody($request);
         $recorded = new Request($method, $uri, $headers, new Stream($body), $protocol);
         $this->requests[] = $recorded;
-        $dispatch = new Request($method, $uri, $headers, new Stream($body), $protocol);
+        $dispatchFactory = static fn (): Request => new Request($method, $uri, $headers, new Stream($body), $protocol);
+        $dispatch = null;
 
         if (!$this->queue->isEmpty()) {
             $response = $this->queue->dequeue();
 
-            return $this->resolveResponse($response, $dispatch);
+            return $this->resolveResponse($response, $dispatchFactory, $dispatch);
         }
 
         $dispatchMethod = strtoupper($method);
@@ -94,17 +96,26 @@ final class FakeHttpClient implements ClientInterface
                 continue;
             }
 
-            if (!self::urlMatches($route['url'], $dispatch)) {
+            $url = $route['url'];
+
+            if (is_callable($url)) {
+                $dispatch ??= $dispatchFactory();
+                $matches = $url($dispatch);
+            } else {
+                $matches = self::urlMatchesString($url, $recorded);
+            }
+
+            if (!$matches) {
                 continue;
             }
 
-            return $this->resolveResponse($route['response'], $dispatch);
+            return $this->resolveResponse($route['response'], $dispatchFactory, $dispatch);
         }
 
         throw new FakeHttpClientException(sprintf(
             'No fake HTTP response registered for %s %s',
-            $dispatch->getMethod(),
-            (string) $dispatch->getUri(),
+            ($dispatch ?? $recorded)->getMethod(),
+            (string) ($dispatch ?? $recorded)->getUri(),
         ));
     }
 
@@ -242,8 +253,14 @@ final class FakeHttpClient implements ClientInterface
         Assert::assertCount($expected, $this->requests, $this->describeRequests());
     }
 
-    private function resolveResponse(mixed $response, RequestInterface $request): ResponseInterface
-    {
+    /**
+     * @param \Closure(): Request $dispatchFactory
+     */
+    private function resolveResponse(
+        mixed $response,
+        \Closure $dispatchFactory,
+        ?RequestInterface $dispatch,
+    ): ResponseInterface {
         if ($response instanceof ResponseInterface) {
             return self::snapshotResponse($response);
         }
@@ -255,6 +272,8 @@ final class FakeHttpClient implements ClientInterface
         if (!is_callable($response)) {
             throw new FakeHttpClientException('Fake HTTP response must be a ResponseInterface, string or callable');
         }
+
+        $request = $dispatch ?? $dispatchFactory();
 
         try {
             $result = $response($request);
@@ -338,6 +357,11 @@ final class FakeHttpClient implements ClientInterface
             return (bool) $url($request);
         }
 
+        return self::urlMatchesString($url, $request);
+    }
+
+    private static function urlMatchesString(string $url, RequestInterface $request): bool
+    {
         $uri = $request->getUri();
         $target = (string) $uri;
 

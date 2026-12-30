@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\WebDav;
 
-final class InMemoryPropertyStore implements PropertyStoreInterface
+final class InMemoryPropertyStore implements AtomicPropertyStoreInterface
 {
     /** @var array<string, array<string, DavProperty>> */
     private array $properties = [];
@@ -34,5 +34,10 @@ final class InMemoryPropertyStore implements PropertyStoreInterface
     public function remove(string $path): void
     {
         unset($this->properties[$path]);
+    }
+
+    public function update(string $path, callable $mutator): void
+    {
+        $this->set($path, $mutator($this->get($path)));
     }
 }

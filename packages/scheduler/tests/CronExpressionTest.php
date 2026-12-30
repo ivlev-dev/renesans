@@ -352,6 +352,13 @@ final class CronExpressionTest extends TestCase
         self::assertSame('2025-11-02 01:30:00', $next->format('Y-m-d H:i:s'));
         self::assertGreaterThan($beforeFirst->getTimestamp(), $next->getTimestamp());
 
+        $firstOccurrence = $this->utc('2025-11-02 05:30:00');
+        $secondOccurrence = $fallBack->nextRunAfter($firstOccurrence);
+        self::assertSame($this->utc('2025-11-02 06:30:00')->getTimestamp(), $secondOccurrence->getTimestamp());
+        self::assertSame('2025-11-02 01:30:00', $secondOccurrence->format('Y-m-d H:i:s'));
+        $thirdOccurrence = $fallBack->nextRunAfter($secondOccurrence);
+        self::assertSame('2025-11-03 01:30:00', $thirdOccurrence->format('Y-m-d H:i:s'));
+
         $weekly = CronExpression::parse('0 9 * * MON', 'Europe/Moscow');
         self::assertTrue($weekly->matches($this->utc('2025-01-06 06:00:00')));
         self::assertFalse($weekly->matches($this->utc('2025-01-05 06:00:00')));

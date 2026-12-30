@@ -14,7 +14,12 @@ final readonly class DavServerOptions
         public bool $createLockNullResources = true,
         public int $defaultLockTimeout = 3600,
         public int $maxLockTimeout = 86400,
+        public int $maxUploadBytes = 67108864,
     ) {
+        if ($this->maxUploadBytes < 1) {
+            throw new \InvalidArgumentException('Maximum upload size must be positive');
+        }
+
         $this->basePath = PathNormalizer::normalizeBasePath($basePath);
     }
 }

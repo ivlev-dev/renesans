@@ -286,5 +286,8 @@
             <directory>packages/webhooks/src</directory>
             <directory>packages/network-policy/src</directory>
         </include>
+        <exclude>
+            <file>packages/database-sqlite/src/Worker/sqlite_worker.php</file>
+        </exclude>
     </source>
 </phpunit>

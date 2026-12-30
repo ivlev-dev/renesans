@@ -307,6 +307,42 @@ final class RedisJwksCacheTest extends RedisOidcTestCase
     }
 
     #[Test]
+    public function preservesMissingAlgorithmAndRejectsForeignJwksUri(): void
+    {
+        $client = $this->createClient();
+        $prefix = $this->redisPrefix . 'jwks:';
+        $cache = new RedisJwksCache($client, $prefix, $this->clock(), 60);
+        $unpinned = $this->rsaKey('rsa-unpinned', null);
+        $uri = 'https://issuer.example.com/jwks';
+
+        $result = $this->runInCoroutine(function () use ($cache, $client, $prefix, $unpinned, $uri): array {
+            $cache->set($uri, new KeySet([$unpinned]), $this->now + 60);
+            $loaded = $cache->get($uri);
+            $resolved = $loaded?->resolve('rsa-unpinned', 'RS512');
+
+            $raw = $client->get($prefix . $uri);
+            self::assertIsString($raw);
+            $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            self::assertArrayNotHasKey('alg', $decoded['keys'][0]);
+
+            $foreign = json_encode([
+                'jwks_uri' => 'https://other.example.com/jwks',
+                'keys' => $decoded['keys'],
+                'expires_at' => $this->now + 60,
+            ], JSON_THROW_ON_ERROR);
+            $client->setex($prefix . $uri, 60, $foreign);
+            $rejected = $cache->get($uri);
+            $exists = $client->exists($prefix . $uri);
+
+            return [$resolved?->kid(), $rejected, $exists];
+        });
+
+        self::assertSame('rsa-unpinned', $result[0]);
+        self::assertNull($result[1]);
+        self::assertSame(0, $result[2]);
+    }
+
+    #[Test]
     public function rejectsInvalidConfiguration(): void
     {
         $client = $this->createClient();
@@ -336,8 +372,8 @@ final class RedisJwksCacheTest extends RedisOidcTestCase
         $result = $this->runInCoroutine(function () use ($cache, $client, $prefix, $uri, $firstKey, $replacementKey, $extraKey): array {
             $cache->set($uri, new KeySet([$firstKey]), $this->now + 30);
             $first = $cache->get($uri, $this->now + 1);
-            $first?->add($extraKey);
             $second = $cache->get($uri, $this->now + 1);
+            $sameObject = $first === $second;
 
             $replacementRaw = json_encode([
                 'jwks_uri' => $uri,
@@ -377,6 +413,7 @@ final class RedisJwksCacheTest extends RedisOidcTestCase
                 $updatedKids,
                 $corrupt,
                 $existsAfterCorrupt,
+                $sameObject,
             ];
         });
 
@@ -389,5 +426,6 @@ final class RedisJwksCacheTest extends RedisOidcTestCase
         self::assertSame(['kid-1', 'kid-ec'], $result[6]);
         self::assertNull($result[7]);
         self::assertSame(0, $result[8]);
+        self::assertTrue($result[9]);
     }
 }

@@ -22,6 +22,11 @@ final class RequestBody
     /** @var \Traversable<mixed, mixed>|null */
     private ?\Traversable $iterable = null;
 
+    /** @var \Iterator<mixed, mixed>|null */
+    private ?\Iterator $iterator = null;
+
+    private bool $iteratorRewound = false;
+
     private ?string $stringData = null;
 
     private string $chunkBuffer = '';
@@ -98,6 +103,7 @@ final class RequestBody
             $body->sourceType = self::SOURCE_STRING;
             $body->stream = null;
             $body->iterable = null;
+            $body->iterator = null;
             $body->stringData = $buffer;
             $body->stringOffset = 0;
             $body->length = strlen($buffer);
@@ -202,31 +208,37 @@ final class RequestBody
         }
 
         if ($this->sourceType === self::SOURCE_ITERABLE && $this->iterable !== null) {
+            $iterator = $this->resolveIterator();
+
+            if (!$this->iteratorRewound) {
+                try {
+                    $iterator->rewind();
+                } catch (\Throwable $error) {
+                    throw new RequestException(
+                        'Failed to read request body: ' . $error->getMessage(),
+                        $this->request,
+                        $error,
+                    );
+                }
+
+                $this->iteratorRewound = true;
+            }
+
             while (true) {
-                if (!$this->iterable instanceof \Iterator) {
-                    $iterator = $this->iterable;
-
-                    if ($iterator instanceof \IteratorAggregate) {
-                        $iterator = $iterator->getIterator();
-                    }
-
-                    if ($iterator instanceof \IteratorAggregate) {
-                        $iterator = $iterator->getIterator();
-                    }
-
-                    if (!$iterator instanceof \Iterator) {
+                try {
+                    if (!$iterator->valid()) {
                         return '';
                     }
 
-                    $this->iterable = $iterator;
+                    $value = $iterator->current();
+                    $iterator->next();
+                } catch (\Throwable $error) {
+                    throw new RequestException(
+                        'Failed to read request body: ' . $error->getMessage(),
+                        $this->request,
+                        $error,
+                    );
                 }
-
-                if (!$this->iterable->valid()) {
-                    return '';
-                }
-
-                $value = $this->iterable->current();
-                $this->iterable->next();
 
                 if (is_string($value)) {
                     if ($value === '') {
@@ -243,7 +255,15 @@ final class RequestBody
                 }
 
                 if ($value instanceof \Stringable) {
-                    $string = (string) $value;
+                    try {
+                        $string = (string) $value;
+                    } catch (\Throwable $error) {
+                        throw new RequestException(
+                            'Failed to read request body: ' . $error->getMessage(),
+                            $this->request,
+                            $error,
+                        );
+                    }
 
                     if ($string === '') {
                         continue;
@@ -265,6 +285,48 @@ final class RequestBody
         }
 
         return '';
+    }
+
+    /**
+     * @return \Iterator<mixed, mixed>
+     */
+    private function resolveIterator(): \Iterator
+    {
+        if ($this->iterator !== null) {
+            return $this->iterator;
+        }
+
+        $current = $this->iterable;
+
+        for ($depth = 0; $depth < 8 && $current !== null; $depth++) {
+            if ($current instanceof \Iterator) {
+                $this->iterator = $current;
+
+                return $current;
+            }
+
+            if (!$current instanceof \IteratorAggregate) {
+                throw new RequestException('Request body iterator is not traversable', $this->request);
+            }
+
+            try {
+                $current = $current->getIterator();
+            } catch (\Throwable $error) {
+                throw new RequestException(
+                    'Failed to read request body: ' . $error->getMessage(),
+                    $this->request,
+                    $error,
+                );
+            }
+        }
+
+        if ($current instanceof \Iterator) {
+            $this->iterator = $current;
+
+            return $current;
+        }
+
+        throw new RequestException('Request body iterator is not traversable', $this->request);
     }
 
     private function takeBuffer(int $maxBytes): string

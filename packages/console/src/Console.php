@@ -129,7 +129,11 @@ final class Console
 
             return 2;
         } catch (Throwable $error) {
-            $output->writelnError($error->getMessage() !== '' ? $error->getMessage() : $error::class);
+            if ($output->getVerbosity() >= Output::VERBOSITY_VERBOSE) {
+                $output->writelnError($error->getMessage() !== '' ? $error->getMessage() : $error::class);
+            } else {
+                $output->writelnError('Command failed with an internal error.');
+            }
 
             return 1;
         }

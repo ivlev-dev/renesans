@@ -81,17 +81,35 @@ final class ParameterMetadata
             $attributes[] = AttributeMetadata::fromArray($attributeData, $allowedClasses);
         }
 
+        $position = $data['position'] ?? 0;
+        if (!is_int($position)) {
+            throw new MetadataException('Invalid ParameterMetadata position');
+        }
+
         return new self(
             $name,
-            (int) ($data['position'] ?? 0),
+            $position,
             $type,
-            (bool) ($data['allowsNull'] ?? false),
-            (bool) ($data['isOptional'] ?? false),
-            (bool) ($data['isVariadic'] ?? false),
-            (bool) ($data['isPromoted'] ?? false),
-            (bool) ($data['hasDefaultValue'] ?? false),
+            self::requireBool($data, 'allowsNull'),
+            self::requireBool($data, 'isOptional'),
+            self::requireBool($data, 'isVariadic'),
+            self::requireBool($data, 'isPromoted'),
+            self::requireBool($data, 'hasDefaultValue'),
             ValueCodec::decode($data['defaultValue'] ?? null, $allowedClasses),
             $attributes,
         );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function requireBool(array $data, string $field): bool
+    {
+        $value = $data[$field] ?? false;
+        if (!is_bool($value)) {
+            throw new MetadataException('Invalid ParameterMetadata ' . $field);
+        }
+
+        return $value;
     }
 }

@@ -295,6 +295,92 @@ final class AuthFlowTest extends TestCase
     }
 
     #[Test]
+    public function passwordResetRevokesSessionsRememberTokensAndApiTokens(): void
+    {
+        $this->bootApp();
+        $client = $this->client();
+
+        $register = $client->request('POST', '/auth/register', [
+            'name' => 'Dave',
+            'email' => 'dave@example.com',
+            'password' => 'OldPassword1',
+        ], $client->withCsrf());
+        self::assertSame(201, $register->getStatusCode());
+
+        $sessionClient = $this->newClient();
+        $login = $sessionClient->request('POST', '/auth/login', [
+            'email' => 'dave@example.com',
+            'password' => 'OldPassword1',
+            'remember' => true,
+        ], $sessionClient->withCsrf());
+        self::assertSame(200, $login->getStatusCode());
+        self::assertNotNull($sessionClient->cookie('renesans_session'));
+        self::assertNotNull($sessionClient->cookie('renesans_remember'));
+        self::assertSame(200, $sessionClient->request('GET', '/auth/me')->getStatusCode());
+
+        $issued = $sessionClient->request('POST', '/api-tokens', [
+            'name' => 'CLI',
+            'permissions' => ['profile.view'],
+            'expires_in' => 3600,
+        ], $sessionClient->withCsrf());
+        self::assertSame(201, $issued->getStatusCode());
+        $plainToken = ApiTestClient::decode($issued)['token'] ?? null;
+        self::assertIsString($plainToken);
+
+        $apiClient = $this->newClient();
+        self::assertSame(200, $apiClient->request('GET', '/api/me', null, [
+            'Authorization' => 'Bearer ' . $plainToken,
+        ])->getStatusCode());
+
+        $rememberClient = $this->newClient();
+        $initialRemember = $sessionClient->cookie('renesans_remember');
+        self::assertIsString($initialRemember);
+        $rememberClient->setCookie('renesans_remember', $initialRemember);
+        self::assertSame(200, $rememberClient->request('GET', '/auth/me')->getStatusCode());
+        $rotatedRemember = $rememberClient->cookie('renesans_remember');
+        self::assertIsString($rotatedRemember);
+
+        $resetClient = $this->newClient();
+        $forgot = $resetClient->request('POST', '/auth/forgot-password', [
+            'email' => 'dave@example.com',
+        ], $resetClient->withCsrf());
+        self::assertSame(202, $forgot->getStatusCode());
+        $resetToken = $this->lastMailToken();
+        self::assertNotSame('', $resetToken);
+
+        $reset = $resetClient->request('POST', '/auth/reset-password', [
+            'token' => $resetToken,
+            'password' => 'NewPassword1',
+            'password_confirmation' => 'NewPassword1',
+        ], $resetClient->withCsrf());
+        self::assertSame(200, $reset->getStatusCode());
+        self::assertSame('password_reset', ApiTestClient::decode($reset)['status'] ?? null);
+
+        self::assertSame(401, $sessionClient->request('GET', '/auth/me')->getStatusCode());
+
+        $replayedRemember = $this->newClient();
+        $replayedRemember->setCookie('renesans_remember', $rotatedRemember);
+        self::assertSame(401, $replayedRemember->request('GET', '/auth/me')->getStatusCode());
+
+        $revokedApi = $this->newClient();
+        self::assertSame(401, $revokedApi->request('GET', '/api/me', null, [
+            'Authorization' => 'Bearer ' . $plainToken,
+        ])->getStatusCode());
+
+        $oldLogin = $resetClient->request('POST', '/auth/login', [
+            'email' => 'dave@example.com',
+            'password' => 'OldPassword1',
+        ], $resetClient->withCsrf());
+        self::assertSame(401, $oldLogin->getStatusCode());
+
+        $newLogin = $resetClient->request('POST', '/auth/login', [
+            'email' => 'dave@example.com',
+            'password' => 'NewPassword1',
+        ], $resetClient->withCsrf());
+        self::assertSame(200, $newLogin->getStatusCode());
+    }
+
+    #[Test]
     public function itSupportsRememberMeCookieRotationAndLogoutRevocation(): void
     {
         $this->bootApp();

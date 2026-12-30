@@ -10,6 +10,7 @@ use Renesans\Console\Interaction;
 use Renesans\Console\Output;
 use Renesans\Application\Application;
 use Renesans\Console\Exception\ConsoleException;
+use Throwable;
 
 final class ConsoleKernel
 {
@@ -83,10 +84,38 @@ final class ConsoleKernel
             $this->app->boot();
         }
 
+        $output ??= new Output();
+        $result = 0;
+        $commandError = null;
+        $shutdownError = null;
+
         try {
-            return $this->getConsole()->run($argv, $output, $interaction);
-        } finally {
-            $this->app->shutdown();
+            $result = $this->getConsole()->run($argv, $output, $interaction);
+        } catch (Throwable $error) {
+            $commandError = $error;
         }
+
+        try {
+            $this->app->shutdown();
+        } catch (Throwable $error) {
+            $shutdownError = $error;
+        }
+
+        if ($shutdownError !== null) {
+            $message = $output->getVerbosity() >= Output::VERBOSITY_VERBOSE
+                ? $shutdownError->getMessage()
+                : 'Application shutdown failed.';
+            $output->writelnError($message !== '' ? $message : $shutdownError::class);
+        }
+
+        if ($commandError !== null) {
+            throw $commandError;
+        }
+
+        if ($shutdownError !== null && $result === 0) {
+            return 1;
+        }
+
+        return $result;
     }
 }

@@ -107,6 +107,14 @@ final class ArgumentResolver
      */
     public function resolve(ReflectionFunctionAbstract $function, ServerRequestInterface $request): array
     {
+        return $this->resolveWithPlan($this->plan($function), $request);
+    }
+
+    /**
+     * @return list<array{kind: string, name: string, typeName: string|null, type: \ReflectionType|null, defaultAvailable: bool, defaultValue: mixed, allowsNull: bool}>
+     */
+    public function plan(ReflectionFunctionAbstract $function): array
+    {
         $this->plans ??= new \WeakMap();
         $plans = $this->plans;
 
@@ -114,8 +122,15 @@ final class ArgumentResolver
             $plans[$function] = $this->buildPlan($function);
         }
 
-        $plan = $plans[$function];
+        return $plans[$function];
+    }
 
+    /**
+     * @param list<array{kind: string, name: string, typeName: string|null, type: \ReflectionType|null, defaultAvailable: bool, defaultValue: mixed, allowsNull: bool}> $plan
+     * @return list<mixed>
+     */
+    public function resolveWithPlan(array $plan, ServerRequestInterface $request): array
+    {
         if ($plan === []) {
             return [];
         }

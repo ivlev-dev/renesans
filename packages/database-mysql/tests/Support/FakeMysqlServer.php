@@ -34,13 +34,23 @@ final class FakeMysqlServer
     /** @var list<string>|null */
     public ?array $queryResponsePackets = null;
 
+    public bool $deprecateEof = false;
+
+    public float $responseDelay = 0.0;
+
+    public ?int $overrideResponseSequence = null;
+
+    public bool $fullAuthRequired = false;
+
+    public string $authPlugin = 'mysql_native_password';
+
     private int $nextStatementId = 1;
 
     /**
      * @param resource $socket
      */
     private function __construct(
-        EventLoop $loop,
+        private readonly EventLoop $loop,
         mixed $socket,
         private readonly bool $supportTls,
     ) {
@@ -173,6 +183,17 @@ final class FakeMysqlServer
             }
 
             $this->clients[$id]['handshakeDone'] = true;
+
+            if ($this->fullAuthRequired) {
+                $this->writePacket(
+                    $this->clients[$id]['socket'],
+                    "\x01\x04",
+                    ($sequence + 1) & 0xFF,
+                );
+
+                return true;
+            }
+
             $this->writePacket(
                 $this->clients[$id]['socket'],
                 "\x00\x00\x00",
@@ -193,20 +214,32 @@ final class FakeMysqlServer
 
         switch ($command) {
             case Protocol::COM_QUERY:
-                if ($this->queryResponsePackets !== null) {
-                    $packets = $this->queryResponsePackets;
-                    $this->queryResponsePackets = null;
-                    $responseSequence = 1;
+                $packets = $this->queryResponsePackets;
+                $this->queryResponsePackets = null;
+
+                if ($packets === null) {
+                    $packets = ["\x00\x01\x00"];
+                }
+
+                $writePackets = function () use ($id, $socket, $packets): void {
+                    if (!isset($this->clients[$id])) {
+                        return;
+                    }
+
+                    $responseSequence = $this->overrideResponseSequence ?? 1;
 
                     foreach ($packets as $responsePayload) {
                         $this->writePacket($socket, $responsePayload, $responseSequence);
                         $responseSequence = ($responseSequence + 1) & 0xFF;
                     }
+                };
 
+                if ($this->responseDelay > 0.0) {
+                    $this->loop->delay($this->responseDelay, $writePackets);
                     break;
                 }
 
-                $this->writePacket($socket, "\x00\x01\x00", 1);
+                $writePackets();
                 break;
             case Protocol::COM_STMT_PREPARE:
                 $statementId = $this->nextStatementId++;
@@ -280,6 +313,7 @@ final class FakeMysqlServer
     private function handshakePayload(): string
     {
         $capabilities = Protocol::CLIENT_LONG_PASSWORD
+            | Protocol::CLIENT_FOUND_ROWS
             | Protocol::CLIENT_LONG_FLAG
             | Protocol::CLIENT_PROTOCOL_41
             | Protocol::CLIENT_SECURE_CONNECTION
@@ -290,6 +324,10 @@ final class FakeMysqlServer
 
         if ($this->supportTls) {
             $capabilities |= Protocol::CLIENT_SSL;
+        }
+
+        if ($this->deprecateEof) {
+            $capabilities |= Protocol::CLIENT_DEPRECATE_EOF;
         }
 
         return "\x0A"
@@ -304,7 +342,7 @@ final class FakeMysqlServer
             . \chr(21)
             . \str_repeat("\x00", 10)
             . "abcdefghijkl\x00"
-            . "mysql_native_password\x00";
+            . $this->authPlugin . "\x00";
     }
 
     /**

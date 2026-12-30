@@ -198,6 +198,34 @@ final class RbacTest extends TestCase
     }
 
     #[Test]
+    public function permissionCheckQueriesRevisionOnceAndBoundsCache(): void
+    {
+        $spy = new SpyAccessControlRegistry();
+        $access = new AccessControl($spy);
+        $user = new TestUser('u-1', ['editor'], []);
+
+        self::assertTrue($access->allowsPermissionForUser($user, 'posts.read'));
+        self::assertSame(1, $spy->revisionCalls);
+
+        self::assertTrue($access->allowsPermissionForUser($user, 'posts.read'));
+        self::assertSame(2, $spy->revisionCalls);
+
+        for ($index = 0; $index < 1500; $index++) {
+            $access->allowsRole(['role-' . $index], 'role-' . $index);
+        }
+
+        $roleCache = (new \ReflectionProperty(AccessControl::class, 'effectiveRoleCache'))->getValue($access);
+        self::assertIsArray($roleCache);
+        self::assertLessThanOrEqual(1024, count($roleCache));
+
+        $spy->invalidateCache();
+        self::assertTrue($access->allowsRole(['editor'], 'user'));
+        $roleCache = (new \ReflectionProperty(AccessControl::class, 'effectiveRoleCache'))->getValue($access);
+        self::assertIsArray($roleCache);
+        self::assertLessThanOrEqual(2, count($roleCache));
+    }
+
+    #[Test]
     public function registryRejectsInvalidHierarchyAndCycles(): void
     {
         $registry = new InMemoryAccessControlRegistry([
@@ -332,6 +360,8 @@ final class SpyAccessControlRegistry implements RevisionAwareAccessControlRegist
 {
     public int $permissionsOfCalls = 0;
 
+    public int $revisionCalls = 0;
+
     private int $revision = 0;
 
     /**
@@ -378,6 +408,8 @@ final class SpyAccessControlRegistry implements RevisionAwareAccessControlRegist
 
     public function revision(): int
     {
+        ++$this->revisionCalls;
+
         return $this->revision;
     }
 

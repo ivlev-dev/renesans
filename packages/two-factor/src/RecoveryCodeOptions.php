@@ -14,7 +14,12 @@ final readonly class RecoveryCodeOptions
         public int $count = 10,
         public int $length = 10,
         public int $segments = 2,
+        public ?string $pepper = null,
     ) {
+        if ($this->pepper !== null && trim($this->pepper) === '') {
+            throw new InvalidArgumentException('Recovery code pepper must not be empty.');
+        }
+
         if ($this->count < 1 || $this->count > 100) {
             throw new InvalidArgumentException('Recovery code count must be between 1 and 100.');
         }
@@ -34,11 +39,11 @@ final readonly class RecoveryCodeOptions
 
     public function withCount(int $count): self
     {
-        return new self($count, $this->length, $this->segments);
+        return new self($count, $this->length, $this->segments, $this->pepper);
     }
 
     public function withLength(int $length): self
     {
-        return new self($this->count, $length, $this->segments);
+        return new self($this->count, $length, $this->segments, $this->pepper);
     }
 }

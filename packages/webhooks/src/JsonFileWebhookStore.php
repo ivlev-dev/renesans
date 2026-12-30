@@ -4,51 +4,104 @@ declare(strict_types=1);
 
 namespace Renesans\Webhooks;
 
+use InvalidArgumentException;
 use Renesans\Webhooks\Exception\InvalidWebhookEndpointException;
 use Renesans\Webhooks\Exception\WebhookStoreException;
-use Renesans\Webhooks\Internal\AtomicJsonFile;
+use Renesans\Webhooks\Internal\JournalFile;
+use Renesans\Webhooks\Internal\JournalStore;
 
 final class JsonFileWebhookStore implements WebhookStoreInterface
 {
+    public const int DEFAULT_MAX_ENDPOINTS = 10000;
+
+    public const int DEFAULT_COMPACT_AFTER_OPS = 1000;
+
     private const int VERSION = 1;
 
-    private readonly AtomicJsonFile $file;
+    private readonly JournalStore $log;
 
-    public function __construct(string $path)
-    {
-        $this->file = new AtomicJsonFile($path);
+    private readonly ?int $maxEndpoints;
+
+    public function __construct(
+        string $path,
+        ?int $maxEndpoints = self::DEFAULT_MAX_ENDPOINTS,
+        int $compactAfterOps = self::DEFAULT_COMPACT_AFTER_OPS,
+    ) {
+        if ($maxEndpoints !== null && $maxEndpoints < 1) {
+            throw new InvalidArgumentException('Webhook endpoint store maxEndpoints must be positive');
+        }
+
+        if ($compactAfterOps < 1) {
+            throw new InvalidArgumentException('Webhook endpoint store compaction threshold must be positive');
+        }
+
+        $this->maxEndpoints = $maxEndpoints;
+        $this->log = new JournalStore(
+            new JournalFile($path),
+            'endpoints',
+            self::decodeLegacyEndpoints(...),
+            static function (mixed $value): mixed {
+                if (!$value instanceof WebhookEndpoint) {
+                    throw new WebhookStoreException('Invalid webhook endpoint in store');
+                }
+
+                return $value->toArray(true);
+            },
+            static function (mixed $value): mixed {
+                if (!is_array($value)) {
+                    throw new WebhookStoreException('Invalid webhook endpoint in store');
+                }
+
+                try {
+                    /** @var array<array-key, mixed> $value */
+                    return WebhookEndpoint::fromArray($value);
+                } catch (InvalidWebhookEndpointException $error) {
+                    throw new WebhookStoreException('Invalid webhook endpoint in store: ' . $error->getMessage(), 0, $error);
+                }
+            },
+            $compactAfterOps,
+        );
     }
 
     public function save(WebhookEndpoint $endpoint): void
     {
-        $this->file->update(static function (array $data) use ($endpoint): array {
-            $endpoints = self::decodeEndpoints($data);
-            $endpoints[$endpoint->id] = $endpoint;
+        $maxEndpoints = $this->maxEndpoints;
 
-            return ['data' => self::encodeEndpoints($endpoints), 'result' => null];
+        $this->log->transact(static function (array &$state) use ($endpoint, $maxEndpoints): null {
+            $state[$endpoint->id] = $endpoint;
+
+            if ($maxEndpoints !== null && count($state) > $maxEndpoints) {
+                $ordered = array_values(array_filter(
+                    $state,
+                    static fn (mixed $value): bool => $value instanceof WebhookEndpoint,
+                ));
+                usort($ordered, static function (WebhookEndpoint $a, WebhookEndpoint $b): int {
+                    return [$a->updatedAt, $a->createdAt, $a->id] <=> [$b->updatedAt, $b->createdAt, $b->id];
+                });
+
+                foreach ($ordered as $candidate) {
+                    if (count($state) <= $maxEndpoints) {
+                        break;
+                    }
+
+                    unset($state[$candidate->id]);
+                }
+            }
+
+            return null;
         });
     }
 
     public function find(string $id): ?WebhookEndpoint
     {
-        return self::decodeEndpoints($this->file->read())[$id] ?? null;
+        $endpoint = $this->log->get($id);
+
+        return $endpoint instanceof WebhookEndpoint ? $endpoint : null;
     }
 
     public function delete(string $id): bool
     {
-        $result = $this->file->update(static function (array $data) use ($id): array {
-            $endpoints = self::decodeEndpoints($data);
-
-            if (!isset($endpoints[$id])) {
-                return ['data' => self::encodeEndpoints($endpoints), 'result' => false];
-            }
-
-            unset($endpoints[$id]);
-
-            return ['data' => self::encodeEndpoints($endpoints), 'result' => true];
-        });
-
-        return $result === true;
+        return $this->log->remove($id);
     }
 
     /**
@@ -56,7 +109,14 @@ final class JsonFileWebhookStore implements WebhookStoreInterface
      */
     public function list(): array
     {
-        $endpoints = array_values(self::decodeEndpoints($this->file->read()));
+        $endpoints = [];
+
+        foreach ($this->log->all() as $endpoint) {
+            if ($endpoint instanceof WebhookEndpoint) {
+                $endpoints[] = $endpoint;
+            }
+        }
+
         usort($endpoints, static fn (WebhookEndpoint $a, WebhookEndpoint $b): int => strcmp($a->id, $b->id));
 
         return $endpoints;
@@ -80,16 +140,21 @@ final class JsonFileWebhookStore implements WebhookStoreInterface
         return $matched;
     }
 
+    public function compact(): void
+    {
+        $this->log->compact();
+    }
+
     public function path(): string
     {
-        return $this->file->path();
+        return $this->log->path();
     }
 
     /**
      * @param array<array-key, mixed> $data
      * @return array<string, WebhookEndpoint>
      */
-    private static function decodeEndpoints(array $data): array
+    private static function decodeLegacyEndpoints(array $data): array
     {
         if ($data === []) {
             return [];
@@ -128,22 +193,5 @@ final class JsonFileWebhookStore implements WebhookStoreInterface
         }
 
         return $endpoints;
-    }
-
-    /**
-     * @param array<string, WebhookEndpoint> $endpoints
-     * @return array<string, mixed>
-     */
-    private static function encodeEndpoints(array $endpoints): array
-    {
-        ksort($endpoints, SORT_STRING);
-
-        $list = [];
-
-        foreach ($endpoints as $endpoint) {
-            $list[] = $endpoint->toArray(true);
-        }
-
-        return ['version' => self::VERSION, 'endpoints' => $list];
     }
 }

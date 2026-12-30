@@ -16,6 +16,7 @@ use Renesans\AuthStorage\DatabaseRecoveryCodeStore;
 use Renesans\AuthStorage\DatabaseRememberTokenStore;
 use Renesans\AuthStorage\DatabaseTimeStepStore;
 use Renesans\AuthStorage\DatabaseTwoFactorStore;
+use Renesans\AuthStorage\RateLimit\DatabaseRateLimitStore;
 use Renesans\Auth\ApiTokenStoreInterface;
 use Renesans\Auth\EmailVerificationStoreInterface;
 use Renesans\Auth\PasswordResetStoreInterface;
@@ -39,10 +40,14 @@ final class StorageRegistrar
     public function register(Application $app, Container $container, string $tablePrefix): void
     {
         $container->singleton(RecoveryCodeOptions::class, static function () use ($app): RecoveryCodeOptions {
+            $pepper = $app->env('APP_KEY', '');
+            $pepper = is_string($pepper) && trim($pepper) !== '' ? $pepper : null;
+
             return new RecoveryCodeOptions(
                 count: ConfigHelper::intConfig($app, 'auth.two_factor.recovery_count', 10),
                 length: ConfigHelper::intConfig($app, 'auth.two_factor.recovery_length', 10),
                 segments: ConfigHelper::intConfig($app, 'auth.two_factor.recovery_segments', 2),
+                pepper: $pepper,
             );
         });
 
@@ -55,6 +60,10 @@ final class StorageRegistrar
             }
 
             return new RecoveryCodeManager($hasher, $options);
+        });
+
+        $container->singleton(DatabaseRateLimitStore::class, static function () use ($container, $tablePrefix): DatabaseRateLimitStore {
+            return new DatabaseRateLimitStore(ConfigHelper::connection($container), $tablePrefix);
         });
 
         $container->singleton(DatabaseRememberTokenStore::class, static function () use ($container, $tablePrefix): DatabaseRememberTokenStore {

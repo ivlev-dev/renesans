@@ -138,7 +138,7 @@ final class OptionsAndMetadataTest extends OidcTestCase
         self::assertNull($metadata->introspectionEndpoint);
         self::assertNull($metadata->scopesSupported);
         self::assertSame(['client_secret_basic', 'client_secret_post', 'none'], $metadata->tokenEndpointAuthMethodsSupported);
-        self::assertSame(['S256', 'plain'], $metadata->codeChallengeMethodsSupported);
+        self::assertSame(['S256'], $metadata->codeChallengeMethodsSupported);
         self::assertSame([], $metadata->claimsSupported);
         self::assertTrue($metadata->supportsCodeFlow());
         self::assertTrue($metadata->supportsSigningAlgorithm('RS256'));

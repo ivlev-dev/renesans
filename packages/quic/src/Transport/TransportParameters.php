@@ -156,7 +156,32 @@ final class TransportParameters
         return $bytes;
     }
 
-    public static function decode(string $data): self
+    public static function decode(string $data, ?string $role = null): self
+    {
+        if ($role !== null && $role !== 'client' && $role !== 'server') {
+            throw new InvalidArgumentException('Transport parameters role must be client or server');
+        }
+
+        try {
+            $parameters = self::decodeParameters($data);
+
+            if ($role === 'client' && (
+                $parameters->originalDestinationConnectionId !== null
+                || $parameters->retrySourceConnectionId !== null
+                || $parameters->statelessResetToken !== null
+            )) {
+                throw new QuicException('Client transport parameters contain server-only parameters', 0x08);
+            }
+
+            $parameters->validate();
+
+            return $parameters;
+        } catch (InvalidArgumentException $exception) {
+            throw new QuicException($exception->getMessage(), 0x08);
+        }
+    }
+
+    private static function decodeParameters(string $data): self
     {
         $parameters = clone (self::$blankTemplate ??= new self());
         $offset = 0;
@@ -211,6 +236,9 @@ final class TransportParameters
 
             switch ($id) {
                 case self::ORIGINAL_DESTINATION_CONNECTION_ID:
+                    if ($valueLength > ConnectionId::MAX_LENGTH) {
+                        throw new QuicException('QUIC connection ID exceeds 20 bytes', 0x08);
+                    }
                     $parameters->originalDestinationConnectionId = new ConnectionId(\substr($data, $offset, $valueLength));
                     break;
                 case self::MAX_IDLE_TIMEOUT:
@@ -259,9 +287,15 @@ final class TransportParameters
                     $parameters->activeConnectionIdLimit = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_SOURCE_CONNECTION_ID:
+                    if ($valueLength > ConnectionId::MAX_LENGTH) {
+                        throw new QuicException('QUIC connection ID exceeds 20 bytes', 0x08);
+                    }
                     $parameters->initialSourceConnectionId = new ConnectionId(\substr($data, $offset, $valueLength));
                     break;
                 case self::RETRY_SOURCE_CONNECTION_ID:
+                    if ($valueLength > ConnectionId::MAX_LENGTH) {
+                        throw new QuicException('QUIC connection ID exceeds 20 bytes', 0x08);
+                    }
                     $parameters->retrySourceConnectionId = new ConnectionId(\substr($data, $offset, $valueLength));
                     break;
                 case self::MAX_DATAGRAM_FRAME_SIZE:
@@ -351,17 +385,30 @@ final class TransportParameters
             throw new InvalidArgumentException('Stateless reset token must be 16 bytes');
         }
 
+        if ($this->maxUdpPayloadSize < 1200) {
+            throw new InvalidArgumentException('max_udp_payload_size must be at least 1200');
+        }
+
+        if ($this->activeConnectionIdLimit < 2) {
+            throw new InvalidArgumentException('active_connection_id_limit must be at least 2');
+        }
+
+        if ($this->initialMaxStreamsBidi > 1_152_921_504_606_846_976
+            || $this->initialMaxStreamsUni > 1_152_921_504_606_846_976) {
+            throw new InvalidArgumentException('initial_max_streams must not exceed 2^60');
+        }
+
         if ($this->maxIdleTimeout < 0 || $this->maxIdleTimeout > VarInt::MAX
-            || $this->maxUdpPayloadSize < 0 || $this->maxUdpPayloadSize > VarInt::MAX
+            || $this->maxUdpPayloadSize > VarInt::MAX
             || $this->initialMaxData < 0 || $this->initialMaxData > VarInt::MAX
             || $this->initialMaxStreamDataBidiLocal < 0 || $this->initialMaxStreamDataBidiLocal > VarInt::MAX
             || $this->initialMaxStreamDataBidiRemote < 0 || $this->initialMaxStreamDataBidiRemote > VarInt::MAX
             || $this->initialMaxStreamDataUni < 0 || $this->initialMaxStreamDataUni > VarInt::MAX
-            || $this->initialMaxStreamsBidi < 0 || $this->initialMaxStreamsBidi > VarInt::MAX
-            || $this->initialMaxStreamsUni < 0 || $this->initialMaxStreamsUni > VarInt::MAX
+            || $this->initialMaxStreamsBidi < 0
+            || $this->initialMaxStreamsUni < 0
             || $this->ackDelayExponent < 0 || $this->ackDelayExponent > VarInt::MAX
             || $this->maxAckDelay < 0 || $this->maxAckDelay > VarInt::MAX
-            || $this->activeConnectionIdLimit < 0 || $this->activeConnectionIdLimit > VarInt::MAX
+            || $this->activeConnectionIdLimit > VarInt::MAX
         ) {
             throw new InvalidArgumentException('QUIC transport parameter value is out of range');
         }

@@ -80,6 +80,17 @@ final class AuthSchemaTest extends TestCase
         self::assertStringContainsString('"token_key" VARCHAR(255) NOT NULL', $sqliteSql);
         self::assertStringContainsString('PRIMARY KEY ("storage_key_hash")', $sqliteSql);
         self::assertStringContainsString('"issuer" TEXT NOT NULL', $pgsqlSql);
+        self::assertStringContainsString('"dpop_jkt" VARCHAR(255)', $sqliteSql);
+        self::assertMatchesRegularExpression('/CREATE TABLE IF NOT EXISTS "ast_oauth2_refresh_tokens".*"auth_time" INTEGER/s', $sqliteSql);
+        self::assertMatchesRegularExpression('/CREATE TABLE IF NOT EXISTS "ast_oauth2_refresh_tokens".*"auth_time" BIGINT/s', $pgsqlSql);
+        self::assertMatchesRegularExpression('/CREATE TABLE IF NOT EXISTS `ast_oauth2_refresh_tokens`.*`auth_time` BIGINT/s', $mysqlSql);
+        self::assertStringContainsString('"require_pushed_authorization_requests" SMALLINT', $pgsqlSql);
+        self::assertStringContainsString('`jwks` TEXT', $mysqlSql);
+        self::assertStringContainsString('CREATE UNIQUE INDEX IF NOT EXISTS "ast_auth_password_reset_tokens_user_id_uidx"', $sqliteSql);
+        self::assertStringContainsString('CREATE UNIQUE INDEX IF NOT EXISTS "ast_auth_email_verification_tokens_user_id_uidx"', $pgsqlSql);
+        self::assertStringContainsString('UNIQUE KEY `ast_auth_password_reset_tokens_user_id_uidx` (`user_id`)', $mysqlSql);
+        self::assertStringContainsString('"email" VARCHAR(255)', $sqliteSql);
+        self::assertStringContainsString('"validator_hash" VARCHAR(255)', $pgsqlSql);
 
         $drop = $schema->dropSql('sqlite');
         self::assertCount(count(TableNames::ALL), $drop);
@@ -134,7 +145,8 @@ final class AuthSchemaTest extends TestCase
             self::assertStringNotContainsString(';', $statement);
             self::assertTrue(
                 str_starts_with($statement, 'CREATE TABLE IF NOT EXISTS')
-                || str_starts_with($statement, 'CREATE INDEX IF NOT EXISTS'),
+                || str_starts_with($statement, 'CREATE INDEX IF NOT EXISTS')
+                || str_starts_with($statement, 'CREATE UNIQUE INDEX IF NOT EXISTS'),
             );
         }
 

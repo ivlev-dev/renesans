@@ -155,7 +155,7 @@ final class HttpCompressionCacheIntegrationTest extends TestCase
 
             return new Response(
                 200,
-                ['Content-Type' => 'application/json', 'X-Handler-Calls' => (string) $calls],
+                ['Content-Type' => 'application/json', 'Cache-Control' => 'public, max-age=60', 'X-Handler-Calls' => (string) $calls],
                 $expected,
             );
         });

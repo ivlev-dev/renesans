@@ -1,8 +1,8 @@
 # WebSocket
 
-Пакет: [`renesans/websocket`](../../packages/websocket/README.md). Реализован RFC 6455 поверх
-`HttpServer` из [`renesans/http-server`](../../packages/http-server/README.md) (метапакет
-[`renesans/http`](../../packages/http/README.md); `onUpgrade('websocket', ...)`) и корутин.
+Пакет: [`renesans/websocket`](https://github.com/ivlev-dev/renesans/blob/main/packages/websocket/README.md). Реализован RFC 6455 поверх
+`HttpServer` из [`renesans/http-server`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-server/README.md) (метапакет
+[`renesans/http`](https://github.com/ivlev-dev/renesans/blob/main/packages/http/README.md); `onUpgrade('websocket', ...)`) и корутин.
 
 ## Сервер
 
@@ -85,19 +85,26 @@ Loop::run();
 ## Возможности и ограничения
 
 - фрагментация сообщений, автоматические `Pong` на `Ping` (`autoPong`), close-коды через `CloseCode`;
-- `WebSocketOptions`: `maxFrameBytes` (1 MiB), `maxMessageBytes` (16 MiB), `subprotocols`, `autoPong`;
-- превышение лимита сообщения — закрытие кодом `1009`, ошибки протокола — `1002`/`1007`;
+- `WebSocketOptions`: `maxFrameBytes` (1 MiB), `maxMessageBytes` (16 MiB), `subprotocols`, `autoPong`,
+  `writeTimeout` (`1.0` сек по умолчанию; `null` отключает таймаут записи), `allowedOrigins`
+  (`null` — same-origin scheme+host+port);
+- превышение лимита сообщения — закрытие кодом `1009`, ошибки/таймаут записи закрывают соединение
+  (`writeTimeout`), ошибки протокола — `1002`/`1007`;
 - исключения: `ConnectionClosedException`, `HandshakeException`, `ProtocolException`,
   `MessageTooBigException`, `TimeoutException`.
 
-См. также [`packages/websocket/README.md`](../../packages/websocket/README.md).
+См. также [`packages/websocket/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/websocket/README.md).
 
 ## Безопасность, TLS и upgrade через middleware
 
-- `WebSocketOptions`: `allowedOrigins` (по умолчанию `null` — same-origin с `Host`; можно задать
-  точный allowlist). `WebSocketServer` проверяет `Origin` **до** `101`: cross-origin, `null`,
-  malformed и несколько `Origin` отклоняются `403`. `onHandshake(callable(ServerRequestInterface): ?ResponseInterface)`
-  позволяет вернуть `401`/`403` и отклонить handshake до `101`.
+- `WebSocketOptions`: `allowedOrigins` (по умолчанию `null` — same-origin с проверкой **схемы**
+  (`http`/`https`), `Host` и порта; можно задать точный allowlist `http`/`https`-origin'ов).
+  `WebSocketServer` проверяет `Origin` **до** `101`: cross-origin, `null`, malformed, несовпадение
+  схемы и несколько `Origin` отклоняются `403`. **BC/прокси:** за TLS-терминирующим прокси
+  входящее соединение может быть plaintext `ws://`, а браузер присылает `Origin: https://...` —
+  same-origin проверка не совпадёт по схеме; задайте явный `allowedOrigins` (или завершайте TLS на
+  самом сервере). `onHandshake(callable(ServerRequestInterface): ?ResponseInterface)` позволяет
+  вернуть `401`/`403` и отклонить handshake до `101`.
 - Handshake проходит через глобальные PSR-15 middleware `HttpServer::use()`: `AuthMiddleware`,
   `SessionMiddleware`, `RateLimitMiddleware` (лимит расходуется до `101`), security headers,
   request-id, tracing. Отказ middleware — ответ `401/403/429`, `101` не отправляется. Per-route

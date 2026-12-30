@@ -338,13 +338,14 @@ PSR-15 middleware performing runtime request validation against an OpenAPI 3.1 d
 - `public readonly ?string $compiledCacheDirectory`
 - `public readonly array $ignoreMethods`
 - `public readonly array $ignorePaths`
+- `public readonly bool $allowUndocumentedRoutes`
 - `public readonly bool $validateResponse`
 - `public readonly int $statusCode`
 - `public readonly string $mode`
 
 **Methods**
 
-- `public function __construct(string $mode = self::MODE_ENFORCE, bool $validateResponse = false, array $ignorePaths = [], array $ignoreMethods = [], int $statusCode = 400, ?callable $failureHandler = null, ?string $compiledCacheDirectory = null)`
+- `public function __construct(string $mode = self::MODE_ENFORCE, bool $validateResponse = false, array $ignorePaths = [], array $ignoreMethods = [], int $statusCode = 400, ?callable $failureHandler = null, ?string $compiledCacheDirectory = null, bool $allowUndocumentedRoutes = false)`
 - `public static function fromArray(array $options): Renesans\OpenApi\OpenApiValidationOptions`
 
 ## `Renesans\OpenApi\OpenApiValidator`
@@ -492,15 +493,17 @@ Minimal JSON Schema / OpenAPI 3.1 schema validator used at runtime. Supports loc
 - `public readonly ?string $operationId`
 - `public readonly ?string $pathTemplate`
 - `public readonly array $errors`
+- `public readonly array $warnings`
 - `public readonly bool $matched`
 - `public readonly int $status`
 
 **Methods**
 
-- `public function __construct(bool $matched, ?string $operationId, ?string $pathTemplate, ?string $method, int $status, array $errors)`
+- `public function __construct(bool $matched, ?string $operationId, ?string $pathTemplate, ?string $method, int $status, array $errors, array $warnings = [])`
 - `public function errors(): array`
 - `public function errorsByField(): array`
 - `public function isValid(): bool`
+- `public function warnings(): array`
 
 ## `Renesans\OpenApi\Validation\ValidationError`
 
@@ -518,6 +521,7 @@ A single runtime validation error with both a JSON Pointer into the request/resp
 - `public const string LOCATION_PATH = 'path'`
 - `public const string LOCATION_QUERY = 'query'`
 - `public const string LOCATION_RESPONSE = 'response'`
+- `public const string LOCATION_ROUTE = 'route'`
 
 **Properties**
 

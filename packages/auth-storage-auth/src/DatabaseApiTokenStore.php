@@ -22,7 +22,12 @@ final class DatabaseApiTokenStore extends AbstractDatabaseStore implements ApiTo
         ConnectionInterface $connection,
         string $tablePrefix = '',
         ?Closure $clock = null,
+        private readonly int $touchIntervalSeconds = 60,
     ) {
+        if ($this->touchIntervalSeconds < 0) {
+            throw new InvalidArgumentException('API token touch interval must not be negative.');
+        }
+
         parent::__construct($connection, $tablePrefix, $clock);
     }
 
@@ -259,32 +264,29 @@ final class DatabaseApiTokenStore extends AbstractDatabaseStore implements ApiTo
 
     public function touchLastUsed(string $id, int $lastUsedAt): void
     {
+        if ($lastUsedAt < 0) {
+            throw new InvalidArgumentException('API token last used timestamp must not be negative.');
+        }
+
+        if ($id === '' || str_contains($id, "\0")) {
+            return;
+        }
+
         $table = $this->table(TableNames::API_TOKENS);
+        $threshold = $lastUsedAt - $this->touchIntervalSeconds;
 
-        $this->run(function () use ($table, $id, $lastUsedAt): void {
-            $row = $this->connection->query(
-                'SELECT * FROM ' . $table . ' WHERE ' . $this->column('id') . ' = ?',
-                [$id],
-            )->first();
-
-            if ($row === null) {
-                return;
-            }
-
-            $token = $this->decode($row);
-
-            if ($token === null || $token->isExpired($this->now())) {
-                $this->deleteRow(TableNames::API_TOKENS, 'id', $id);
-
-                return;
-            }
-
-            $token->withLastUsedAt($lastUsedAt);
-            $this->connection->execute(
-                'UPDATE ' . $table . ' SET ' . $this->column('last_used_at') . ' = ?'
-                . ' WHERE ' . $this->column('id') . ' = ?',
-                [$lastUsedAt, $id],
+        $this->run(function () use ($table, $id, $lastUsedAt, $threshold): void {
+            $sql = $this->cachedSql(
+                'touch_api_token_last_used',
+                fn (): string => 'UPDATE ' . $table . ' SET ' . $this->column('last_used_at') . ' = ?'
+                    . ' WHERE ' . $this->column('id') . ' = ?'
+                    . ' AND (' . $this->column('last_used_at') . ' IS NULL OR '
+                    . $this->column('last_used_at') . ' <= ?)'
+                    . ' AND (' . $this->column('expires_at') . ' IS NULL OR '
+                    . $this->column('expires_at') . ' > ?)',
             );
+
+            $this->connection->execute($sql, [$lastUsedAt, $id, $threshold, $this->now()]);
         }, 'Failed to update API token last used timestamp', AuthException::class);
     }
 

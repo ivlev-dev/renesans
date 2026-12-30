@@ -89,7 +89,7 @@ final readonly class ApiToken
 
     public function restrictsPermissions(): bool
     {
-        return $this->permissions !== [] && !in_array('*', $this->permissions, true);
+        return !in_array('*', $this->permissions, true);
     }
 
     public function withLastUsedAt(int $lastUsedAt): self

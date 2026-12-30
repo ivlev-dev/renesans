@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
-$level = $env?->get('LOG_LEVEL', 'debug') ?? 'debug';
+$appEnv = $env?->get('APP_ENV', 'production') ?? 'production';
+$defaultLevel = $appEnv === 'production' ? 'info' : 'debug';
+$level = $env?->get('LOG_LEVEL', $defaultLevel) ?? $defaultLevel;
 
 return [
     'channel' => $env?->get('LOG_CHANNEL', 'app') ?? 'app',

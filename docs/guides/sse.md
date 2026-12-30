@@ -1,9 +1,9 @@
 # Server-Sent Events (SSE)
 
-Пакет: [`renesans/http-core`](../../packages/http-core/README.md) (устанавливается метапакетом
-[`renesans/http`](../../packages/http/README.md)). Пространство имён: `Renesans\Http\Sse`.
+Пакет: [`renesans/http-core`](https://github.com/ivlev-dev/renesans/blob/main/packages/http-core/README.md) (устанавливается метапакетом
+[`renesans/http`](https://github.com/ivlev-dev/renesans/blob/main/packages/http/README.md)). Пространство имён: `Renesans\Http\Sse`.
 
-SSE-ответ строится поверх потокового тела [`StreamingBody`](../../packages/http/README.md#streamingbody):
+SSE-ответ строится поверх потокового тела [`StreamingBody`](https://github.com/ivlev-dev/renesans/blob/main/packages/http/README.md#streamingbody):
 сервер отдаёт `text/event-stream` чанками по мере генерации событий, не буферизуя весь ответ.
 Работает в HTTP/1.1 (`Transfer-Encoding: chunked`) и в HTTP/2 (`DATA`-фреймы) с backpressure
 транспорта. HTTP-сжатие к `text/event-stream` намеренно не применяется: `ResponseCompressor`
@@ -97,7 +97,7 @@ SseEvent::comment('keep-alive');                            // только ко
 - Автоматического heartbeat/хранения истории событий нет: периодические `SseEvent::comment()`
   и буфер последних `id` добавляет приложение.
 - WebTransport/HTTP-3 и WebTransport over HTTP/2 реализованы в
-  [`renesans/quic`](../../packages/quic/README.md) (draft-17 и draft-16 с capsules на одном
+  [`renesans/quic`](https://github.com/ivlev-dev/renesans/blob/main/packages/quic/README.md) (draft-17 и draft-16 с capsules на одном
   extended CONNECT stream). Прикладной HTTP-сервер по-прежнему поддерживает TCP/TLS с
   HTTP/1.1 и HTTP/2; WebTransport over HTTP/2 подключается к `HttpServer` явным хуком
   `HttpServer::onWebTransport(callable $handler)`, который получает `Connection` и буфер

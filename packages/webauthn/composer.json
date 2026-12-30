@@ -8,6 +8,11 @@
         "ext-openssl": "*",
         "ext-sodium": "*"
     },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\WebAuthn\\": "src/"

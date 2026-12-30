@@ -332,4 +332,23 @@ final class ClientIntegrationTest extends RedisTestCase
         self::assertSame(0, $client->getPool()->stats()['created']);
         self::assertTrue($this->runInCoroutine(static fn (): bool => $client->ping()));
     }
+
+    #[Test]
+    public function supportsFractionalZaddPairsAndMemberScores(): void
+    {
+        $client = $this->createClient();
+        $zset = $this->key('zset-fractional');
+
+        $result = $this->runInCoroutine(function () use ($client, $zset): array {
+            $pairs = $client->zaddPairs($zset, [[1.5, 'one'], [0.25, 'two']]);
+            $members = $client->zaddMembers($zset, ['three' => 2.75]);
+            $ranges = $client->zrange($zset, 0, -1, true);
+
+            return ['pairs' => $pairs, 'members' => $members, 'ranges' => $ranges];
+        });
+
+        self::assertSame(2, $result['pairs']);
+        self::assertSame(1, $result['members']);
+        self::assertEqualsWithDelta(['two' => 0.25, 'one' => 1.5, 'three' => 2.75], $result['ranges'], 0.0001);
+    }
 }

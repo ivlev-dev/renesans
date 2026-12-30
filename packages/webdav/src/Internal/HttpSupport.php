@@ -121,17 +121,48 @@ final class HttpSupport
             throw new BadRequestException('Invalid Destination header');
         }
 
-        if (isset($parts['host'])) {
-            $requestHost = $request->getUri()->getHost();
+        if (isset($parts['scheme']) || isset($parts['host'])) {
+            $destinationScheme = \strtolower((string) ($parts['scheme'] ?? ''));
+            $requestScheme = \strtolower($request->getUri()->getScheme());
+            $destinationHost = \strtolower(\trim((string) ($parts['host'] ?? ''), '[]'));
+            $requestHost = \strtolower(\trim($request->getUri()->getHost(), '[]'));
+            $requestPort = $request->getUri()->getPort();
 
-            if ($requestHost !== '' && \strcasecmp($parts['host'], $requestHost) !== 0) {
+            if ($requestHost === '') {
+                $hostHeader = \trim($request->getHeaderLine('Host'));
+
+                if ($hostHeader === '') {
+                    throw new DavException('Destination is on another server', 502);
+                }
+
+                $parsedHost = \parse_url('//' . $hostHeader);
+
+                if ($parsedHost === false || !isset($parsedHost['host'])) {
+                    throw new DavException('Destination is on another server', 502);
+                }
+
+                $requestHost = \strtolower(\trim($parsedHost['host'], '[]'));
+
+                if ($requestPort === null && isset($parsedHost['port'])) {
+                    $requestPort = $parsedHost['port'];
+                }
+            }
+
+            if (
+                ($destinationScheme !== 'http' && $destinationScheme !== 'https')
+                || $destinationHost === ''
+                || $requestHost === ''
+                || $destinationHost !== $requestHost
+                || ($requestScheme !== '' && $requestScheme !== $destinationScheme)
+            ) {
                 throw new DavException('Destination is on another server', 502);
             }
 
-            $requestPort = $request->getUri()->getPort();
-            $destinationPort = $parts['port'] ?? null;
+            $destinationPort = isset($parts['port']) ? (int) $parts['port'] : ($destinationScheme === 'https' ? 443 : 80);
+            $effectiveRequestScheme = $requestScheme !== '' ? $requestScheme : $destinationScheme;
+            $requestEffectivePort = $requestPort ?? ($effectiveRequestScheme === 'https' ? 443 : 80);
 
-            if ($requestPort !== null && $destinationPort !== null && $requestPort !== $destinationPort) {
+            if ($destinationPort !== (int) $requestEffectivePort) {
                 throw new DavException('Destination is on another server', 502);
             }
         }

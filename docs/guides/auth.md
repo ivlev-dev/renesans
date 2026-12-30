@@ -1,14 +1,14 @@
 # Аутентификация, авторизация, API-токены и rate limiting
 
-Пакеты: [`renesans/password`](../../packages/password/README.md),
-[`renesans/jwt`](../../packages/jwt/README.md),
-[`renesans/auth`](../../packages/auth/README.md),
-[`renesans/auth-contracts`](../../packages/auth-contracts/README.md),
-[`renesans/auth-rbac`](../../packages/auth-rbac/README.md),
-[`renesans/auth-audit`](../../packages/auth-audit/README.md),
-[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
-[`renesans/rate-limit`](../../packages/rate-limit/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро схемы) и SQL-адаптеры
+Пакеты: [`renesans/password`](https://github.com/ivlev-dev/renesans/blob/main/packages/password/README.md),
+[`renesans/jwt`](https://github.com/ivlev-dev/renesans/blob/main/packages/jwt/README.md),
+[`renesans/auth`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth/README.md),
+[`renesans/auth-contracts`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-contracts/README.md),
+[`renesans/auth-rbac`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-rbac/README.md),
+[`renesans/auth-audit`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-audit/README.md),
+[`renesans/auth-passkeys`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-passkeys/README.md),
+[`renesans/rate-limit`](https://github.com/ivlev-dev/renesans/blob/main/packages/rate-limit/README.md),
+[`renesans/auth-storage`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md) (ядро схемы) и SQL-адаптеры
 `renesans/auth-storage-*`. `renesans/auth` подключает `auth-contracts` и `auth-rbac` транзитивно;
 контракты (`UserInterface`, `AuthException`, `AuthorizationException`) живут в
 `Renesans\Auth\Contracts\*`, `Gate`/RBAC — в `Renesans\Auth\Rbac\*` (BC-алиасы старых FQCN
@@ -53,7 +53,12 @@ $legacy = new PasswordHasher(new PasswordHasherOptions(
 Argon2i/bcrypt legacy, `verifyAndRehash()`, `info()`, `verifyDummy()` (защита от timing-атак).
 `PasswordAlgorithm::isAvailable()` проверяет алгоритм в текущей сборке PHP (тесты Argon2i
 пропускаются, если он недоступен), `PasswordAlgorithm::default()` — `Argon2id`.
-`PasswordPolicy::bcryptCompatible()` ограничивает пароль 72 байтами.
+Для bcrypt `PasswordHasher::hash()` бросает `PasswordException` на пароль длиннее 72 байт
+(в PHP 8.6 `password_hash` больше не усекает длинные пароли молча); политика подбирается под
+hasher: `PasswordPolicy::forHasher($hasher)` / `fromHasherOptions($options)` (для bcrypt —
+`maxBytes: 72`), `PasswordPolicy::bcryptCompatible()` — явный вариант с лимитом 72 байта,
+`PasswordPolicy::defaults()` — без байтового лимита (Argon2id). `PasswordResetManager` по умолчанию
+использует `PasswordPolicy::forHasher($hasher)`; прежнюю политику можно передать явно.
 
 ## Пользователи, guards и AuthManager
 
@@ -178,8 +183,14 @@ $gate->authorize($user, 'posts.update', 'post-1');
 (`Renesans\Auth\Contracts\*` с BC-алиасами). `AuthContext` доступен в атрибуте запроса
 `AuthContext::class` и предоставляет `user()`, `id()`, `guard()`, `viaRemember()`, `hasRole()`,
 `hasPermission()`, `can()`, `cannot()`, `authorize()`.
+Ability callback и политика авторитетны: `Gate::allows()` сначала проверяет ограничения API-токена,
+затем вызывает callback/политику, и только при их отсутствии — `allowsPermission()` (permissions
+пользователя/RBAC больше не короткозамыкают callback/политику). Для API-токена `AuthContext::hasRole($role)`
+требует permission `role:<role>` или `*`; `hasPermission()` и `can()` пересекают permissions токена.
 `RequireAuthMiddleware` возвращает `401`, `RequireRoleMiddleware` и `RequireAbilityMiddleware` — `401`
 для гостя и `403` при нехватке прав; можно передать кастомные ответы/callback.
+`SessionGuard::login()`/`logout()` автоматически ротируют сессию и CSRF-токен (см.
+[Сессии, cookies и CSRF](sessions-cookies-csrf.md)).
 
 ## Remember-me
 
@@ -207,7 +218,10 @@ tombstone'ом (`auth_remember_token_consumed` в SQL, consumed-ключ в Redi
 истечении/неизвестном пользователе также возвращается удаляющая cookie, при неверном валидаторе
 токен не удаляется (защита от DoS). Для production есть `RedisRememberTokenStore` и
 `DatabaseRememberTokenStore` (из `renesans/auth-storage-auth`). Для существующих SQL-баз
-перезапустите миграцию/`AuthSchema`, чтобы создать таблицу `auth_remember_token_consumed`.
+выполните идемпотентный `AuthSchema::upgrade($connection)`: он создаст
+`auth_remember_token_consumed`, новые колонки (`dpop_jkt`, `jwks`, `require_pushed_authorization_requests`,
+`email`, `validator_hash`) и индексы/unique-индексы; дубли `user_id` по умолчанию сохраняются с
+предупреждением (явная дедупликация — `deduplicateUniqueIndexes: true`).
 
 ## API-токены (Personal Access Tokens)
 
@@ -250,9 +264,12 @@ $revoked = $apiTokens->revoke($issued->token->id);
 Формат plain-токена: `<prefix><selector>.<secret>`, в хранилище — selector и `sha256(plain)`.
 Принимается из `Authorization: Bearer rnsp_...` или `X-API-Key: rnsp_...`. Контекст получает
 `guard = 'api'`, а `can()`/`RequireAbilityMiddleware` учитывают пересечение permissions токена и
-прав пользователя. Реализации хранилищ: `InMemoryApiTokenStore`, `RedisApiTokenStore`,
-`DatabaseApiTokenStore` (из `renesans/auth-storage-auth`, namespace
-`Renesans\AuthStorage\Auth`; старые FQCN доступны как BC-алиасы).
+прав пользователя/callback/политик; `hasRole()` для токена требует `role:<role>` или `*`.
+`ApiTokenOptions::$defaultTtl` по умолчанию 30 дней (`2592000`), явный `null` — бессрочные токены
+(ранее дефолтом был `null`); пустой список permissions запрещает все abilities. Реализации
+хранилищ: `InMemoryApiTokenStore`, `RedisApiTokenStore`, `DatabaseApiTokenStore` (из
+`renesans/auth-storage-auth`, namespace `Renesans\AuthStorage\Auth`; старые FQCN доступны как
+BC-алиасы).
 
 ## Password reset и подтверждение email
 
@@ -293,6 +310,16 @@ $verifiedUser = $emailVerification->verify($plainTokenFromLink);
 пишется аудит `failure`, для известного — удаляется детерминированный несовпадающий probe-hash
 (реальный токен остаётся) и пишется аудит `success`; результат возвращается той же формы, поэтому
 по ответу и времени нельзя определить существование аккаунта (anti-enumeration).
+
+`EmailVerificationManager::request(string $userId, ?string $email = null)` сохраняет нормализованный
+email в токене (или берёт его у `GenericUser`), а `verify(string $plainToken, ?string $expectedEmail = null)`
+при наличии сохранённого email сверяет его case-insensitive с `$expectedEmail`/email пользователя;
+при смене email возвращает `null` и пишет аудит `email_mismatch`. Legacy-токены с `email = null`
+после `AuthSchema::upgrade()` читаются без проверки email; до миграции колонки чтение fail-closed.
+`PasswordResetManager` принимает опциональные `$revokers`/`addRevoker(callable)` — callbacks
+`(string $userId): void`, вызываемые после успешной смены пароля (отзыв сессий/токенов); по
+умолчанию их нет. Политика по умолчанию — `PasswordPolicy::forHasher($hasher)` (bcrypt → 72 байта);
+`PasswordHasher::hash()` для bcrypt бросает `PasswordException` на пароль >72 байт.
 
 ## Rate limiting
 
@@ -379,8 +406,9 @@ BC-алиас `Renesans\Auth\PasskeyLoginService`) проверяет challenge,
 Активный и pending TOTP-секреты шифруются at rest callbacks
 `encrypt`/`decrypt` с AAD `userId + field`; без callbacks хранилища fail-closed (`TwoFactorException`),
 старые base64-секреты не читаются (нужен re-enrollment). В `skeleton` callbacks построены на
-`Encrypter` из `APP_KEY` (≥32 символа; без ключа 2FA fail-closed). После успешного входа/2FA/passkeys ротируйте сессию и CSRF-токен
-(`CsrfMiddleware::rotate()`), см. [Сессии, cookies и CSRF](sessions-cookies-csrf.md).
+`Encrypter` из `APP_KEY` (≥32 символа; без ключа 2FA fail-closed). `SessionGuard::login()`/`logout()`
+ротируют сессию и CSRF-токен автоматически; для custom 2FA/passkeys flow без `SessionGuard::login()`
+ротируйте явно (`CsrfMiddleware::rotate()`), см. [Сессии, cookies и CSRF](sessions-cookies-csrf.md).
 
 ## Security-заголовки, доверенные прокси и fuzz-тесты
 
@@ -423,7 +451,7 @@ $headers = new SecurityHeadersMiddleware(new SecurityHeadersOptions(
 `CborDecoder`/`CoseKey`, base64url, `ForwardedHeader`, CSP/PermissionsPolicy, заголовки
 `ServerRequest`) и проверки отсутствия warnings/неожиданных исключений; `renesans/oauth2-server`
 дополняет их `FuzzSecurityTest` для form/query, PKCE, JWT/JWKS, DPoP/JAR и AuthorizationEndpoint.
-Подробнее — в [`packages/security/README.md`](../../packages/security/README.md).
+Подробнее — в [`packages/security/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/security/README.md).
 
 ## Хранилища для production
 
@@ -438,11 +466,11 @@ fail-closed), `auth-storage-webauthn`. Redis-варианты из `auth`, `sess
 `oauth2-server`, `oauth2-client`, `oidc`, `webauthn` и `two-factor` взаимозаменяемы с
 SQL/in-memory (device/PAR/DPoP replay-хранилища доступны в Redis и in-memory вариантах); при
 нескольких воркерах используйте общие Redis/SQL-хранилища. Подробнее — в
-[`packages/auth-storage/README.md`](../../packages/auth-storage/README.md).
+[`packages/auth-storage/README.md`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-storage/README.md).
 
 ## Skeleton: готовый auth API
 
-В [`skeleton/`](../../skeleton/README.md) собран рабочий JSON API на SQLite (`users` +
+В [`skeleton/`](https://github.com/ivlev-dev/renesans/blob/main/skeleton/README.md) собран рабочий JSON API на SQLite (`users` +
 таблицы схемы `renesans/auth-storage` с префиксом `app_`) с middleware
 `RequestId -> SecurityHeaders -> Session -> RateLimit -> Auth -> Csrf`:
 
@@ -506,11 +534,13 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 - Интеграция: `new Gate($registry)`/`$gate->useAccessControl($registry)`,
   `AuthManager(..., accessControl: $registry)`; `AuthContext::hasRole()/hasPermission()`
   делегируют в `Gate`, middleware `RequireRoleMiddleware`/`RequireAbilityMiddleware` работают
-  автоматически. Пустые permissions API-токена по-прежнему означают deny-all.
+  автоматически. Пустые permissions API-токена по-прежнему означают deny-all; `hasRole()` для
+  API-токена требует `role:<role>` или `*`; callback/политика авторитетны, `allowsPermission()`
+  используется только как fallback.
 
 ## Audit log
 
-Пакет [`renesans/auth-audit`](../../packages/auth-audit/README.md), namespace
+Пакет [`renesans/auth-audit`](https://github.com/ivlev-dev/renesans/blob/main/packages/auth-audit/README.md), namespace
 `Renesans\Auth\Audit` (перенесён из `renesans/auth` без изменения namespace).
 
 - `AuditEvent`, `AuditAction`, `AuditOutcome`, `AuditTrail`, `AuditQuery`,

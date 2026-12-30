@@ -64,16 +64,18 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly string $collection`
 - `public readonly string $entityClass`
 - `public readonly string $idProperty`
+- `public readonly string $idType`
 
 **Methods**
 
-- `public function __construct(string $entityClass, string $collection, string $idProperty, array $fieldMap = [], array $referenceMap = [], array $properties = [], bool $idIsString = false, array $propertyDeclaringClass = [])`
+- `public function __construct(string $entityClass, string $collection, string $idProperty, array $fieldMap = [], array $referenceMap = [], array $properties = [], bool $idIsString = false, array $propertyDeclaringClass = [], string $idType = 'object_id')`
 - `public function getCollection(): string`
 - `public function getEntityClass(): string`
 - `public function getFieldMap(): array`
 - `public function getFieldName(string $property): string`
 - `public function getIdIsString(): bool`
 - `public function getIdProperty(): string`
+- `public function getIdType(): string`
 - `public function getProperties(): array`
 - `public function getPropertyDeclaringClass(string $property): string`
 - `public function getReference(string $property): ?Renesans\MongoDb\Odm\ReferenceMetadata`
@@ -133,6 +135,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function clearCache(): void`
 - `public function getMetadata(string $class): Renesans\MongoDb\Odm\ClassMetadata`
 
 ## `Renesans\MongoDb\Odm\ReferenceMetadata`

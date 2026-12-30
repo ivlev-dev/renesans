@@ -13,6 +13,7 @@ final readonly class EmailVerificationToken
         public string $tokenHash,
         public int $expiresAt,
         public int $createdAt = 0,
+        public ?string $email = null,
     ) {
         if ($userId === '' || str_contains($userId, "\0")) {
             throw new InvalidArgumentException('Email verification user id must be a non-empty string without null bytes.');
@@ -24,6 +25,10 @@ final readonly class EmailVerificationToken
 
         if ($expiresAt < 0 || $createdAt < 0) {
             throw new InvalidArgumentException('Email verification token timestamps must not be negative.');
+        }
+
+        if ($email !== null && ($email === '' || preg_match('/[\x00-\x1F\x7F]/', $email) === 1)) {
+            throw new InvalidArgumentException('Email verification email must be a non-empty string without control characters.');
         }
     }
 

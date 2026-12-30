@@ -95,7 +95,7 @@ namespace {
             $p99 = $sorted[$index];
         }
 
-        $record = [
+        $record = \Renesans\Benchmarks\BenchmarkRunner::adapterRecord([
             'benchmark' => $benchmark,
             'package' => $package,
             'ops' => $ops,
@@ -105,7 +105,7 @@ namespace {
             'rtt_p99_ms' => $p99,
             'memory_peak_bytes' => memory_get_peak_usage(true),
             'notes' => $notes,
-        ];
+        ], !empty($GLOBALS['benchQuick']) ? 'quick' : 'full', $latenciesMs ?? []);
 
         fwrite(STDOUT, json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
     }
@@ -511,7 +511,11 @@ namespace {
 
         $manager->clear();
         $id = $ids[0];
-        $manager->find(BenchUser::class, $id);
+        $identityKeep = $manager->find(BenchUser::class, $id);
+
+        if (!$identityKeep instanceof BenchUser) {
+            emitSkipped('odm_find_id_identity_map', PACKAGE_ODM, 'document was not found for identity map benchmark');
+        }
 
         $ops = $quick ? 300 : 3000;
         $latencies = [];
@@ -662,6 +666,7 @@ namespace {
     }
 
     $quick = in_array('--quick', $argv, true);
+    $GLOBALS['benchQuick'] = $quick;
     $loop = new EventLoop();
     Loop::set($loop);
     $result = null;

@@ -220,6 +220,179 @@ final class RuntimeReloadTest extends RuntimeTestCase
         }
     }
 
+
+    #[Test]
+    public function commandWorkerIsNotReadyBeforeExecAndSlowReadinessKeepsOldWorker(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $pids = $dir . '/pids.log';
+        $command = \json_encode([\PHP_BINARY, $this->fixture('slow_worker.php'), $pids, '0.45']);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_GRACEFUL' => '0.3',
+            'RUNTIME_STARTUP_TIMEOUT' => '2.0',
+            'RUNTIME_MAX_RELOAD_ATTEMPTS' => '5',
+        ]);
+
+        try {
+            $this->waitUntil(fn (): bool => $this->logContains($log, 'worker ready'), 3.0, 'Initial command worker did not become ready');
+            $this->assertCount(1, $this->readLines($pids));
+            $oldPid = (int) $this->readLines($pids)[0];
+            \posix_kill($spawn['pid'], \SIGHUP);
+
+            \usleep(250000);
+            $this->assertTrue($this->processAlive($oldPid));
+            $this->assertSame(1, $this->countLogEntries($log, 'worker ready'));
+            $this->waitUntil(fn (): bool => $this->logContains($log, 'reload complete'), 5.0, 'Slow reload did not complete');
+            $this->assertNotSame($oldPid, (int) ($this->readLines($pids)[1] ?? 0));
+            $this->waitUntil(fn (): bool => !$this->processAlive($oldPid), 2.0, 'Old slow worker survived reload');
+
+            $entries = $this->readLog($log);
+            $newReadyIndex = null;
+            $stopOldIndex = null;
+
+            foreach ($entries as $index => $entry) {
+                if ($entry['message'] === 'worker ready' && ($entry['context']['generation'] ?? 0) === 2) {
+                    $newReadyIndex = $index;
+                }
+
+                if ($entry['message'] === 'stopping retiring worker') {
+                    $stopOldIndex = $index;
+                }
+            }
+
+            $this->assertNotNull($newReadyIndex);
+            $this->assertNotNull($stopOldIndex);
+            $this->assertLessThan($stopOldIndex, $newReadyIndex);
+
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+            foreach ($this->readLines($pids) as $pid) {
+                if ($this->processAlive((int) $pid)) {
+                    @\posix_kill((int) $pid, \SIGKILL);
+                }
+            }
+        }
+    }
+
+    #[Test]
+    public function reloadKeepsOldWorkerWhileNewCommandHangsAtStartup(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $address = '127.0.0.1:' . $this->freePort();
+        $command = \json_encode([\PHP_BINARY, $this->fixture('slow_reload_http_worker.php'), $address]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_GRACEFUL' => '0.3',
+            'RUNTIME_STARTUP_TIMEOUT' => '0.25',
+            'RUNTIME_RELOAD_TIMEOUT' => '0.6',
+            'RUNTIME_RESTART_BACKOFF' => '0.02',
+            'RUNTIME_MAX_RELOAD_ATTEMPTS' => '5',
+        ]);
+
+        try {
+            $this->waitForHttp($address);
+            $oldPid = $this->readWorkerPid($address);
+            \posix_kill($spawn['pid'], \SIGHUP);
+            $this->waitUntil(fn (): bool => $this->logContains($log, 'reload timed out'), 3.0, 'Hanging reload was not aborted by timeout');
+            $this->assertTrue($this->processAlive($oldPid));
+            $response = $this->httpGet($address, '/old');
+            $this->assertSame(200, $response['status']);
+            $decoded = \json_decode($response['body'], true);
+            $this->assertIsArray($decoded);
+            $this->assertSame($oldPid, (int) ($decoded['pid'] ?? 0));
+            $this->assertTrue($this->logContains($log, 'worker startup timed out, killed'));
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function commandWorkerPortConflictStopsOldWorkerAndRetries(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $address = '127.0.0.1:' . $this->freePort();
+        $command = \json_encode([\PHP_BINARY, $this->fixture('no_reuseport_http_worker.php'), $address]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_GRACEFUL' => '0.3',
+            'RUNTIME_RESTART_BACKOFF' => '0.02',
+            'RUNTIME_STARTUP_TIMEOUT' => '4.0',
+            'RUNTIME_MAX_RELOAD_ATTEMPTS' => '5',
+        ]);
+
+        try {
+            $this->waitForHttp($address);
+            $oldPid = $this->readWorkerPid($address);
+            \posix_kill($spawn['pid'], \SIGHUP);
+            $this->waitUntil(fn (): bool => $this->logContains($log, 'reload complete'), 5.0, 'Command reload did not recover from port conflict');
+            $newPid = $this->readWorkerPid($address);
+            $this->assertNotSame($oldPid, $newPid);
+            $this->waitUntil(fn (): bool => !$this->processAlive($oldPid), 2.0, 'Old worker survived port conflict reload');
+            $this->assertSame(200, $this->httpGet($address, '/new')['status']);
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function reloadAttemptsAreTrackedPerSlot(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $address = '127.0.0.1:' . $this->freePort();
+        $spawn = $this->spawnRuntime('http-factory-slot-reload-crash', $log, $address, [], [
+            'RUNTIME_WORKERS' => '2',
+            'RUNTIME_GRACEFUL' => '0.3',
+            'RUNTIME_RESTART_BACKOFF' => '0.02',
+            'RUNTIME_RELOAD_TIMEOUT' => '5.0',
+            'RUNTIME_MAX_RELOAD_ATTEMPTS' => '1',
+        ]);
+
+        try {
+            $this->waitForHttp($address);
+            $this->waitUntil(fn (): bool => $this->countLogEntries($log, 'worker ready') >= 2, 3.0);
+            $oldPids = [];
+
+            foreach ($this->readLog($log) as $entry) {
+                if ($entry['message'] === 'worker ready' && ($entry['context']['generation'] ?? 0) === 1) {
+                    $oldPids[] = (int) $entry['context']['pid'];
+                }
+            }
+
+            $this->assertCount(2, $oldPids);
+            \posix_kill($spawn['pid'], \SIGHUP);
+            $this->waitUntil(fn (): bool => $this->logContains($log, 'reload complete'), 5.0, 'Partial slot reload did not complete');
+            $this->assertTrue($this->logContains($log, 'reload slot failed after maximum attempts'));
+            $aliveOld = 0;
+
+            foreach ($oldPids as $pid) {
+                if ($this->processAlive($pid)) {
+                    $aliveOld++;
+                }
+            }
+
+            $this->assertSame(1, $aliveOld);
+            $this->assertSame(200, $this->httpGet($address, '/alive')['status']);
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
     /**
      * @return list<int>
      */

@@ -38,6 +38,13 @@ final class JwtManager
 
     private ?string $cachedHeaderSegment = null;
 
+    private ?string $cachedPayloadSegment = null;
+
+    /**
+     * @var array<string, mixed>|null
+     */
+    private ?array $cachedClaims = null;
+
     public function __construct(
         KeyInterface|KeyResolverInterface $keys,
         private readonly JwtOptions $options = new JwtOptions(),
@@ -49,7 +56,7 @@ final class JwtManager
     /**
      * @param array<string, mixed> $claims
      */
-    public function issue(array $claims, ?string $kid = null, ?string $algorithm = null): string
+    public function issue(array $claims, ?string $kid = null, ?string $algorithm = null, ?string $typ = null): string
     {
         $alg = $this->resolveAlgorithm($algorithm);
 
@@ -60,7 +67,7 @@ final class JwtManager
         }
 
         $headerKid = $key->kid() ?? $kid;
-        $typ = $this->options->typ;
+        $typ ??= $this->options->typ;
         $headerKey = $alg->value . "\0" . ($headerKid ?? '') . "\0" . ($typ ?? '');
 
         if ($headerKey === $this->issueHeaderKey && $this->issueHeaderSegment !== null) {
@@ -97,9 +104,9 @@ final class JwtManager
     /**
      * @param array<string, mixed> $claims
      */
-    public function encode(array $claims, ?string $kid = null, ?string $algorithm = null): string
+    public function encode(array $claims, ?string $kid = null, ?string $algorithm = null, ?string $typ = null): string
     {
-        return $this->issue($claims, $kid, $algorithm);
+        return $this->issue($claims, $kid, $algorithm, $typ);
     }
 
     public function validate(string $token, ?JwtValidationOptions $options = null): Jwt
@@ -133,6 +140,22 @@ final class JwtManager
 
         if (array_key_exists('typ', $header) && $header['typ'] !== null && !is_string($header['typ'])) {
             throw new InvalidTokenException('Token header "typ" must be a string');
+        }
+
+        if (array_key_exists('crit', $header)) {
+            $crit = $header['crit'];
+
+            if (!is_array($crit) || $crit === [] || !array_is_list($crit)) {
+                throw new InvalidTokenException('Token header "crit" must be a non-empty list of strings');
+            }
+
+            foreach ($crit as $criticalHeader) {
+                if (!is_string($criticalHeader) || $criticalHeader === '') {
+                    throw new InvalidTokenException('Token header "crit" must contain only non-empty strings');
+                }
+            }
+
+            throw new InvalidTokenException('Unsupported token critical header extension');
         }
 
         $expectedTyp = $this->options->typ;
@@ -231,6 +254,10 @@ final class JwtManager
      */
     private function parse(string $token): array
     {
+        if (strlen($token) > $this->options->maxTokenLength) {
+            throw new InvalidTokenException('Token exceeds the maximum allowed length');
+        }
+
         $parts = explode('.', $token);
 
         if (count($parts) !== 3) {
@@ -251,9 +278,15 @@ final class JwtManager
             $this->cachedHeader = $header;
         }
 
-        $payloadJson = Base64Url::decode($payloadSegment);
         $signature = Base64Url::decode($signatureSegment);
-        $claims = $this->decodeJsonObject($payloadJson, 'payload');
+
+        if ($this->cachedPayloadSegment === $payloadSegment && $this->cachedClaims !== null) {
+            $claims = $this->cachedClaims;
+        } else {
+            $claims = $this->decodeJsonObject(Base64Url::decode($payloadSegment), 'payload');
+            $this->cachedPayloadSegment = $payloadSegment;
+            $this->cachedClaims = $claims;
+        }
 
         return [
             'header' => $header,
@@ -274,6 +307,10 @@ final class JwtManager
             throw new InvalidTokenException(sprintf('Token %s must be a JSON object', $label));
         }
 
+        if ($this->containsDuplicateKeys($json)) {
+            throw new InvalidTokenException(sprintf('Token %s contains duplicate JSON member names', $label));
+        }
+
         try {
             $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException $exception) {
@@ -286,6 +323,181 @@ final class JwtManager
 
         /** @var array<string, mixed> $decoded */
         return $decoded;
+    }
+
+
+    private function containsDuplicateKeys(string $json): bool
+    {
+        $length = strlen($json);
+        $offset = strspn($json, " \t\n\r\0\x0B");
+
+        if ($offset >= $length || $json[$offset] !== '{') {
+            return false;
+        }
+
+        $offset++;
+        $seen = [];
+
+        while (true) {
+            $offset += strspn($json, " \t\n\r\0\x0B", $offset);
+
+            if ($offset >= $length) {
+                return false;
+            }
+
+            if ($json[$offset] === '}') {
+                return false;
+            }
+
+            if ($json[$offset] !== '"') {
+                return false;
+            }
+
+            $keyEnd = self::skipJsonString($json, $offset);
+
+            if ($keyEnd === null) {
+                return false;
+            }
+
+            $rawKey = substr($json, $offset, $keyEnd - $offset);
+            $offset = $keyEnd;
+
+            try {
+                $key = json_decode($rawKey, true, 1, JSON_THROW_ON_ERROR);
+            } catch (JsonException) {
+                return false;
+            }
+
+            if (!is_string($key)) {
+                return false;
+            }
+
+            if (isset($seen[$key])) {
+                return true;
+            }
+
+            $seen[$key] = true;
+            $offset += strspn($json, " \t\n\r\0\x0B", $offset);
+
+            if ($offset >= $length || $json[$offset] !== ':') {
+                return false;
+            }
+
+            $offset++;
+            $offset = self::skipJsonValue($json, $offset);
+
+            if ($offset < 0) {
+                return false;
+            }
+
+            $offset += strspn($json, " \t\n\r\0\x0B", $offset);
+
+            if ($offset >= $length) {
+                return false;
+            }
+
+            if ($json[$offset] === ',') {
+                $offset++;
+
+                continue;
+            }
+
+            return false;
+        }
+    }
+
+    private static function skipJsonString(string $json, int $offset): ?int
+    {
+        $length = strlen($json);
+
+        if ($offset >= $length || $json[$offset] !== '"') {
+            return null;
+        }
+
+        $offset++;
+
+        while ($offset < $length) {
+            $character = $json[$offset];
+
+            if ($character === '"') {
+                return $offset + 1;
+            }
+
+            if ($character === '\\') {
+                $offset += 2;
+
+                continue;
+            }
+
+            $offset++;
+        }
+
+        return null;
+    }
+
+    private static function skipJsonValue(string $json, int $offset): int
+    {
+        $length = strlen($json);
+        $offset += strspn($json, " \t\n\r\0\x0B", $offset);
+
+        if ($offset >= $length) {
+            return -1;
+        }
+
+        $character = $json[$offset];
+
+        if ($character === '"') {
+            $end = self::skipJsonString($json, $offset);
+
+            return $end ?? -1;
+        }
+
+        if ($character === '{' || $character === '[') {
+            $stack = [$character === '{' ? '}' : ']'];
+            $offset++;
+
+            while ($offset < $length && $stack !== []) {
+                $character = $json[$offset];
+
+                if ($character === '"') {
+                    $end = self::skipJsonString($json, $offset);
+
+                    if ($end === null) {
+                        return -1;
+                    }
+
+                    $offset = $end;
+
+                    continue;
+                }
+
+                if ($character === '{') {
+                    $stack[] = '}';
+                } elseif ($character === '[') {
+                    $stack[] = ']';
+                } elseif ($character === '}' || $character === ']') {
+                    if (array_pop($stack) !== $character) {
+                        return -1;
+                    }
+                }
+
+                $offset++;
+            }
+
+            return $stack === [] ? $offset : -1;
+        }
+
+        while ($offset < $length) {
+            $character = $json[$offset];
+
+            if ($character === ',' || $character === '}' || $character === ']' || $character === ' ' || $character === "\t" || $character === "\n" || $character === "\r") {
+                break;
+            }
+
+            $offset++;
+        }
+
+        return $offset;
     }
 
     /**

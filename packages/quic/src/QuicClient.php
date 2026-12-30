@@ -20,7 +20,11 @@ use Renesans\Server\UdpSocket;
  */
 final class QuicClient
 {
-    private readonly UdpSocket $socket;
+    private ?UdpSocket $socket = null;
+
+    private readonly string|UdpSocket|null $bindAddress;
+
+    private readonly ?\Closure $clock;
 
     private ?QuicConnection $connection = null;
 
@@ -28,10 +32,15 @@ final class QuicClient
 
     private ?Timer $timeoutTimer = null;
 
-    public function __construct()
+    public function __construct(string|UdpSocket|null $bindAddress = null, ?\Closure $clock = null)
     {
-        $this->socket = new UdpSocket('127.0.0.1:0');
-        $this->socket->onDatagram($this->handleDatagram(...));
+        $this->bindAddress = $bindAddress;
+        $this->clock = $clock;
+
+        if ($bindAddress instanceof UdpSocket) {
+            $this->socket = $bindAddress;
+            $this->socket->onDatagram($this->handleDatagram(...));
+        }
     }
 
     public function connect(
@@ -45,6 +54,7 @@ final class QuicClient
         int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         ?ClientResumptionTicket $resumptionTicket = null,
         bool $insecure = false,
+        ?\Closure $clock = null,
     ): QuicConnection {
         if ($this->connection !== null) {
             throw new QuicException('QUIC client is already connected');
@@ -55,6 +65,7 @@ final class QuicClient
         }
 
         $this->serverAddress = $address;
+        $socket = $this->ensureSocket($address);
         $connection = QuicConnection::client(
             $parameters,
             $alpn,
@@ -65,12 +76,13 @@ final class QuicClient
             $clientSignatureScheme,
             $resumptionTicket,
             $insecure,
+            $clock ?? $this->clock,
         );
         $this->connection = $connection;
-        $this->socket->start();
+        $socket->start();
 
         foreach ($connection->start() as $wire) {
-            $this->socket->sendTo($wire, $address);
+            $socket->sendTo($wire, $address);
         }
 
         $this->scheduleTimeout();
@@ -95,7 +107,32 @@ final class QuicClient
 
     public function getAddress(): string
     {
-        return $this->socket->getAddress();
+        return $this->ensureSocket(null)->getAddress();
+    }
+
+    private function ensureSocket(?string $serverAddress): UdpSocket
+    {
+        if ($this->socket !== null) {
+            return $this->socket;
+        }
+
+        $bind = $this->bindAddress;
+
+        if ($bind instanceof UdpSocket) {
+            $this->socket = $bind;
+        } elseif (\is_string($bind)) {
+            $this->socket = new UdpSocket($bind);
+        } elseif ($serverAddress !== null && \str_contains($serverAddress, '[')) {
+            $this->socket = new UdpSocket('[::]:0');
+        } elseif ($serverAddress !== null && \substr_count($serverAddress, ':') > 1) {
+            $this->socket = new UdpSocket('[::]:0');
+        } else {
+            $this->socket = new UdpSocket('127.0.0.1:0');
+        }
+
+        $this->socket->onDatagram($this->handleDatagram(...));
+
+        return $this->socket;
     }
 
     public function openBidirectionalStream(): int
@@ -137,6 +174,22 @@ final class QuicClient
         return $this->requireConnection()->receivedStreamData($streamId);
     }
 
+    public function consumeStreamData(int $streamId): string
+    {
+        $connection = $this->requireConnection();
+        $data = $connection->consumeStreamData($streamId);
+        $this->sendDatagrams($connection->flush());
+
+        return $data;
+    }
+
+    public function closeReceiveStream(int $streamId): void
+    {
+        $connection = $this->requireConnection();
+        $connection->closeReceiveStream($streamId);
+        $this->sendDatagrams($connection->flush());
+    }
+
     public function isStreamFinished(int $streamId): bool
     {
         return $this->requireConnection()->isStreamFinished($streamId);
@@ -160,7 +213,7 @@ final class QuicClient
             $this->sendDatagrams($this->connection->close());
         }
 
-        $this->socket->stop();
+        $this->socket?->stop();
         $this->connection = null;
         $this->serverAddress = null;
     }
@@ -175,7 +228,37 @@ final class QuicClient
 
         try {
             $outgoing = $connection->receiveDatagram($datagram->data);
-        } catch (QuicException) {
+        } catch (\Throwable $exception) {
+            $code = $exception instanceof QuicException
+                ? ($exception->transportErrorCode() ?? 0x0A)
+                : 0x0A;
+
+            try {
+                $outgoing = $connection->close($code, $exception->getMessage());
+            } catch (\Throwable $closeError) {
+                \error_log(sprintf(
+                    'QUIC client close failed: %s: %s',
+                    $closeError::class,
+                    $closeError->getMessage(),
+                ));
+                $outgoing = [];
+            }
+
+            if ($outgoing === []) {
+                try {
+                    $outgoing = $connection->flush();
+                } catch (\Throwable $flushError) {
+                    \error_log(sprintf(
+                        'QUIC client flush failed: %s: %s',
+                        $flushError::class,
+                        $flushError->getMessage(),
+                    ));
+                    $outgoing = [];
+                }
+            }
+
+            $this->sendDatagrams($outgoing);
+
             return;
         }
 
@@ -188,13 +271,14 @@ final class QuicClient
     private function sendDatagrams(array $datagrams): void
     {
         $address = $this->serverAddress;
+        $socket = $this->socket;
 
-        if ($address === null) {
+        if ($address === null || $socket === null) {
             return;
         }
 
         foreach ($datagrams as $wire) {
-            $this->socket->sendTo($wire, $address);
+            $socket->sendTo($wire, $address);
         }
 
         $this->scheduleTimeout();
@@ -226,8 +310,34 @@ final class QuicClient
 
             try {
                 $outgoing = $connection->onTimeout();
-            } catch (QuicException) {
-                return;
+            } catch (\Throwable $exception) {
+                $code = $exception instanceof QuicException
+                    ? ($exception->transportErrorCode() ?? 0x0A)
+                    : 0x0A;
+
+                try {
+                    $outgoing = $connection->close($code, $exception->getMessage());
+                } catch (\Throwable $closeError) {
+                    \error_log(sprintf(
+                        'QUIC client timeout close failed: %s: %s',
+                        $closeError::class,
+                        $closeError->getMessage(),
+                    ));
+                    $outgoing = [];
+                }
+
+                if ($outgoing === []) {
+                    try {
+                        $outgoing = $connection->flush();
+                    } catch (\Throwable $flushError) {
+                        \error_log(sprintf(
+                            'QUIC client timeout flush failed: %s: %s',
+                            $flushError::class,
+                            $flushError->getMessage(),
+                        ));
+                        $outgoing = [];
+                    }
+                }
             }
 
             $this->sendDatagrams($outgoing);

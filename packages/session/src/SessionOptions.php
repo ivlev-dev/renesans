@@ -53,6 +53,10 @@ final readonly class SessionOptions
             throw new InvalidArgumentException('SameSite=None requires secure cookies');
         }
 
+        if ($partitioned && !$secure) {
+            throw new InvalidArgumentException('Partitioned session cookie requires secure');
+        }
+
         if ($path === '' || $path[0] !== '/' || preg_match('/[\x00-\x1F\x7F;]/', $path) === 1) {
             throw new InvalidArgumentException('Invalid session cookie path');
         }

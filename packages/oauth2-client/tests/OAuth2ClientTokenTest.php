@@ -190,7 +190,7 @@ final class OAuth2ClientTokenTest extends OAuth2ClientTestCase
         $client->exchangeAuthorizationCode('code', $auth->state);
     }
 
-    public function testExchangeAuthorizationCodeConsumesStateOnServerError(): void
+    public function testExchangeAuthorizationCodeKeepsStateOnServerErrorForRetry(): void
     {
         $http = new FakeHttpClient();
         $client = new OAuth2Client($this->options(), $http);
@@ -207,6 +207,9 @@ final class OAuth2ClientTokenTest extends OAuth2ClientTestCase
             self::assertStringContainsString('invalid_grant', $error->getMessage());
         }
 
+        $http->enqueue($this->jsonResponse(200, ['access_token' => 'retried-access']));
+        $token = $client->exchangeAuthorizationCode('code', $auth->state);
+        self::assertSame('retried-access', $token->accessToken);
         self::assertNull($client->getStateStore()->consume($auth->state));
     }
 
@@ -382,7 +385,7 @@ final class OAuth2ClientTokenTest extends OAuth2ClientTestCase
         self::assertSame('raw-refresh', $form['refresh_token']);
     }
 
-    public function testRefreshTokenStringUsesStoredTokenWhenAvailable(): void
+    public function testRefreshTokenStringUsesExplicitTokenOverStoredToken(): void
     {
         $http = new FakeHttpClient();
         $store = new InMemoryTokenStore();
@@ -390,10 +393,11 @@ final class OAuth2ClientTokenTest extends OAuth2ClientTestCase
         $client = new OAuth2Client($this->options(), $http, tokenStore: $store);
         $http->enqueue($this->jsonResponse(200, ['access_token' => 'new-access']));
 
-        $client->refreshToken('stored-access');
+        $token = $client->refreshToken('explicit-refresh');
 
         $form = FakeHttpClient::formParams($http->lastRequest());
-        self::assertSame('stored-refresh', $form['refresh_token']);
+        self::assertSame('explicit-refresh', $form['refresh_token']);
+        self::assertSame('explicit-refresh', $token->refreshToken);
     }
 
     public function testRefreshTokenRejectsEmptyString(): void

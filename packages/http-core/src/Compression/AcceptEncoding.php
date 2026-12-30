@@ -8,6 +8,25 @@ final class AcceptEncoding
 {
     private const TOKEN_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789!#$&*^_.+-';
 
+    private const int PARSE_CACHE_LIMIT = 1024;
+
+    /** @var array<string, array<string, float>|null> */
+    private static array $parseCache = [];
+
+    /** @var array<string, array<string, float>> */
+    private const array FAST_VALUES = [
+        'gzip' => ['gzip' => 1.0],
+        'x-gzip' => ['x-gzip' => 1.0],
+        'deflate' => ['deflate' => 1.0],
+        'br' => ['br' => 1.0],
+        'zstd' => ['zstd' => 1.0],
+        'identity' => ['identity' => 1.0],
+        '*' => ['*' => 1.0],
+        'gzip, deflate' => ['gzip' => 1.0, 'deflate' => 1.0],
+        'gzip, deflate, br' => ['gzip' => 1.0, 'deflate' => 1.0, 'br' => 1.0],
+        'gzip, deflate, br, zstd' => ['gzip' => 1.0, 'deflate' => 1.0, 'br' => 1.0, 'zstd' => 1.0],
+    ];
+
     /**
      * @param list<string> $headerValues
      * @param list<CompressionAlgorithm> $algorithms
@@ -24,9 +43,29 @@ final class AcceptEncoding
             return null;
         }
 
-        $candidates = $algorithms ?? $options->algorithmList();
+        return self::select($quality, $algorithms ?? $options->algorithmList());
+    }
 
-        return self::select($quality, $candidates);
+    /**
+     * @param list<string> $headerValues
+     */
+    public static function isIdentityAcceptable(array $headerValues): bool
+    {
+        $quality = self::parse($headerValues);
+
+        if ($quality === null) {
+            return true;
+        }
+
+        if (\array_key_exists('identity', $quality)) {
+            return $quality['identity'] > 0.0;
+        }
+
+        if (\array_key_exists('*', $quality)) {
+            return $quality['*'] > 0.0;
+        }
+
+        return true;
     }
 
     /**
@@ -102,6 +141,43 @@ final class AcceptEncoding
      * @return array<string, float>|null
      */
     private static function parse(array $headerValues): ?array
+    {
+        $count = \count($headerValues);
+
+        if ($count === 0) {
+            return null;
+        }
+
+        if ($count === 1) {
+            $single = self::FAST_VALUES[$headerValues[0]] ?? null;
+
+            if ($single !== null) {
+                return $single;
+            }
+        }
+
+        $key = $count . ':' . \implode("\0", $headerValues);
+
+        if (\array_key_exists($key, self::$parseCache)) {
+            return self::$parseCache[$key];
+        }
+
+        $quality = self::parseUncached($headerValues);
+
+        if (\count(self::$parseCache) >= self::PARSE_CACHE_LIMIT) {
+            self::$parseCache = [];
+        }
+
+        self::$parseCache[$key] = $quality;
+
+        return $quality;
+    }
+
+    /**
+     * @param list<string> $headerValues
+     * @return array<string, float>|null
+     */
+    private static function parseUncached(array $headerValues): ?array
     {
         $quality = [];
         $hasEntries = false;
@@ -244,6 +320,10 @@ final class AcceptEncoding
         $gzipToken = CompressionAlgorithm::Gzip->value;
 
         foreach ($candidates as $candidate) {
+            if (!CompressionEncoder::isAvailable($candidate)) {
+                continue;
+            }
+
             $token = $candidate->value;
             $explicit = null;
 

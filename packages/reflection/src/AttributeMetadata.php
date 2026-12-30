@@ -21,9 +21,18 @@ final class AttributeMetadata
     public function instantiate(): object
     {
         $class = $this->name;
-        $instance = new $class(...$this->arguments);
 
-        return $instance;
+        if (!class_exists($class)) {
+            throw new MetadataException('Unknown attribute class: ' . $class);
+        }
+
+        $reflection = new \ReflectionClass($class);
+
+        if ($reflection->getAttributes(\Attribute::class) === []) {
+            throw new MetadataException('Class is not an attribute: ' . $class);
+        }
+
+        return new $class(...$this->arguments);
     }
 
     public function getArgument(string|int $key, mixed $default = null): mixed

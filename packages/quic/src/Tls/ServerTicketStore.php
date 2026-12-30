@@ -6,10 +6,15 @@ namespace Renesans\Quic\Tls;
 
 final class ServerTicketStore
 {
-    /** @var array<string, array{psk: string, expiresAt: int, maxEarlyData: int, earlyDataUsed: bool}> */
+    private const int MAX_TICKET_LIFETIME = 604_800;
+    private const int MAX_TICKETS = 4096;
+
+    /** @var array<string, array{psk: string, expiresAt: int, issuedAt: int, ageAdd: int, maxEarlyData: int, earlyDataUsed: bool}> */
     private array $tickets = [];
 
     private readonly EarlyDataReplayCache $replayCache;
+
+    private readonly ?SessionTicketStorage $storage;
 
     /** @var (\Closure(): int)|null */
     private readonly ?\Closure $clock;
@@ -23,8 +28,10 @@ final class ServerTicketStore
         ?EarlyDataReplayCache $replayCache = null,
         ?\Closure $clock = null,
         bool $requireSharedReplayCache = false,
+        ?SessionTicketStorage $storage = null,
     ) {
         $this->clock = $clock;
+        $this->storage = $storage;
         $cache = $replayCache ?? new InMemoryEarlyDataReplayCache($clock);
 
         if ($requireSharedReplayCache && $cache instanceof InMemoryEarlyDataReplayCache) {
@@ -44,8 +51,9 @@ final class ServerTicketStore
     public static function forMultiWorker(
         EarlyDataReplayCache $replayCache,
         ?\Closure $clock = null,
+        ?SessionTicketStorage $storage = null,
     ): self {
-        return new self($replayCache, $clock, true);
+        return new self($replayCache, $clock, true, $storage);
     }
 
     /**
@@ -56,42 +64,81 @@ final class ServerTicketStore
         return !$this->replayCache instanceof InMemoryEarlyDataReplayCache;
     }
 
-    public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void
+    public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0, int $ageAdd = 0): void
     {
         if ($ticket === '' || \strlen($psk) !== 32) {
             throw new \InvalidArgumentException('Invalid session ticket or PSK');
         }
 
-        $this->tickets[$ticket] = [
+        if ($lifetime < 0 || $lifetime > self::MAX_TICKET_LIFETIME) {
+            throw new \InvalidArgumentException('Session ticket lifetime is out of range');
+        }
+
+        if ($ageAdd < 0 || $ageAdd > 0xFFFF_FFFF) {
+            throw new \InvalidArgumentException('Session ticket age_add is out of range');
+        }
+
+        $now = $this->now();
+        $this->pruneExpired($now);
+        $entry = [
             'psk' => $psk,
-            'expiresAt' => $this->now() + \max(0, $lifetime),
+            'expiresAt' => $now + $lifetime,
+            'issuedAt' => \time(),
+            'ageAdd' => $ageAdd,
             'maxEarlyData' => \max(0, $maxEarlyData),
             'earlyDataUsed' => false,
         ];
+
+        if ($this->storage !== null) {
+            $this->storage->put($ticket, $entry);
+
+            return;
+        }
+
+        if (!isset($this->tickets[$ticket]) && \count($this->tickets) >= self::MAX_TICKETS) {
+            $oldest = \array_key_first($this->tickets);
+            unset($this->tickets[$oldest]);
+        }
+
+        $this->tickets[$ticket] = $entry;
     }
 
     /**
-     * @return array{psk: string, maxEarlyData: int}|null
+     * @return array{psk: string, maxEarlyData: int, expiresAt: int, issuedAt: int, ageAdd: int}|null
      */
     public function get(string $ticket): ?array
     {
-        $entry = $this->tickets[$ticket] ?? null;
+        $entry = $this->storage !== null ? $this->storage->get($ticket) : ($this->tickets[$ticket] ?? null);
 
         if ($entry === null) {
             return null;
         }
 
-        if ($entry['expiresAt'] < $this->now()) {
-            unset($this->tickets[$ticket]);
+        $now = $this->now();
+
+        if ($entry['expiresAt'] <= $now) {
+            $this->remove($ticket);
 
             return null;
         }
 
-        return ['psk' => $entry['psk'], 'maxEarlyData' => $entry['maxEarlyData']];
+        return [
+            'psk' => $entry['psk'],
+            'maxEarlyData' => $entry['maxEarlyData'],
+            'expiresAt' => $entry['expiresAt'],
+            'issuedAt' => $entry['issuedAt'],
+            'ageAdd' => $entry['ageAdd'],
+        ];
     }
 
     public function remove(string $ticket): void
     {
+        if ($this->storage !== null) {
+            $this->storage->delete($ticket);
+
+            return;
+        }
+
         unset($this->tickets[$ticket]);
     }
 
@@ -103,7 +150,7 @@ final class ServerTicketStore
      */
     public function consumeEarlyData(string $ticket): bool
     {
-        $entry = $this->tickets[$ticket] ?? null;
+        $entry = $this->storage !== null ? $this->storage->get($ticket) : ($this->tickets[$ticket] ?? null);
 
         if ($entry === null) {
             return false;
@@ -111,8 +158,8 @@ final class ServerTicketStore
 
         $now = $this->now();
 
-        if ($entry['expiresAt'] < $now) {
-            unset($this->tickets[$ticket]);
+        if ($entry['expiresAt'] <= $now) {
+            $this->remove($ticket);
 
             return false;
         }
@@ -129,7 +176,13 @@ final class ServerTicketStore
             return false;
         }
 
-        $this->tickets[$ticket]['earlyDataUsed'] = true;
+        $entry['earlyDataUsed'] = true;
+
+        if ($this->storage !== null) {
+            $this->storage->put($ticket, $entry);
+        } else {
+            $this->tickets[$ticket]['earlyDataUsed'] = true;
+        }
 
         return true;
     }
@@ -137,5 +190,14 @@ final class ServerTicketStore
     private function now(): int
     {
         return $this->clock !== null ? ($this->clock)() : \time();
+    }
+
+    private function pruneExpired(int $now): void
+    {
+        foreach ($this->tickets as $ticket => $entry) {
+            if ($entry['expiresAt'] <= $now) {
+                unset($this->tickets[$ticket]);
+            }
+        }
     }
 }

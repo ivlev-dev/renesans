@@ -91,34 +91,19 @@ $runCoroutine = static function (callable $callback) use ($loop): mixed {
     return $future->await();
 };
 
-$runRedisBench = static function (string $name, string $notes, callable $operation) use ($budget, $warmup, $loop, $emit, $emitSkipped): void {
-    $future = async(static function () use ($budget, $warmup, $operation): array {
+$runRedisBench = static function (string $name, string $notes, callable $operation) use ($budget, $warmup, $loop, $emit, $emitSkipped, $quick): void {
+    $future = async(static function () use ($budget, $warmup, $operation, $quick): array {
         try {
-            for ($i = 0; $i < $warmup; $i++) {
-                $operation();
-            }
-
-            $ops = 0;
-            $elapsedNs = 0;
-            $chunk = 8;
-
-            while ($elapsedNs < (int) ($budget * 1_000_000_000)) {
-                $start = hrtime(true);
-
-                for ($i = 0; $i < $chunk; $i++) {
-                    $operation();
-                }
-
-                $elapsedNs += hrtime(true) - $start;
-                $ops += $chunk;
-                $chunk = min($chunk * 2, 1024);
-            }
-
             return [
                 'ok' => true,
-                'ops' => $ops,
-                'seconds' => $elapsedNs / 1_000_000_000,
-                'memory' => memory_get_peak_usage(true),
+                'record' => \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+                    'mode' => $quick ? 'quick' : 'full',
+                    'budget' => $budget,
+                    'warmup' => $warmup,
+                    'capture_latency' => true,
+                    'chunk' => 8,
+                    'max_chunk' => 1024,
+                ]),
             ];
         } catch (Throwable $error) {
             return [
@@ -149,19 +134,11 @@ $runRedisBench = static function (string $name, string $notes, callable $operati
             throw $error instanceof Throwable ? $error : new RuntimeException('Unknown Redis benchmark error');
         }
 
-        $seconds = (float) $result['seconds'];
-        $ops = (int) $result['ops'];
         $emit([
             'benchmark' => $name,
             'package' => 'webauthn',
-            'ops' => $ops,
-            'seconds' => $seconds,
-            'ops_per_sec' => $seconds > 0.0 ? $ops / $seconds : 0.0,
-            'rtt_avg_ms' => $ops > 0 ? ($seconds * 1000.0) / $ops : null,
-            'rtt_p99_ms' => null,
-            'memory_peak_bytes' => (int) $result['memory'],
             'notes' => $notes,
-        ]);
+        ] + $result['record']);
     } catch (Throwable $error) {
         $emitSkipped($name, $error::class . ': ' . $error->getMessage(), $notes);
     }

@@ -52,8 +52,9 @@ final class RequestObjectValidator
         ?string $issuer,
         string $authorizationEndpoint,
         int $now,
-        int $leeway = 300,
+        int $leeway = 0,
         ?DpopReplayStoreInterface $replayStore = null,
+        ?int $lifetime = null,
     ): array {
         [$encodedHeader, $encodedClaims, $encodedSignature] = self::splitRequestObject($requestObject);
 
@@ -84,7 +85,7 @@ final class RequestObjectValidator
         self::validateSubject($claims);
         self::validateIssuerAndClient($claims, $client);
         self::validateAudience($claims, $issuer, $authorizationEndpoint);
-        $expiration = self::validateLifetime($claims, $now, $leeway);
+        $expiration = self::validateLifetime($claims, $now, $leeway, $lifetime);
         self::validateForbiddenClaims($claims);
         self::validateReplay($claims, $client, $now, $leeway, $expiration, $replayStore);
 
@@ -293,7 +294,7 @@ final class RequestObjectValidator
     /**
      * @param array<array-key, mixed> $claims
      */
-    private static function validateLifetime(array $claims, int $now, int $leeway): int
+    private static function validateLifetime(array $claims, int $now, int $leeway, ?int $lifetime): int
     {
         $expiration = $claims['exp'] ?? null;
 
@@ -303,6 +304,10 @@ final class RequestObjectValidator
 
         if ($expiration <= $now - $leeway) {
             throw new InvalidRequestException('Request object has expired');
+        }
+
+        if ($lifetime !== null && $expiration > $now + $lifetime) {
+            throw new InvalidRequestException('Request object lifetime exceeds the allowed maximum');
         }
 
         if (array_key_exists('iat', $claims)) {
@@ -356,6 +361,10 @@ final class RequestObjectValidator
         $jti = $claims['jti'] ?? null;
 
         if ($jti === null) {
+            if ($replayStore !== null) {
+                throw new InvalidRequestException('Request object is missing "jti"');
+            }
+
             return;
         }
 

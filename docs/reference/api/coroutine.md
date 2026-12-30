@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Coroutine`, `Renesans\Coroutine\Exception`. Публичных типов: 15.
+Namespace: `Renesans\Coroutine`, `Renesans\Coroutine\Exception`. Публичных типов: 16.
 
 ## `Renesans\Coroutine\CancellationSource`
 
@@ -113,6 +113,15 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Coroutine\Exception\StreamClosedException`
+
+**final class** · namespace `Renesans\Coroutine\Exception`
+
+- Наследует: `Renesans\Coroutine\Exception\CoroutineException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
+
 ## `Renesans\Coroutine\Exception\TimeoutException`
 
 **final class** · namespace `Renesans\Coroutine\Exception`
@@ -148,6 +157,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function __construct()`
 - `public function isLocked(): bool`
 - `public function lock(?Renesans\Coroutine\CancellationToken $token = null): void`
 - `public function synchronized(callable $callback, ?Renesans\Coroutine\CancellationToken $token = null): mixed`
@@ -187,6 +197,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function __construct()`
 - `public function add(int $delta = 1): void`
 - `public function done(): void`
 - `public function getCount(): int`

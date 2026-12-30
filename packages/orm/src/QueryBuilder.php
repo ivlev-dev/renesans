@@ -74,9 +74,7 @@ final class QueryBuilder
         string $entityClass,
         string $alias = 'e',
     ) {
-        if (trim($alias) === '') {
-            throw new OrmException('QueryBuilder alias must not be empty');
-        }
+        self::assertValidAlias($alias);
 
         $metadata = $this->entityManager->getClassMetadata($entityClass);
         $this->driver = SqlHelper::normalizeDriver($this->entityManager->getConnection()->getDriverName());
@@ -449,7 +447,13 @@ final class QueryBuilder
 
     public function getOneOrNullResult(): ?object
     {
-        return $this->getQuery()->getOneOrNullResult();
+        $builder = clone $this;
+
+        if ($builder->maxResults === null || $builder->maxResults > 1) {
+            $builder->maxResults = 1;
+        }
+
+        return $builder->getQuery()->getOneOrNullResult();
     }
 
     /**
@@ -475,9 +479,7 @@ final class QueryBuilder
 
     private function addJoin(string $association, string $alias, string $conditionType, ?string $condition): self
     {
-        if (trim($alias) === '') {
-            throw new OrmException('Join alias must not be empty');
-        }
+        self::assertValidAlias($alias);
 
         if (isset($this->aliases[$alias])) {
             throw new OrmException("Join alias '$alias' is already used");
@@ -841,9 +843,14 @@ final class QueryBuilder
             return null;
         }
 
-        $property = $metadata->softDeleteProperty;
+        $column = $metadata->getSoftDeleteColumnName();
 
-        return $this->rootAlias . '.' . $property . ($this->onlyDeleted ? ' IS NOT NULL' : ' IS NULL');
+        if ($column === null) {
+            return null;
+        }
+
+        return $this->rootAlias . '.' . SqlHelper::quoteColumn($column, $this->driver)
+            . ($this->onlyDeleted ? ' IS NOT NULL' : ' IS NULL');
     }
 
     /**
@@ -903,7 +910,17 @@ final class QueryBuilder
                 $column = $metadata->getColumnName($property);
 
                 if ($column === null) {
-                    return $matches[0];
+                    $byColumn = $metadata->getPropertyNameByColumn($property);
+
+                    if ($byColumn === null) {
+                        return $matches[0];
+                    }
+
+                    $column = $metadata->getColumnName($byColumn);
+
+                    if ($column === null) {
+                        return $matches[0];
+                    }
                 }
 
                 return SqlHelper::quoteColumn($column, $driver);
@@ -1050,20 +1067,85 @@ final class QueryBuilder
     private function replaceIdentifiersUncached(string $sql, array $aliases): string
     {
         $driver = $this->driver;
+        $length = \strlen($sql);
+        $output = '';
+        $index = 0;
 
-        $result = preg_replace_callback(
+        while ($index < $length) {
+            $span = \strcspn($sql, "'\"`$:/#-", $index);
+
+            if ($span > 0) {
+                $segment = \substr($sql, $index, $span);
+                $output .= self::replaceIdentifierSegment($segment, $aliases, $driver);
+                $index += $span;
+
+                if ($index >= $length) {
+                    break;
+                }
+            }
+
+            $char = $sql[$index];
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                [$chunk, $index] = self::copyQuotedSegment($sql, $index, $char, $char === "'");
+                $output .= $chunk;
+                continue;
+            }
+
+            if ($char === '-' && $index + 1 < $length && $sql[$index + 1] === '-') {
+                $end = \strpos($sql, "\n", $index);
+                $end = $end === false ? $length : $end + 1;
+                $output .= \substr($sql, $index, $end - $index);
+                $index = $end;
+                continue;
+            }
+
+            if ($char === '/' && $index + 1 < $length && $sql[$index + 1] === '*') {
+                $end = \strpos($sql, '*/', $index + 2);
+                $end = $end === false ? $length : $end + 2;
+                $output .= \substr($sql, $index, $end - $index);
+                $index = $end;
+                continue;
+            }
+
+            if ($char === '#') {
+                $end = \strpos($sql, "\n", $index);
+                $end = $end === false ? $length : $end + 1;
+                $output .= \substr($sql, $index, $end - $index);
+                $index = $end;
+                continue;
+            }
+
+            if ($char === '$') {
+                $dollar = self::copyDollarSegment($sql, $index, $length);
+
+                if ($dollar !== null) {
+                    $output .= $dollar[0];
+                    $index = $dollar[1];
+                    continue;
+                }
+            }
+
+            $output .= $char;
+            $index++;
+        }
+
+        return $output;
+    }
+
+    /**
+     * @param array<string, ClassMetadata> $aliases
+     */
+    private static function replaceIdentifierSegment(string $segment, array $aliases, string $driver): string
+    {
+        $result = \preg_replace_callback(
             '/\b([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*|\*)\b/',
             static function (array $matches) use ($aliases, $driver): string {
                 $alias = $matches[1];
                 $property = $matches[2];
-
-                if ($property === '*') {
-                    return $matches[0];
-                }
-
                 $metadata = $aliases[$alias] ?? null;
 
-                if ($metadata === null) {
+                if ($property === '*' || $metadata === null) {
                     return $matches[0];
                 }
 
@@ -1075,10 +1157,65 @@ final class QueryBuilder
 
                 return $alias . '.' . SqlHelper::quoteColumn($column, $driver);
             },
-            $sql,
+            $segment,
         );
 
-        return $result ?? $sql;
+        return $result ?? $segment;
+    }
+
+    /**
+     * @return array{0: string, 1: int}
+     */
+    private static function copyQuotedSegment(string $sql, int $index, string $quote, bool $allowBackslash): array
+    {
+        $length = \strlen($sql);
+        $start = $index;
+        $index++;
+
+        while ($index < $length) {
+            $char = $sql[$index];
+
+            if ($char === '\\' && $allowBackslash && $index + 1 < $length) {
+                $index += 2;
+                continue;
+            }
+
+            if ($char === $quote) {
+                if ($index + 1 < $length && $sql[$index + 1] === $quote) {
+                    $index += 2;
+                    continue;
+                }
+
+                $index++;
+
+                return [\substr($sql, $start, $index - $start), $index];
+            }
+
+            $index++;
+        }
+
+        return [\substr($sql, $start), $length];
+    }
+
+    /**
+     * @return array{0: string, 1: int}|null
+     */
+    private static function copyDollarSegment(string $sql, int $index, int $length): ?array
+    {
+        if (\preg_match('/\G\$([A-Za-z_][A-Za-z0-9_]*)?\$/', $sql, $matches, 0, $index) !== 1) {
+            return null;
+        }
+
+        $tag = $matches[0];
+        $end = \strpos($sql, $tag, $index + \strlen($tag));
+
+        if ($end === false) {
+            return [\substr($sql, $index), $length];
+        }
+
+        $end += \strlen($tag);
+
+        return [\substr($sql, $index, $end - $index), $end];
     }
 
     /**
@@ -1089,17 +1226,17 @@ final class QueryBuilder
     private function bindParameters(string $sql, array $positional, ?array $namedParameters = null): array
     {
         $parameters = $namedParameters ?? $this->parameters;
-        $length = strlen($sql);
+        $length = \strlen($sql);
         $output = '';
         $values = [];
         $positionalIndex = 0;
         $index = 0;
 
         while ($index < $length) {
-            $span = strcspn($sql, "'\"`:?", $index);
+            $span = \strcspn($sql, "'\"`$:/#-?:", $index);
 
             if ($span > 0) {
-                $output .= substr($sql, $index, $span);
+                $output .= \substr($sql, $index, $span);
                 $index += $span;
 
                 if ($index >= $length) {
@@ -1110,61 +1247,69 @@ final class QueryBuilder
             $char = $sql[$index];
 
             if ($char === "'" || $char === '"' || $char === '`') {
-                $quote = $char;
-                $output .= $char;
-                $index++;
-
-                while ($index < $length) {
-                    $position = strpos($sql, $quote, $index);
-
-                    if ($position === false) {
-                        $output .= substr($sql, $index);
-                        $index = $length;
-                        break;
-                    }
-
-                    $output .= substr($sql, $index, $position - $index + 1);
-                    $index = $position + 1;
-
-                    if ($index < $length && $sql[$index] === $quote) {
-                        $output .= $quote;
-                        $index++;
-
-                        continue;
-                    }
-
-                    break;
-                }
-
+                [$chunk, $index] = self::copyQuotedSegment($sql, $index, $char, $char === "'");
+                $output .= $chunk;
                 continue;
+            }
+
+            if ($char === '-' && $index + 1 < $length && $sql[$index + 1] === '-') {
+                $end = \strpos($sql, "\n", $index);
+                $end = $end === false ? $length : $end + 1;
+                $output .= \substr($sql, $index, $end - $index);
+                $index = $end;
+                continue;
+            }
+
+            if ($char === '/' && $index + 1 < $length && $sql[$index + 1] === '*') {
+                $end = \strpos($sql, '*/', $index + 2);
+                $end = $end === false ? $length : $end + 2;
+                $output .= \substr($sql, $index, $end - $index);
+                $index = $end;
+                continue;
+            }
+
+            if ($char === '#') {
+                $end = \strpos($sql, "\n", $index);
+                $end = $end === false ? $length : $end + 1;
+                $output .= \substr($sql, $index, $end - $index);
+                $index = $end;
+                continue;
+            }
+
+            if ($char === '$') {
+                $dollar = self::copyDollarSegment($sql, $index, $length);
+
+                if ($dollar !== null) {
+                    $output .= $dollar[0];
+                    $index = $dollar[1];
+                    continue;
+                }
             }
 
             if ($char === ':' && $index + 1 < $length && $sql[$index + 1] === ':') {
                 $output .= '::';
                 $index += 2;
-
                 continue;
             }
 
             if ($char === ':' && $index + 1 < $length && (ctype_alpha($sql[$index + 1]) || $sql[$index + 1] === '_')) {
                 $start = $index + 2;
-                $identifierLength = strspn($sql, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_', $start);
+                $identifierLength = \strspn($sql, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_', $start);
                 $end = $start + $identifierLength;
-                $name = substr($sql, $index + 1, $end - $index - 1);
+                $name = \substr($sql, $index + 1, $end - $index - 1);
 
-                if (!array_key_exists($name, $parameters)) {
+                if (!\array_key_exists($name, $parameters)) {
                     throw new OrmException("Unknown query parameter ':$name'");
                 }
 
                 $output .= '?';
                 $values[] = $this->normalizeParameter($parameters[$name]);
                 $index = $end;
-
                 continue;
             }
 
             if ($char === '?') {
-                if (!array_key_exists($positionalIndex, $positional)) {
+                if (!\array_key_exists($positionalIndex, $positional)) {
                     throw new OrmException('Missing positional query parameter at index ' . $positionalIndex);
                 }
 
@@ -1172,7 +1317,6 @@ final class QueryBuilder
                 $values[] = $this->normalizeParameter($positional[$positionalIndex]);
                 $positionalIndex++;
                 $index++;
-
                 continue;
             }
 
@@ -1202,6 +1346,17 @@ final class QueryBuilder
         }
 
         return $value;
+    }
+
+    private static function assertValidAlias(string $alias): void
+    {
+        if (trim($alias) === '') {
+            throw new OrmException('QueryBuilder alias must not be empty');
+        }
+
+        if (\preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
+            throw new OrmException("Invalid QueryBuilder alias '{$alias}'");
+        }
     }
 
     private function singleIdColumn(ClassMetadata $metadata): string

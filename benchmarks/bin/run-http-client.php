@@ -155,6 +155,7 @@ function runSequential(
 
         $rtts = [];
         $errors = 0;
+        $firstError = null;
         $attempts = 0;
         $start = hrtime(true);
 
@@ -172,8 +173,14 @@ function runSequential(
                     } else {
                         $errors++;
                     }
-                } catch (Throwable) {
+                } catch (Throwable $error) {
                     $errors++;
+                    $firstError ??= sprintf(
+                        '%.1fms %s: %s',
+                        (hrtime(true) - $t0) / 1e6,
+                        $error::class,
+                        $error->getMessage(),
+                    );
                 }
 
                 if ($success) {
@@ -181,7 +188,7 @@ function runSequential(
                 }
             }
         } else {
-            $future = async(static function () use ($client, $url, $requests, $expectedProtocol, &$rtts, &$errors, &$attempts): void {
+            $future = async(static function () use ($client, $url, $requests, $expectedProtocol, &$rtts, &$errors, &$firstError, &$attempts): void {
                 for ($i = 0; $i < $requests; $i++) {
                     $attempts++;
                     $t0 = hrtime(true);
@@ -195,8 +202,14 @@ function runSequential(
                         } else {
                             $errors++;
                         }
-                    } catch (Throwable) {
+                    } catch (Throwable $error) {
                         $errors++;
+                        $firstError ??= sprintf(
+                            '%.1fms %s: %s',
+                            (hrtime(true) - $t0) / 1e6,
+                            $error::class,
+                            $error->getMessage(),
+                        );
                     }
 
                     if ($success) {
@@ -209,6 +222,10 @@ function runSequential(
 
         $seconds = (hrtime(true) - $start) / 1e9;
         $result = HttpClientMetrics::summarize($rtts, $seconds, $attempts, $errors);
+
+        if ($firstError !== null) {
+            $result['first_error'] = $firstError;
+        }
     } finally {
         $client->close();
         Loop::reset();
@@ -253,6 +270,7 @@ function runConcurrent(
             $futures[] = async(static function () use ($client, $url, $count, $expectedProtocol): array {
                 $rtts = [];
                 $errors = 0;
+                $firstError = null;
                 $attempts = 0;
 
                 for ($j = 0; $j < $count; $j++) {
@@ -268,8 +286,14 @@ function runConcurrent(
                         } else {
                             $errors++;
                         }
-                    } catch (Throwable) {
+                    } catch (Throwable $error) {
                         $errors++;
+                        $firstError ??= sprintf(
+                            '%.1fms %s: %s',
+                            (hrtime(true) - $t0) / 1e6,
+                            $error::class,
+                            $error->getMessage(),
+                        );
                     }
 
                     if ($success) {
@@ -277,7 +301,12 @@ function runConcurrent(
                     }
                 }
 
-                return ['rtts' => $rtts, 'errors' => $errors, 'attempts' => $attempts];
+                return [
+                    'rtts' => $rtts,
+                    'errors' => $errors,
+                    'attempts' => $attempts,
+                    'firstError' => $firstError,
+                ];
             });
         }
 
@@ -285,15 +314,24 @@ function runConcurrent(
         $seconds = (hrtime(true) - $start) / 1e9;
         $allRtts = [];
         $errors = 0;
+        $firstError = null;
         $attempts = 0;
 
         foreach ($chunks as $chunk) {
             $errors += $chunk['errors'];
             $attempts += $chunk['attempts'];
             array_push($allRtts, ...$chunk['rtts']);
+
+            if ($firstError === null && $chunk['firstError'] !== null) {
+                $firstError = $chunk['firstError'];
+            }
         }
 
         $result = HttpClientMetrics::summarize($allRtts, $seconds, $attempts, $errors);
+
+        if ($firstError !== null) {
+            $result['first_error'] = $firstError;
+        }
     } finally {
         $client->close();
         Loop::reset();

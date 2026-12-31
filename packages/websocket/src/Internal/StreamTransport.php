@@ -7,6 +7,8 @@ namespace Renesans\WebSocket\Internal;
 use Renesans\WebSocket\Exception\ConnectionClosedException;
 use Renesans\WebSocket\Exception\TimeoutException;
 
+use function Renesans\Coroutine\streamIsEof;
+
 /**
  * @internal
  */
@@ -68,7 +70,7 @@ final class StreamTransport implements Transport
                 return $chunk;
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 $this->close();
 
                 return '';
@@ -126,6 +128,8 @@ final class StreamTransport implements Transport
                 continue;
             }
 
+            // feof() оставлен намеренно: write-путь должен активно проверить
+            // liveness (SSL_peek/recv peek) и обнаружить закрытого peer'а до awaitWritable.
             if (\feof($stream)) {
                 $this->close();
 

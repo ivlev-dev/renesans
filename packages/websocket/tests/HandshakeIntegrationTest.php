@@ -20,6 +20,7 @@ use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
+use function Renesans\Coroutine\streamIsEof;
 
 final class HandshakeIntegrationTest extends WebSocketTestCase
 {
@@ -513,7 +514,7 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
                         $chunk = @\fread($connection, 8192);
 
                         if ($chunk === false || $chunk === '') {
-                            if (\feof($connection)) {
+                            if (streamIsEof($connection)) {
                                 break;
                             }
 
@@ -540,7 +541,7 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
                             continue;
                         }
 
-                        if (\feof($connection)) {
+                        if (streamIsEof($connection)) {
                             break;
                         }
 

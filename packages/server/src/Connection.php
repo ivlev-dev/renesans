@@ -16,6 +16,8 @@ use Renesans\Server\Exception\LimitExceededException;
 use Renesans\Server\Exception\TimeoutException;
 use Renesans\Server\Internal\BufferBudget;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class Connection
 {
     private const WRITE_CHUNK_SIZE = 65536;
@@ -634,7 +636,7 @@ final class Connection
             return;
         }
 
-        if (\feof($stream)) {
+        if (streamIsEof($stream)) {
             $this->readEof = true;
             $this->refreshWatcher();
         }

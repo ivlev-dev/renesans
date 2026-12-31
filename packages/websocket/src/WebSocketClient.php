@@ -11,6 +11,8 @@ use Renesans\WebSocket\Internal\Handshake;
 use Renesans\WebSocket\Internal\Io;
 use Renesans\WebSocket\Internal\StreamTransport;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class WebSocketClient
 {
     private const MAX_HEADER_BYTES = 65536;
@@ -341,6 +343,8 @@ final class WebSocketClient
                 continue;
             }
 
+            // feof() здесь оставлен намеренно: write-путь должен активно проверить
+            // liveness закрытого peer'а до перехода в awaitWritable.
             if (\feof($stream)) {
                 throw new HandshakeException('Connection closed during handshake');
             }
@@ -395,7 +399,7 @@ final class WebSocketClient
                 continue;
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 throw new HandshakeException('Connection closed before handshake response was complete');
             }
 

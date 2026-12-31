@@ -10,6 +10,8 @@ use Renesans\WebSocket\Internal\FrameCodec;
 use Renesans\WebSocket\Internal\FrameParser;
 use Renesans\WebSocket\Internal\Io;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class RawClient
 {
     /** @var resource|null */
@@ -271,7 +273,7 @@ final class RawClient
                 continue;
             }
 
-            if (\feof($this->stream)) {
+            if (streamIsEof($this->stream)) {
                 $this->close();
 
                 return $result;
@@ -310,7 +312,7 @@ final class RawClient
                 return $chunk;
             }
 
-            if (\feof($this->stream)) {
+            if (streamIsEof($this->stream)) {
                 $this->close();
 
                 return '';

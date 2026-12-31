@@ -53,6 +53,7 @@ Loop::run();
 - `sleep(...)` — синоним `delay()`.
 - `timeout(Future $future, Duration|int|float $seconds, ?string $message = null): Future` — возвращает `Future`, отклоняемый `TimeoutException` по истечении срока; исходная операция не отменяется.
 - `awaitReadable($stream, ?CancellationToken $token = null): void` и `awaitWritable(...)` — дождаться готовности потока; если поток закрыт/снят извне или произошла ошибка event loop, ожидание отклоняется `StreamClosedException`.
+- `streamIsEof(mixed $stream): bool` — проверка EOF по кэшированному флагу `eof` из `stream_get_meta_data()` без I/O и без `feof()`/`SSL_peek()`; возвращает `true` для не-ресурса. Используется в non-blocking read-циклах, чтобы не переносить уже полученный TLS-record в `SSL_pending()`, невидимый для `Io\Poll\Context::wait()`.
 - `all(iterable $futures)`, `race(iterable $futures)`, `any(iterable $futures)` — обёртки над `Future::all()/race()/any()`.
 
 ## Future и Deferred

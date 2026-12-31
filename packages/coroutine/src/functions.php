@@ -222,6 +222,27 @@ function awaitReadable(mixed $stream, ?CancellationToken $token = null): void
     awaitStream($stream, true, $token);
 }
 
+/**
+ * Non-destructive EOF check for non-blocking streams.
+ *
+ * feof() calls PHP_STREAM_OPTION_CHECK_LIVENESS; on TLS streams it performs
+ * SSL_peek(), which can move an already received TLS record into OpenSSL's
+ * internal buffer (SSL_pending()) without exposing it via the PHP stream
+ * buffer. Io\Poll\Context::wait() checks only the descriptor and the PHP
+ * stream buffer (php-src GH-26251), so a subsequent wait can stall until
+ * timeout. stream_get_meta_data() reads the cached eof flag without any I/O.
+ */
+function streamIsEof(mixed $stream): bool
+{
+    if (!\is_resource($stream)) {
+        return true;
+    }
+
+    $meta = \stream_get_meta_data($stream);
+
+    return $meta['eof'] === true;
+}
+
 function awaitWritable(mixed $stream, ?CancellationToken $token = null): void
 {
     awaitStream($stream, false, $token);

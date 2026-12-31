@@ -13,6 +13,7 @@ use Renesans\EventLoop\StreamWatcher;
 use Renesans\Http\Client\HttpClientOptions;
 
 use function Renesans\Coroutine\awaitWritable;
+use function Renesans\Coroutine\streamIsEof;
 
 final class Connection
 {
@@ -645,7 +646,7 @@ final class Connection
             return;
         }
 
-        if (feof($stream)) {
+        if (streamIsEof($stream)) {
             $this->eof = true;
         }
     }
@@ -695,7 +696,7 @@ final class Connection
                 return true;
             }
 
-            if (feof($stream)) {
+            if (streamIsEof($stream)) {
                 $this->eof = true;
 
                 return false;

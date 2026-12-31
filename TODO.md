@@ -8,3 +8,13 @@
 - [x] **Пересъёмка и калибровка**: `thresholds.json` откалиброван от медиан доступных тихих прогонов (`packages-1/2`, `packages-run-20261223-125823/130509`, `run-all-1..3`, `servers-20261217`, `http*-20261217` + audit-прогоны) с запасом 1.3–2.0× детерминированные / 1.8–2.5× шумные, quick=0.85× full (latest/servers отдельно); шумный `packages-3` (load≈34) не занижал пороги; self-test подтверждает ловлю деградаций, gate больше не имеет запас ×5.95.
 
 Примечание: полную пересъёмку на тихом выделенном хосте выполняет родительский прогон; короткие smoke/self-tests пройдены в benchmark-контейнере.
+
+## CI (прогон `52922994409`, коммит `1db040a`)
+
+- [x] Блокировка и дренаж `SIGUSR2`/`SIGALRM` перед остановкой таймерных процессов (`LeaseRenewer`, `HealthRegistry`), регрессионные тесты, безопасный fallback без `pcntl_sigprocmask`.
+- [x] `allow_public_key_retrieval => true` для MySQL в тестовых хелперах и benchmark-коннекторах (production default fail-closed не менялся).
+- [x] Исправлен `EventLoop::tickInternal`: `readyImmediate` учитывает microtasks после `runDueTimers()`, устранён 15-секундный read-timeout в `http2_multiplex` (1797 req/s, stdev 2.6%).
+- [x] Quick-пороги перекалиброваны от CI-медиан, добавлены `quick_max_rtt_p99_ms`, `max_stdev_percent` и self-tests; обновлены `THRESHOLDS.md`/`README.md`.
+- [x] HTTP/1 и h2c-upgrade: при ошибке записи тела/закрытии peer возвращается уже полученный ранний ответ, соединение закрывается и не переиспользуется; тесты `H2cUpgradeBodyIntegrationTest` (294 теста http-client зелёные).
+- [ ] `run-http-client --h2c --tls --competitors --quick`: плавающая 1 ошибка на 15000 и stdev 85.9% в `http_client_tls_concurrent` (один раунд ~28с) — причина не найдена, диагностика и фикс не завершены.
+- [ ] Повторный полный прогон проверок, коммит/пуш исправлений и зелёный CI после прогона `52922994409` (сейчас `failure`).

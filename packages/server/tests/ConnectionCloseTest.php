@@ -259,10 +259,33 @@ final class ConnectionCloseTest extends ServerTestCase
      */
     private function createTcpPair(): array
     {
-        $listener = \stream_socket_server('tcp://127.0.0.1:0');
+        // Буферы задаются в контексте сокета: ext-sockets может отсутствовать,
+        // а без ограничения 8 MiB на хостах с автотюнингом TCP пишутся целиком.
+        $context = \stream_context_create([
+            'socket' => [
+                'so_sndbuf' => 65536,
+                'so_rcvbuf' => 65536,
+            ],
+        ]);
+        $errno = 0;
+        $errstr = '';
+        $listener = \stream_socket_server(
+            'tcp://127.0.0.1:0',
+            $errno,
+            $errstr,
+            \STREAM_SERVER_BIND | \STREAM_SERVER_LISTEN,
+            $context,
+        );
         $this->assertIsResource($listener);
         $name = \stream_socket_get_name($listener, false);
-        $client = \stream_socket_client('tcp://' . $name);
+        $client = \stream_socket_client(
+            'tcp://' . $name,
+            $errno,
+            $errstr,
+            1.0,
+            \STREAM_CLIENT_CONNECT,
+            $context,
+        );
         $this->assertIsResource($client);
         $accepted = \stream_socket_accept($listener, 1.0);
         $this->assertIsResource($accepted);

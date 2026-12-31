@@ -2,7 +2,26 @@
     "name": "renesans/events",
     "description": "Renesans event dispatcher with listeners, subscribers and async listeners",
     "type": "library",
+    "keywords": [
+        "php",
+        "events",
+        "event-dispatcher",
+        "async",
+        "pub-sub",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/events",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/events"
+    },
     "require": {
         "php": "^8.6",
         "psr/container": "^2.0",

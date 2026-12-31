@@ -2,7 +2,25 @@
     "name": "renesans/webdav",
     "description": "Renesans WebDAV Class 2 server with pluggable storage, property and lock backends",
     "type": "library",
+    "keywords": [
+        "php",
+        "webdav",
+        "server",
+        "storage",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/webdav",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/webdav"
+    },
     "require": {
         "php": "^8.6",
         "ext-dom": "*",

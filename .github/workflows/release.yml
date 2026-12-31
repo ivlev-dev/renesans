@@ -3,16 +3,19 @@ name: Release
 "on":
   push:
     tags:
-      - 'v*.*.*'
+      # SemVer 2.0 vX.Y.Z с pre-release (-...) и/или build (+...);
+      # строгий формат тега проверяет scripts/check-release-version.php.
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Существующий SemVer-тег монорепозитория (vX.Y.Z)'
+        description: 'Существующий SemVer-тег монорепозитория (vX.Y.Z, допускаются pre-release/build)'
         required: true
         type: string
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
@@ -22,7 +25,7 @@ jobs:
   release:
     name: Проверка версии и GitHub Release
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Получить репозиторий
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -30,42 +33,120 @@ jobs:
           ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0
 
-      - name: Проверить SemVer-тег, манифесты, CHANGELOG и LICENSE пакетов
+      - name: Проверить структуру пакетов и версии релиза
         env:
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           if [ ! -f LICENSE ]; then echo "Нет корневого LICENSE"; exit 1; fi
           for pkg in packages/*; do
+            if [ ! -d "$pkg" ]; then continue; fi
             if [ ! -f "$pkg/LICENSE" ] || [ ! -f "$pkg/CHANGELOG.md" ] || [ ! -f "$pkg/README.md" ]; then
               echo "Неполный пакет: $pkg (нужны LICENSE, CHANGELOG.md, README.md)"; exit 1
             fi
             if [ ! -f "$pkg/composer.json" ]; then echo "Нет composer.json в $pkg"; exit 1; fi
           done
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app \
+            php:8.6-cli@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50 \
+            php scripts/check-release-version.php --tag="$RELEASE_TAG"
+
+      - name: Проверить успешный CI workflow для коммита тега
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          CI_NO_RUN_WAIT_SECONDS: '120'
+          CI_WAIT_SECONDS: '600'
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          echo "Проверка CI workflow ci.yml для коммита тега $RELEASE_TAG: $sha"
           python3 - <<'PY'
-          import json, os, re, sys
-          tag = os.environ['RELEASE_TAG']
-          if re.fullmatch(r'v\d+\.\d+\.\d+', tag) is None:
-              sys.exit(f'Тег должен иметь формат SemVer vX.Y.Z: {tag}')
-          version = tag[1:]
-          manifests = ['composer.json', 'skeleton/composer.json', 'benchmarks/composer.json']
-          for manifest in manifests:
-              data = json.load(open(manifest, encoding='utf-8'))
-              versions = {
-                  dependency: package_version
-                  for repository in data.get('repositories', [])
-                  if isinstance(repository, dict)
-                  for dependency, package_version in (repository.get('options', {}).get('versions', {}) or {}).items()
-              }
-              if not versions:
-                  sys.exit(f'{manifest}: не найдены repositories.options.versions')
-              wrong = {name: value for name, value in versions.items() if value != version}
-              if wrong:
-                  sys.exit(f'{manifest}: версии не совпадают с тегом {tag}: {wrong}')
-          changelog = open('CHANGELOG.md', encoding='utf-8').read()
-          if f'## [{version}]' not in changelog:
-              sys.exit(f'CHANGELOG.md: нет раздела ## [{version}]')
-          print(f'SemVer-тег {tag} подтверждён для {len(manifests)} манифестов и CHANGELOG.md')
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+
+          sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          no_run_wait = int(os.environ.get('CI_NO_RUN_WAIT_SECONDS', '120'))
+          wait_limit = int(os.environ.get('CI_WAIT_SECONDS', '600'))
+          started = time.monotonic()
+
+
+          def list_runs():
+              result = subprocess.run(
+                  [
+                      'gh', 'run', 'list',
+                      '--workflow=ci.yml',
+                      '--commit', sha,
+                      '--limit', '50',
+                      '--json', 'databaseId,headSha,status,conclusion,event,url,workflowName,createdAt',
+                  ],
+                  text=True,
+                  capture_output=True,
+              )
+              if result.returncode != 0:
+                  sys.exit(f'Не удалось получить список запусков CI для {sha}: {result.stderr.strip()}')
+              runs = json.loads(result.stdout or '[]')
+              return [run for run in runs if run.get('headSha') == sha]
+
+
+          def describe(runs):
+              lines = []
+              for run in runs:
+                  lines.append(
+                      f"  - {run.get('event')}: status={run.get('status')} "
+                      f"conclusion={run.get('conclusion')} {run.get('url')}"
+                  )
+              return '\n'.join(lines)
+
+
+          def fail(message):
+              print(f'ОШИБКА: {message}', file=sys.stderr)
+              sys.exit(1)
+
+
+          announced_wait = False
+          while True:
+              runs = list_runs()
+              if runs:
+                  successes = [
+                      run for run in runs
+                      if run.get('status') == 'completed' and run.get('conclusion') == 'success'
+                  ]
+                  if successes:
+                      print(f'CI OK: успешный запуск ci.yml для {sha}:')
+                      print(describe(successes))
+                      sys.exit(0)
+                  pending = [run for run in runs if run.get('status') != 'completed']
+                  if pending:
+                      elapsed = time.monotonic() - started
+                      if elapsed >= wait_limit:
+                          fail(
+                              f'CI для коммита {sha} не завершился успешно за {wait_limit} с '
+                              f'(есть незавершённые запуски):\n{describe(runs)}\n'
+                              'Дождитесь успешного CI на этом коммите и перезапустите Release.'
+                          )
+                      if not announced_wait:
+                          print(f'CI для {sha} ещё выполняется, ожидаю до {wait_limit} с...')
+                          announced_wait = True
+                      time.sleep(15)
+                      continue
+                  fail(
+                      f'Для коммита {sha} нет успешного запуска CI workflow ci.yml:\n{describe(runs)}\n'
+                      'Нужен зелёный CI на этом коммите (push в main / PR / workflow_dispatch CI).'
+                  )
+              else:
+                  elapsed = time.monotonic() - started
+                  if elapsed >= no_run_wait:
+                      fail(
+                          f'Для коммита {sha} не найден запуск CI workflow ci.yml за {no_run_wait} с. '
+                          'Запушьте коммит в main и дождитесь успешного CI, затем запустите Release.'
+                      )
+                  if not announced_wait:
+                      print(f'Запуск CI для {sha} пока не найден, ожидаю появления (до {no_run_wait} с)...')
+                      announced_wait = True
+                  time.sleep(10)
           PY
 
       - name: Валидировать composer-манифесты

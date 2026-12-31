@@ -2,7 +2,26 @@
     "name": "renesans/filesystem",
     "description": "Renesans filesystem abstractions, local and S3 drivers, signed URLs and uploads",
     "type": "library",
+    "keywords": [
+        "php",
+        "filesystem",
+        "storage",
+        "s3",
+        "signed-url",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/filesystem",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/filesystem"
+    },
     "require": {
         "php": "^8.6",
         "ext-dom": "*",

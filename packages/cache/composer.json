@@ -2,7 +2,26 @@
     "name": "renesans/cache",
     "description": "Renesans PSR-6 and PSR-16 cache with memory, file and Redis stores",
     "type": "library",
+    "keywords": [
+        "php",
+        "cache",
+        "psr-6",
+        "psr-16",
+        "redis",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/cache",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/cache"
+    },
     "require": {
         "php": "^8.6",
         "psr/cache": "^3.0",

@@ -2,7 +2,25 @@
     "name": "renesans/testing",
     "description": "Renesans application testing helpers and fakes for HTTP, auth, sessions, mailer and security",
     "type": "library",
+    "keywords": [
+        "php",
+        "testing",
+        "fakes",
+        "helpers",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/testing",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/testing"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-client": "^1.0",

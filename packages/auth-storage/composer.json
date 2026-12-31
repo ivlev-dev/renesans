@@ -2,7 +2,26 @@
     "name": "renesans/auth-storage",
     "description": "Renesans database persistence core for auth storage: SQL schema, table names, dialect helpers and base store",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "storage",
+        "database",
+        "sql",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage"
+    },
     "require": {
         "php": "^8.6",
         "renesans/database": "^0.1.0"

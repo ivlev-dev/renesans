@@ -2,7 +2,26 @@
     "name": "renesans/oauth2-client",
     "description": "Renesans PSR-18 OAuth2 client with authorization code PKCE, refresh rotation and token storage",
     "type": "library",
+    "keywords": [
+        "php",
+        "oauth2",
+        "client",
+        "pkce",
+        "psr-18",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/oauth2-client",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/oauth2-client"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

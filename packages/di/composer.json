@@ -2,7 +2,26 @@
     "name": "renesans/di",
     "description": "Renesans coroutine-aware dependency injection container",
     "type": "library",
+    "keywords": [
+        "php",
+        "dependency-injection",
+        "di",
+        "container",
+        "coroutine",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/di",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/di"
+    },
     "require": {
         "php": "^8.6",
         "psr/container": "^2.0",

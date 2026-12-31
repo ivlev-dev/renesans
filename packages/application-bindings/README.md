@@ -6,9 +6,14 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/application-bindings
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/application-bindings":"0.1.0"}}}'
+composer require renesans/application-bindings:^0.1.0
 ```
+
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
 
 Пакет требует PHP `^8.6`, `ext-openssl`, PSR-интерфейсы (`psr/cache`, `psr/event-dispatcher`, `psr/http-client`, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `psr/simple-cache`), `renesans/application`, `renesans/console` и предметные пакеты, провайдеры/команды которых он поставляет. Расширение `ext-pcntl` опционально (`suggest`), `renesans/auth-storage-rate-limit` и драйверы БД (`renesans/database-mysql|postgres|sqlite`) — опциональные интеграции (`suggest`).
 

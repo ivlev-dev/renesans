@@ -2,7 +2,25 @@
     "name": "renesans/testing-phpunit",
     "description": "PHPUnit assertion helpers for Renesans testing package (ResponseAssertions, MailerTester, FakeHttpClient)",
     "type": "library",
+    "keywords": [
+        "php",
+        "testing",
+        "phpunit",
+        "assertions",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/testing-phpunit",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/testing-phpunit"
+    },
     "require": {
         "php": "^8.6",
         "phpunit/phpunit": "^12.0 || ^13.0",

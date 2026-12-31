@@ -1,5 +1,9 @@
 # Renesans
 
+[![CI](https://github.com/ivlev-dev/renesans/actions/workflows/ci.yml/badge.svg)](https://github.com/ivlev-dev/renesans/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/ivlev-dev/renesans/releases)
+[![PHP](https://img.shields.io/badge/PHP-8.6-777BB4?logo=php&logoColor=white)](https://www.php.net/)
+
 **Renesans** — асинхронный backend-фреймворк для **PHP 8.6**: монорепозиторий Composer-пакетов
 `renesans/*`, собственный event loop и корутины, собственные сетевые серверы и клиенты,
 ORM, миграции, очереди, планировщик, полноценный auth/security-стек, наблюдаемость и готовый
@@ -11,8 +15,8 @@ ORM, миграции, очереди, планировщик, полноцен�
 - **Деплой:** поддерживается собственный runtime [`renesans/runtime`](packages/runtime/README.md)
   (PHP CLI-процессы, graceful shutdown/reload, TLS-reload). Адаптеров PHP-FPM/RoadRunner и
   аналогов нет.
-- **Текущая линия пакетов:** `0.1.0`; невыпущенные изменения — в `[Unreleased]`
-  [`CHANGELOG.md`](CHANGELOG.md) (76 пакетов).
+- **Версия:** `0.1.0` (релиз 2026-12-31); текущая линия пакетов — `0.1.0`, изменения после
+  релиза — в `[Unreleased]` [`CHANGELOG.md`](CHANGELOG.md) (76 пакетов).
 - **Документация:** [`docs/`](docs/index.md) (MkDocs-сайт), [`README.en.md`](README.en.md)
   (English overview), [`docs/en/`](docs/en/index.md) (English guides).
 
@@ -1266,7 +1270,7 @@ timestamp-отчёты и внешние скрипты под `*-run-<run_id>.j
 
 ## Пакеты
 
-Всего **76** пакетов (линия `0.1.0`, невыпущенные изменения — в `[Unreleased]`); у каждого есть
+Всего **76** пакетов (линия `0.1.0`, релиз 2026-12-31; изменения после релиза — в `[Unreleased]`); у каждого есть
 `packages/<name>/README.md`; тесты HTTP-слоя лежат в `packages/http/tests`. Корневой `composer.json` подключает `packages/*` как
 path-репозитории, поэтому в монорепо они доступны по именам. Полный справочник —
 [`docs/reference/packages.md`](docs/reference/packages.md).

@@ -2,7 +2,26 @@
     "name": "renesans/scheduler",
     "description": "Renesans cron scheduler with jobs, due checks and event-loop integration",
     "type": "library",
+    "keywords": [
+        "php",
+        "scheduler",
+        "cron",
+        "jobs",
+        "async",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/scheduler",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/scheduler"
+    },
     "require": {
         "php": "^8.6",
         "psr/log": "^3.0",

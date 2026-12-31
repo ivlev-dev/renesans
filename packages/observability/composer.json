@@ -2,7 +2,26 @@
     "name": "renesans/observability",
     "description": "Renesans observability: Prometheus metrics, OpenTelemetry tracing, access logs and health endpoints",
     "type": "library",
+    "keywords": [
+        "php",
+        "observability",
+        "prometheus",
+        "opentelemetry",
+        "metrics",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/observability",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/observability"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-client": "^1.0",

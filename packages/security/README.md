@@ -6,9 +6,14 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/security
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/security":"0.1.0"}}}'
+composer require renesans/security:^0.1.0
 ```
+
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
 
 Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`. Для тестов пакет подключает через `require-dev` `renesans/rate-limit` (а также `renesans/cookie`, `renesans/jwt`, `renesans/webauthn`), поэтому тесты пакета самодостаточны и запускаются без установки интеграционных пакетов в runtime. `ClientIpRateLimitKeyResolver` перенесён в [`renesans/rate-limit`](../rate-limit/README.md) (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), поэтому `security` не зависит от `rate-limit`.
 

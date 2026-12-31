@@ -2,7 +2,26 @@
     "name": "renesans/security",
     "description": "Renesans security headers, trusted proxy handling, CSP and parser fuzz/conformance helpers",
     "type": "library",
+    "keywords": [
+        "php",
+        "security",
+        "headers",
+        "csp",
+        "http",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/security",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/security"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",

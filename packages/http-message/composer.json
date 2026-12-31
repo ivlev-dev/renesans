@@ -2,7 +2,26 @@
     "name": "renesans/http-message",
     "description": "Renesans PSR-7 and PSR-17 HTTP message implementation",
     "type": "library",
+    "keywords": [
+        "php",
+        "http",
+        "psr-7",
+        "psr-17",
+        "http-message",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-message",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-message"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-factory": "^1.1",

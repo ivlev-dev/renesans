@@ -2,7 +2,26 @@
     "name": "renesans/application-bindings",
     "description": "Service providers and console commands integrating Renesans domain packages with Application",
     "type": "library",
+    "keywords": [
+        "php",
+        "framework",
+        "service-provider",
+        "bindings",
+        "console",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/application-bindings",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/application-bindings"
+    },
     "require": {
         "ext-openssl": "*",
         "php": "^8.6",

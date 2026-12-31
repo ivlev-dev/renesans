@@ -2,7 +2,25 @@
     "name": "renesans/console",
     "description": "Renesans console input/output, commands and console kernel",
     "type": "library",
+    "keywords": [
+        "php",
+        "console",
+        "cli",
+        "commands",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/console",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/console"
+    },
     "require": {
         "php": "^8.6"
     },

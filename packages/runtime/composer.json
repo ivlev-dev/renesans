@@ -2,7 +2,26 @@
     "name": "renesans/runtime",
     "description": "Renesans production runtime process manager with multi-worker, graceful reload and TLS certificate reload",
     "type": "library",
+    "keywords": [
+        "php",
+        "runtime",
+        "process-manager",
+        "workers",
+        "server",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/runtime",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/runtime"
+    },
     "require": {
         "php": "^8.6",
         "ext-pcntl": "*",

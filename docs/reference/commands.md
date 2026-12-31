@@ -16,6 +16,8 @@
 | `make test [ARGS=...]` | PHPUnit (`--testsuite=DI`, `--filter=...`) |
 | `make analyse [ARGS=...]` | PHPStan level 8 (по `phpstan.neon`; можно передать пути в `ARGS`, например `packages/orm/src`) |
 | `make deps-check` | Проверка зависимостей пакетов (`scripts/check-package-dependencies.php`) |
+| `make version-check TAG=v0.1.0` | Проверка версий релиза (`scripts/check-release-version.php --tag=...`: `options.versions`, зависимости `renesans/*`, баннеры README, раздел CHANGELOG) |
+| `make version-bump VERSION=0.2.0` | Обновить версии в манифестах и баннерах `packages/*/README.md` (`scripts/check-release-version.php --set=... --write`; `CHANGELOG.md` не создаёт) |
 | `make cs` / `make cs-fix` | PHP-CS-Fixer PSR-12 по всему проекту (`--dry-run` / исправление) |
 | `make docs-api` | Перегенерация API reference (`scripts/generate-api-reference.php`) |
 | `make bench-build` | Собрать benchmark-образ |
@@ -124,6 +126,8 @@ php scripts/generate-api-reference.php      # или make docs-api; CI пров�
 php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70 --min-branch=40 --min-file-line=1 --min-class-line=1
 php scripts/check-package-dependencies.php
 php scripts/check-code-hygiene.php          # пустой catch/@ с обоснованием, eval allowlist, unserialize
+php scripts/check-release-version.php --tag=v0.1.0
+php scripts/check-release-version.php --set=0.2.0  # бамп версий в манифестах/README (без CHANGELOG)
 ```
 
 `scripts/check-code-hygiene.php` проверяет `packages/*/src`: пустой `catch` только с

@@ -2,7 +2,26 @@
     "name": "renesans/http-client",
     "description": "Renesans coroutine-aware PSR-18 HTTP/1.1 client",
     "type": "library",
+    "keywords": [
+        "php",
+        "http",
+        "http-client",
+        "psr-18",
+        "async",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-client",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-client"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-client": "^1.0",

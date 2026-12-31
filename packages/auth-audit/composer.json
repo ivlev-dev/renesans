@@ -2,7 +2,26 @@
     "name": "renesans/auth-audit",
     "description": "Renesans authentication audit log interfaces, events, trail and PSR-3 logger adapter",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "audit",
+        "security",
+        "psr-3",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-audit",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-audit"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",

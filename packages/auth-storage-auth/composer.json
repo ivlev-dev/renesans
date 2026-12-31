@@ -2,7 +2,26 @@
     "name": "renesans/auth-storage-auth",
     "description": "Renesans database persistence adapters for auth tokens (API tokens, remember-me, password reset and email verification)",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "storage",
+        "tokens",
+        "database",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-auth",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-auth"
+    },
     "require": {
         "php": "^8.6",
         "renesans/auth": "^0.1.0",

@@ -5,13 +5,16 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект следует [Semantic Versioning](https://semver.org/lang/ru/).
 
-> Примечание: git-теги/релизы для версий пока не публиковались, поэтому ссылки на GitHub
-> Releases/compare не используются. Раздел `[Unreleased]` описывает изменения после базовой линии
-> пакетов `0.1.0`.
+> Примечание: `0.1.0` (2026-12-31) — первый публичный релиз монорепозитория; раздел
+> `[Unreleased]` описывает изменения после релиза `0.1.0`. Ссылки на GitHub Releases/compare
+> внутри записей пока не используются (версии публикуются git-тегами/GitHub Releases).
 
 ## [Unreleased]
 
-Изменения после базовой линии `0.1.0`: 76 пакетов вместо 60, развязка слоёв через
+## [0.1.0] - 2026-12-31
+
+Первый публичный релиз монорепозитория Renesans (вся линия `0.1.0`): **76** пакетов
+(расширение внутренней базовой линии из 60 пакетов), развязка слоёв через
 `renesans/application-bindings`, разделение HTTP и auth/RBAC на пакеты, Fiber-локальный
 контекст loop/корутин, новые SQL/auth-пакеты, декомпозиция крупных классов и security
 hardening по умолчанию.
@@ -101,6 +104,34 @@ hardening по умолчанию.
   Router (11.1→5.1 µs), кэш решений CORS preflight (10.6→5.0 µs), кэш разбора CSP (5.13→0.72 µs),
   переиспользование времени/`writeAt`/`readAt` в сессиях (~6–8%), буферизация небольших
   non-seekable загрузок (59.6→30.1 µs), сокращение аллокаций `TimerQueue` (−4 MB peak).
+- `Renesans\Coroutine\streamIsEof()` — недеструктивная проверка EOF для неблокирующих потоков
+  через `stream_get_meta_data()` (без `feof()`/`SSL_peek()`/`SSL_pending()`), используется в
+  TLS read-путях вместо `feof()`.
+- Регрессионные тесты TLS EOF/`SSL_pending` с удержанием payload в OpenSSL-буфере:
+  `http-client/tests/TlsEofPollTest.php`, `websocket/tests/TlsStreamEofPollTest.php`,
+  `database-mysql/tests/PacketStreamTlsEofTest.php`,
+  `database-postgres/tests/PostgresConnectionTlsEofTest.php` и `TlsHandshakeTest.php`,
+  `quic/tests/StreamByteTransportTlsEofPollTest.php`, `mailer/tests/SmtpTransportTest.php`.
+- Бенчмарки: флаг `check-thresholds.php --fail-on-noisy` (жёсткий `FAIL` по порогам даже на
+  шумном хосте), пороги `max_stdev_percent`/`quick_max_rtt_p99_ms` в `thresholds.json`; поле
+  `first_error` (время, класс и сообщение первой ошибки) в отчётах `run-http-client.php`,
+  покомандный `min_round_max_streams_at_start`/`round_max_streams_at_start` в `run-http2.php`.
+- Event loop на нативном Polling API PHP 8.6, Fiber-корутины, DI-контейнер,
+  reflection-кэш, конфигурация и окружение.
+- HTTP/1.1, HTTP/2, WebSocket, TLS, TCP-серверы и HTTP-клиент, DNS-клиент,
+  собственный production runtime (`renesans/runtime`) без FPM/RoadRunner.
+- Собственный PSR-3 логгер, консоль, PSR-6/PSR-16 кэш (memory/file/Redis),
+  Redis-клиент, wire-протоколы PostgreSQL/MySQL, SQLite-драйвер, ORM,
+  миграции, MongoDB/ODM, Qdrant, Manticore, WebDAV, filesystem и S3.
+- Auth-стек: аутентификация и guard'ы, сессии, cookie, CSRF, JWT, пароли,
+  rate limit, двухфакторная аутентификация (TOTP/HOTP), WebAuthn/passkeys,
+  OAuth2 server/client, OIDC, SQL/ORM-хранилища (`auth-storage`), OpenAPI,
+  валидация, сериализация, шифрование, почта, очереди, планировщик, события,
+  observability, testing-хелперы, security headers и translation.
+- Каркас приложения `skeleton` (API-only, без шаблонизатора) с консолью,
+  миграциями SQLite, ORM-сущностью и JSON API аутентификации.
+- Бенчмарки и пороговые проверки производительности (`benchmarks/thresholds.json`,
+  `benchmarks/bin/check-thresholds.php`).
 
 ### Changed
 
@@ -311,6 +342,17 @@ hardening по умолчанию.
   исходника — старые кэши пересобираются автоматически.
 
 - **Runtime command workers (BC):** фиксированный fallback готовности 0.15 с удалён. Command-воркер по умолчанию становится `Ready` только после реального подтверждения: создание файла из `RENESANS_READY_FILE` (или `ERR <текст>`), строка `READY`/`ERR <текст>` в stdout/stderr, либо появление слушающего TCP/IPv6/Unix-сокета у процесса/потомков. Неподтверждённый воркер остаётся `Starting`, по `startupTimeout` убивается и перезапускается; при reload старый воркер продолжает работать до готовности нового (или port-conflict `ERR`, по которому слот освобождается для повтора). Legacy-командам без readiness-протокола нужен явный opt-in `RuntimeOptions($commandReadyFallback: <секунды>)`: он помечает воркер `Ready` с предупреждением `command worker marked ready without confirmation`. Тестам/фикстурам с command-воркерами без сокета теперь нужен `RENESANS_READY_FILE`/opt-in.
+
+- **Бенчмарки/CI (шумный хост и shared runner):** `check-thresholds.php` на шумном отчёте
+  (`environment.noisy=true` или `load_per_cpu` не ниже порога) понижает нарушения throughput/p99/
+  `max_stdev_percent` до `WARN` (флаг `--fail-on-noisy` сохраняет `FAIL` для dedicated runner'ов),
+  при этом ошибки/`non_2xx`/`socket_errors`/`warnings`/память/`rounds`/JIT/режим/
+  `--require-services` всегда дают `FAIL`. Quick-пороги откалиброваны под разнородные shared
+  CI runner'ы (введены `quick_max_rtt_p99_ms` для SQLite/ODM/Manticore и
+  `max_stdev_percent=30` для `http2_multiplex`), `run-http2.php` проверяет
+  `min_round_max_streams_at_start` по каждому раунду, benchmark-коннекторы MySQL передают
+  `allow_public_key_retrieval => true` только для бенчмарков (production-дефолт не изменён).
+
 ### Security
 
 - **Device verification CSRF/Origin:** `DeviceVerificationEndpoint` больше не генерирует случайный per-process CSRF-секрет: без `deviceVerificationCsrfSecret`/`csrfSecret` или `csrfValidator` конструктор fail-closed (`InvalidArgumentException`). Для cookie-сессий `approve/deny` всегда требуют валидный `csrf_token` (или callback), строгую same-origin проверку `Origin`/`Referer`/`Sec-Fetch-Site`; отсутствие всех origin-заголовков у браузерного запроса отклоняется 403 (явный `allowOriginlessBrowserRequests: true` только для тестов/CLI). Non-browser-клиенты используют `csrf_token` из GET, `csrfValidator` или доверенный атрибут `deviceVerificationVerified=true`; документировано в README.
@@ -399,6 +441,36 @@ hardening по умолчанию.
   и policy-aware discovery-кеш, JSON `ConfigCache` с fail-closed без `ext-posix`, timing-выравнивание
   reset/verification), гигиену кода и декомпозицию провайдеров, бенчмарки и CI; API Reference
   перегенерирован (новый пакет `network-policy`, изменённые OIDC/Config).
+- **TLS non-blocking read (`feof()`/`SSL_pending`):** в read-путях TLS-клиентов `feof()` заменён
+  на `Renesans\Coroutine\streamIsEof()` (`http-client/Internal/Connection`, `server/Connection`,
+  `websocket` `Internal/StreamTransport`/`WebSocketClient`, `database-postgres`
+  `PostgresConnection`/`Internal/TlsHandshake`, `database-mysql` `Internal/PacketStream`/
+  `Internal/TlsHandshake`, `redis` `RedisConnection`/`Internal/TlsHandshake`, `mongodb`
+  `Internal/Connection`/`Internal/TlsHandshake`, `mailer/Internal/SmtpConnection`, `quic`
+  `WebTransport/Http2/StreamByteTransport`): `feof()` вызывает `SSL_peek()`, переносит уже
+  полученную TLS-запись во внутренний буфер OpenSSL (`SSL_pending()`) и последующий
+  `Io\Poll` wait мог зависнуть до таймаута; write-пути намеренно сохраняют `feof()` для
+  активной проверки liveness peer'а.
+- **HTTP-client HTTP/1.1:** при обрыве записи тела запроса (peer закрыл соединение/ошибка
+  записи) клиент дожидается и возвращает уже полученный ранний HTTP/1.1-ответ вместо отказа;
+  соединение не переиспользуется (тело не записано), `StreamClosedException` маппится в
+  `TransportException`; `exchangeHttp1Head()`/`awaitHttp1Head()` разводят гонку чтения и записи.
+- **Runtime reload:** запоздалый `READY` от воркера старого поколения больше не останавливает
+  новый воркер в слоте (`stopRetiringInSlot()` только при `generation === $this->generation`),
+  добавлен регрессионный тест `RuntimeReloadTest` с медленным reload-воркером.
+- **Гонки сигналов (`SIGUSR2`/`SIGALRM`):** `HealthRegistry` (таймаут health-check) и
+  `LeaseRenewer` (таймер продления lease) блокируют сигнал через `pcntl_sigprocmask` на время
+  снятия/восстановления обработчика, отбрасывают отложенный сигнал и безопасно восстанавливают
+  предыдущий handler/`pcntl_async_signals` — устранены гонки, когда снятие таймера перетирало
+  новый/чужой обработчик.
+- **Event loop:** `EventLoop::tickInternal()` учитывает непустую очередь microtasks в
+  `readyImmediate`; resume-корутины, запланированные `runDueTimers()` в начале тика, больше не
+  ждут следующего таймера/read-timeout (исправляло `stdev=142%` в `http2_multiplex`).
+- **Тесты/бенчмарки:** `packages/server/tests/ConnectionCloseTest.php` и `ConnectionWriteTest.php`
+  ограничивают TCP-буферы сокетов, чтобы тесты close/write не зависели от размера
+  kernel-буферов; `run-http-client.php` фиксирует `first_error` для диагностики ошибок
+  HTTP-клиентских сценариев; `run-http2.php` проверяет `min_round_max_streams_at_start` в каждом
+  раунде (раньше — только максимум).
 
 ### Removed / Breaking changes
 
@@ -468,26 +540,3 @@ hardening по умолчанию.
     без TLS запрещён; DB/Redis/Mongo TLS по умолчанию; `http-core` требует `ext-zlib`; benchmarks
     thresholds v2 и новая семантика `--quick`/метаданных отчётов; `Deferred::whenSettled(): int`;
     `DatabaseTokenStore` encryption v2.
-
-## [0.1.0] - 2026-12-19
-
-Первый публичный релиз монорепозитория Renesans.
-
-### Added
-
-- Event loop на нативном Polling API PHP 8.6, Fiber-корутины, DI-контейнер,
-  reflection-кэш, конфигурация и окружение.
-- HTTP/1.1, HTTP/2, WebSocket, TLS, TCP-серверы и HTTP-клиент, DNS-клиент,
-  собственный production runtime (`renesans/runtime`) без FPM/RoadRunner.
-- Собственный PSR-3 логгер, консоль, PSR-6/PSR-16 кэш (memory/file/Redis),
-  Redis-клиент, wire-протоколы PostgreSQL/MySQL, SQLite-драйвер, ORM,
-  миграции, MongoDB/ODM, Qdrant, Manticore, WebDAV, filesystem и S3.
-- Auth-стек: аутентификация и guard'ы, сессии, cookie, CSRF, JWT, пароли,
-  rate limit, двухфакторная аутентификация (TOTP/HOTP), WebAuthn/passkeys,
-  OAuth2 server/client, OIDC, SQL/ORM-хранилища (`auth-storage`), OpenAPI,
-  валидация, сериализация, шифрование, почта, очереди, планировщик, события,
-  observability, testing-хелперы, security headers и translation.
-- Каркас приложения `skeleton` (API-only, без шаблонизатора) с консолью,
-  миграциями SQLite, ORM-сущностью и JSON API аутентификации.
-- Бенчмарки и пороговые проверки производительности (`benchmarks/thresholds.json`,
-  `benchmarks/bin/check-thresholds.php`).

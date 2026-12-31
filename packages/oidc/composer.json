@@ -2,7 +2,26 @@
     "name": "renesans/oidc",
     "description": "Renesans OpenID Connect relying party and provider on top of OAuth2 and JWT",
     "type": "library",
+    "keywords": [
+        "php",
+        "oidc",
+        "openid-connect",
+        "oauth2",
+        "jwt",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/oidc",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/oidc"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

@@ -2,7 +2,26 @@
     "name": "renesans/webauthn",
     "description": "Renesans WebAuthn/FIDO2 passkeys server ceremonies, CBOR and COSE verification",
     "type": "library",
+    "keywords": [
+        "php",
+        "webauthn",
+        "fido2",
+        "passkeys",
+        "authentication",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/webauthn",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/webauthn"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

@@ -118,8 +118,8 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 
 ## Подключение пакетов вручную
 
-Текущая линия пакетов — `0.1.0` (невыпущенные изменения — в разделе `[Unreleased]`
-[`CHANGELOG.md`](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)); в манифестах пакетов поле `version` не дублируется.
+Текущая линия пакетов — `0.1.0` (релиз 2026-12-31; изменения после релиза — в разделе
+`[Unreleased]` [`CHANGELOG.md`](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)); в манифестах пакетов поле `version` не дублируется.
 Namespace доменных пакетов — `Renesans\<Package>`, Integration-слой —
 `Renesans\Bindings\<Domain>` (`renesans/application-bindings`, 76 пакетов всего). Минимальный
 пример на `Application` + `HttpKernel`:

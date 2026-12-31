@@ -2,7 +2,26 @@
     "name": "renesans/oauth2-server",
     "description": "Renesans OAuth2 authorization server with PKCE, refresh rotation, introspection and revocation",
     "type": "library",
+    "keywords": [
+        "php",
+        "oauth2",
+        "server",
+        "pkce",
+        "authorization",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/oauth2-server",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/oauth2-server"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

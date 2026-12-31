@@ -2,7 +2,25 @@
     "name": "renesans/validation",
     "description": "Renesans validation library with attribute-based constraints",
     "type": "library",
+    "keywords": [
+        "php",
+        "validation",
+        "constraints",
+        "attributes",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/validation",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/validation"
+    },
     "require": {
         "php": "^8.6",
         "renesans/reflection": "^0.1.0",

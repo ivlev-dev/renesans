@@ -2,7 +2,26 @@
     "name": "renesans/auth-rbac",
     "description": "Renesans RBAC authorization: Gate, roles, permissions, hierarchy, SQL registry and schema",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "rbac",
+        "authorization",
+        "permissions",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-rbac",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-rbac"
+    },
     "require": {
         "php": "^8.6",
         "renesans/auth-audit": "^0.1.0",

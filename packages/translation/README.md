@@ -8,17 +8,22 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/translation
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/translation":"0.1.0"}}}'
+composer require renesans/translation:^0.1.0
 ```
 
-Для `Middleware\LocaleMiddleware` (PSR-15) и работы с PSR-7 запросами/ответами добавьте зависимости:
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
+
+Для `Middleware\LocaleMiddleware` (PSR-15) и работы с PSR-7 запросами/ответами добавьте публичные зависимости из Packagist:
 
 ```bash
 composer require psr/http-message psr/http-server-middleware psr/http-server-handler
 ```
 
-Для корутинно-изолированной локали рекомендуется установить `renesans/coroutine`; пакет использует его опционально (если класс `Renesans\Coroutine\Coroutine` доступен), а без него применяет стек областей для последовательных запросов.
+Для корутинно-изолированной локали рекомендуется подключить `renesans/coroutine` из того же path-репозитория (версия `0.1.0`); пакет использует его опционально (если класс `Renesans\Coroutine\Coroutine` доступен), а без него применяет стек областей для последовательных запросов.
 
 ## Быстрый старт
 

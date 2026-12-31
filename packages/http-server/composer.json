@@ -2,7 +2,26 @@
     "name": "renesans/http-server",
     "description": "Renesans coroutine HTTP/1.1 and HTTP/2 server transport built on renesans/http-core",
     "type": "library",
+    "keywords": [
+        "php",
+        "http",
+        "http-server",
+        "http2",
+        "server",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-server",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-server"
+    },
     "require": {
         "php": "^8.6",
         "psr/event-dispatcher": "^1.0",

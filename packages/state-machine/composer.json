@@ -2,7 +2,26 @@
     "name": "renesans/state-machine",
     "description": "Renesans graph-based event-driven state machine with coroutine actions",
     "type": "library",
+    "keywords": [
+        "php",
+        "state-machine",
+        "workflow",
+        "events",
+        "coroutine",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/state-machine",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/state-machine"
+    },
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

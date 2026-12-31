@@ -14,11 +14,16 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/http
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/http":"0.1.0"}}}'
+composer require renesans/http:^0.1.0
 ```
 
-Для приложений, которым нужен только прикладной слой без HTTP-сервера (например, тесты router/middleware), достаточно `composer require renesans/http-core`. Для запуска сервера без метапакета — `composer require renesans/http-server` (он подтянет `http-core`).
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
+
+Для приложений, которым нужен только прикладной слой без HTTP-сервера (например, тесты router/middleware), достаточно `renesans/http-core`; для запуска сервера без метапакета — `renesans/http-server` (он подтянет `http-core`). Оба пакета подключаются из того же path-репозитория (добавьте их версии `0.1.0` в `options.versions`): `composer require renesans/http-core:^0.1.0` или `composer require renesans/http-server:^0.1.0`.
 
 ## Быстрый старт
 
@@ -273,7 +278,7 @@ $router = new Router(contentNegotiator: $negotiator);
 ```
 
 - По умолчанию выбирается JSON; учитываются q-веса, `*/*`, `application/*` и `+json`/`+xml`. Если ни один доступный формат не подходит — `NotAcceptableException` (`406` Problem Details).
-- Для полного контроля можно реализовать `PayloadNormalizerInterface`/`PayloadFormatterInterface`; зависимости `renesans/serializer` и `renesans/validation` остаются опциональными: для DTO-маппинга/валидации или XML подключите их в приложении (`composer require renesans/serializer renesans/validation`).
+- Для полного контроля можно реализовать `PayloadNormalizerInterface`/`PayloadFormatterInterface`; зависимости `renesans/serializer` и `renesans/validation` остаются опциональными: для DTO-маппинга/валидации или XML подключите их в приложении из того же path-репозитория (`composer require renesans/serializer:^0.1.0 renesans/validation:^0.1.0`, добавив их версии в `options.versions`).
 
 ### Problem Details и ошибки
 

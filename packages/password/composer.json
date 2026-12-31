@@ -2,7 +2,26 @@
     "name": "renesans/password",
     "description": "Renesans password hashing and policy API with Argon2id support",
     "type": "library",
+    "keywords": [
+        "php",
+        "password",
+        "hashing",
+        "argon2id",
+        "security",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/password",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/password"
+    },
     "require": {
         "php": "^8.6"
     },

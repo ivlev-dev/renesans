@@ -7,7 +7,7 @@ ARGS ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help up down build php logs ps composer test test-skeleton analyse deps-check hygiene size-check lint cs cs-fix docs-api bench-build bench-up bench-down bench-deps bench bench-quick bench-servers bench-servers-quick bench-http-client bench-http-client-quick bench-http2-client bench-http2-client-quick bench-http2 bench-http2-quick bench-http-features bench-http-features-quick bench-packages bench-packages-quick
+.PHONY: help up down build php logs ps composer test test-skeleton analyse deps-check hygiene size-check version-check version-bump lint cs cs-fix docs-api bench-build bench-up bench-down bench-deps bench bench-quick bench-servers bench-servers-quick bench-http-client bench-http-client-quick bench-http2-client bench-http2-client-quick bench-http2 bench-http2-quick bench-http-features bench-http-features-quick bench-packages bench-packages-quick
 
 help:
 	@echo "Доступные цели:"
@@ -24,6 +24,8 @@ help:
 	@echo "  deps-check  Проверить зависимости пакетов (src/tests, require-dev, расширения, циклы, слои)"
 	@echo "  hygiene     Проверить гигиену кода (catch/@/eval/unserialize)"
 	@echo "  size-check  Проверить размеры пакетов (файлы/LOC/типы, baseline-лимиты)"
+	@echo "  version-check Проверить версии релиза (TAG=v0.1.0 или ARGS=--tag=...)"
+	@echo "  version-bump  Обновить версии манифестов/README (VERSION=0.2.0, без CHANGELOG)"
 	@echo "  lint        Проверить синтаксис всех PHP-файлов (php -l)"
 	@echo "  cs          Проверить стиль кода (php-cs-fixer, dry-run)"
 	@echo "  cs-fix      Автоформатировать стиль кода (php-cs-fixer)"
@@ -83,6 +85,13 @@ hygiene:
 
 size-check:
 	$(DC) exec php php scripts/check-package-size.php
+
+version-check:
+	@$(DC) exec php php scripts/check-release-version.php $(if $(TAG),--tag=$(TAG)) $(ARGS)
+
+version-bump:
+	@test -n "$(VERSION)" || (echo "Укажите версию: make version-bump VERSION=0.2.0" && exit 1)
+	$(DC) exec php php scripts/check-release-version.php --set="$(VERSION)" --write
 
 test-skeleton:
 	@$(DC) exec php test -x vendor/bin/phpunit || (echo "PHPUnit не установлен. Выполните: make composer ARGS='install'" && exit 1)

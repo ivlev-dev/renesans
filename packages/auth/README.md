@@ -6,9 +6,14 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/auth
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/auth":"0.1.0"}}}'
+composer require renesans/auth:^0.1.0
 ```
+
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
 
 Пакет использует `renesans/auth-contracts` (общие `UserInterface`, `AuthException`, `AuthorizationException`), `renesans/auth-rbac` (Gate и RBAC), `renesans/auth-audit` (аудит), `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt` и `renesans/http-message`. Passkey/WebAuthn-интеграция вынесена в `renesans/auth-passkeys` (`suggest`), `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ. Namespace `Renesans\Auth\Rbac\*` сохранён (классы физически в `renesans/auth-rbac`), `Renesans\Auth\Gate` и контракты `Renesans\Auth\UserInterface`/`AuthException`/`AuthorizationException` доступны как BC-алиасы (`Renesans\Auth\Contracts\*` в `renesans/auth-contracts`). Старые FQCN passkey-классов `Renesans\Auth\Passkey*` сохранены BC-алиасами в `renesans/auth-passkeys`.
 
@@ -393,7 +398,7 @@ $verifiedUser = $emailVerification->verify($tokenFromLink);
 
 ## Passkeys / WebAuthn
 
-> Passkey-интеграция вынесена в пакет `renesans/auth-passkeys` (namespace `Renesans\Auth\Passkeys`, старые FQCN `Renesans\Auth\PasskeyLoginService` и др. сохранены BC-алиасами при установленном пакете). Установите `composer require renesans/auth-passkeys`.
+> Passkey-интеграция вынесена в пакет `renesans/auth-passkeys` (namespace `Renesans\Auth\Passkeys`, старые FQCN `Renesans\Auth\PasskeyLoginService` и др. сохранены BC-алиасами при установленном пакете). Установите пакет [`renesans/auth-passkeys`](../auth-passkeys/README.md) из path-репозитория (`composer require renesans/auth-passkeys:^0.1.0`).
 
 `PasskeyLoginService` (и наследник `PasskeyAuthenticator`) связывает `renesans/webauthn` (`WebAuthnManager`/`PasskeyManager`, `CredentialStoreInterface`, `ChallengeStoreInterface`) с `AuthManager`:
 

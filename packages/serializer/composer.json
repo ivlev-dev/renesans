@@ -2,7 +2,26 @@
     "name": "renesans/serializer",
     "description": "Renesans typed DTO serialization and PSR-7 request mapping for JSON and XML",
     "type": "library",
+    "keywords": [
+        "php",
+        "serializer",
+        "json",
+        "xml",
+        "dto",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/serializer",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/serializer"
+    },
     "require": {
         "php": "^8.6",
         "ext-xml": "*",

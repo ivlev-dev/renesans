@@ -2,7 +2,26 @@
     "name": "renesans/orm",
     "description": "Renesans DataMapper ORM built on top of renesans/database",
     "type": "library",
+    "keywords": [
+        "php",
+        "orm",
+        "datamapper",
+        "database",
+        "persistence",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/orm",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/orm"
+    },
     "require": {
         "php": "^8.6",
         "ext-dom": "*",

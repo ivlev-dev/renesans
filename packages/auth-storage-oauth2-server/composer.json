@@ -2,7 +2,26 @@
     "name": "renesans/auth-storage-oauth2-server",
     "description": "Renesans database persistence adapters for OAuth2 server clients, authorization codes, access and refresh tokens",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "storage",
+        "oauth2",
+        "database",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-oauth2-server",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-oauth2-server"
+    },
     "require": {
         "php": "^8.6",
         "renesans/auth-storage": "^0.1.0",

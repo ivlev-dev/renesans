@@ -2,7 +2,26 @@
     "name": "renesans/mailer",
     "description": "Renesans mailer with MIME messages, async SMTP transport and DKIM signing",
     "type": "library",
+    "keywords": [
+        "php",
+        "mailer",
+        "email",
+        "smtp",
+        "dkim",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/mailer",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/mailer"
+    },
     "require": {
         "php": "^8.6",
         "ext-mbstring": "*",

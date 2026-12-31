@@ -77,8 +77,8 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 
 ## Package versions
 
-All 76 packages are on the `0.1.0` line; unreleased changes are tracked in `[Unreleased]`
-([`CHANGELOG.md`](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)). Package manifests do not duplicate `version` and rely on
+All 76 packages are on the `0.1.0` line (released 2026-12-31); post-release changes are tracked
+in `[Unreleased]` ([`CHANGELOG.md`](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)). Package manifests do not duplicate `version` and rely on
 Semantic Versioning via Composer path/version resolution.
 
 ## Local PHP 8.6 (without Docker)

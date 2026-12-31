@@ -2,7 +2,26 @@
     "name": "renesans/coroutine",
     "description": "Renesans coroutine runtime on top of PHP Fibers and the Renesans event loop",
     "type": "library",
+    "keywords": [
+        "php",
+        "coroutine",
+        "fibers",
+        "async",
+        "event-loop",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/coroutine",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/coroutine"
+    },
     "require": {
         "php": "^8.6",
         "renesans/event-loop": "^0.1.0"

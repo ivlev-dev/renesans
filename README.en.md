@@ -1,14 +1,18 @@
 # Renesans
 
-[Renesans](https://github.com/renesans/framework) is an asynchronous backend framework for
+[![CI](https://github.com/ivlev-dev/renesans/actions/workflows/ci.yml/badge.svg)](https://github.com/ivlev-dev/renesans/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/ivlev-dev/renesans/releases)
+[![PHP](https://img.shields.io/badge/PHP-8.6-777BB4?logo=php&logoColor=white)](https://www.php.net/)
+
+[Renesans](https://github.com/ivlev-dev/renesans) is an asynchronous backend framework for
 **PHP 8.6**, distributed as a monorepo of Composer packages `renesans/*`.
 
 - **License:** [MIT](LICENSE)
 - **Architecture:** **API-only** — no template engine
 - **Production runtime:** only the built-in [`renesans/runtime`](packages/runtime/README.md) — no
   PHP-FPM/RoadRunner adapters
-- **Versioning:** Semantic Versioning; current package line `0.1.0`, unreleased changes in
-  `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **76 packages**
+- **Versioning:** Semantic Versioning; current package line `0.1.0` (released 2026-12-31),
+  post-release changes in `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **76 packages**
 
 Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
 

@@ -2,7 +2,26 @@
     "name": "renesans/dns",
     "description": "Renesans DNS wire protocol codec and coroutine client",
     "type": "library",
+    "keywords": [
+        "php",
+        "dns",
+        "wire-protocol",
+        "client",
+        "async",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/dns",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/dns"
+    },
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

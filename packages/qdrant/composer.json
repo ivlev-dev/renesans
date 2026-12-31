@@ -2,7 +2,26 @@
     "name": "renesans/qdrant",
     "description": "Renesans Qdrant vector database client",
     "type": "library",
+    "keywords": [
+        "php",
+        "qdrant",
+        "vector-database",
+        "search",
+        "client",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/qdrant",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/qdrant"
+    },
     "require": {
         "php": "^8.6",
         "renesans/http-client": "^0.1.0",

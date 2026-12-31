@@ -2,7 +2,26 @@
     "name": "renesans/mongodb",
     "description": "Renesans asynchronous pure PHP MongoDB driver",
     "type": "library",
+    "keywords": [
+        "php",
+        "mongodb",
+        "database",
+        "driver",
+        "async",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/mongodb",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/mongodb"
+    },
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

@@ -2,7 +2,26 @@
     "name": "renesans/websocket",
     "description": "Renesans coroutine WebSocket server and client (RFC 6455)",
     "type": "library",
+    "keywords": [
+        "php",
+        "websocket",
+        "server",
+        "client",
+        "rfc6455",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/websocket",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/websocket"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

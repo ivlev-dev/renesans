@@ -2,7 +2,25 @@
     "name": "renesans/features",
     "description": "Renesans feature flags with pluggable stores, context and gradual rollout",
     "type": "library",
+    "keywords": [
+        "php",
+        "feature-flags",
+        "rollout",
+        "context",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/features",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/features"
+    },
     "require": {
         "php": "^8.6",
         "psr/log": "^3.0"

@@ -2,7 +2,26 @@
     "name": "renesans/database-mysql",
     "description": "Renesans coroutine-aware MySQL wire protocol driver",
     "type": "library",
+    "keywords": [
+        "php",
+        "database",
+        "mysql",
+        "driver",
+        "wire-protocol",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/database-mysql",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/database-mysql"
+    },
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

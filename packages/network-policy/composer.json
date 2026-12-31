@@ -2,7 +2,26 @@
     "name": "renesans/network-policy",
     "description": "Renesans shared SSRF IP address policy for public unicast validation",
     "type": "library",
+    "keywords": [
+        "php",
+        "network",
+        "security",
+        "ssrf",
+        "ip-policy",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/network-policy",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/network-policy"
+    },
     "require": {
         "php": "^8.6"
     },

@@ -6,11 +6,16 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/testing":"0.1.0"}}}'
 composer require --dev renesans/testing:^0.1.0
 ```
 
-Базовый пакет не требует `phpunit/phpunit`. PHPUnit assertion-хелперы (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) вынесены в отдельный пакет [`renesans/testing-phpunit`](../testing-phpunit/README.md) (`composer require --dev renesans/testing-phpunit`). Тесты и статический анализ в репозитории:
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
+
+Базовый пакет не требует `phpunit/phpunit`. PHPUnit assertion-хелперы (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) вынесены в отдельный пакет [`renesans/testing-phpunit`](../testing-phpunit/README.md) (подключается из того же path-репозитория: `composer require --dev renesans/testing-phpunit:^0.1.0`). Тесты и статический анализ в репозитории:
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit --testsuite Testing

@@ -2,7 +2,25 @@
     "name": "renesans/skeleton",
     "description": "Application skeleton for the Renesans framework",
     "type": "project",
+    "keywords": [
+        "php",
+        "framework",
+        "skeleton",
+        "application",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/skeleton",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/skeleton"
+    },
     "repositories": [
         {
             "type": "path",

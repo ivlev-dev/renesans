@@ -2,7 +2,25 @@
     "name": "renesans/manticore",
     "description": "Renesans Manticore Search HTTP API client",
     "type": "library",
+    "keywords": [
+        "php",
+        "manticore",
+        "search",
+        "http-client",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/manticore",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/manticore"
+    },
     "require": {
         "php": "^8.6",
         "renesans/http-client": "^0.1.0",

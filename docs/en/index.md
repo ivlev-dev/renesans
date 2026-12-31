@@ -13,8 +13,8 @@ an OpenAPI 3.1 generator, observability, a dev supervisor and a production proce
 - **Architecture:** **API-only** — there is no template engine.
 - **Runtime:** only the built-in [`renesans/runtime`](https://github.com/ivlev-dev/renesans/blob/main/packages/runtime/README.md) is supported
   for production deployment; PHP-FPM/RoadRunner adapters are intentionally not provided.
-- **Versioning:** [Semantic Versioning](https://semver.org/); current package line is `0.1.0`,
-  unreleased changes are in `[Unreleased]` (see [CHANGELOG.md](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)). Package
+- **Versioning:** [Semantic Versioning](https://semver.org/); current package line is `0.1.0`
+  (released 2026-12-31), post-release changes are in `[Unreleased]` (see [CHANGELOG.md](https://github.com/ivlev-dev/renesans/blob/main/CHANGELOG.md)). Package
   manifests omit `version`; versions are resolved by Composer. There are **76 packages** including
   `renesans/application-bindings`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`,
   `auth-storage-*` adapters, `http-core`/`http-server`, `testing-phpunit` and `network-policy`

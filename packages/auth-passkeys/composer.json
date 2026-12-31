@@ -2,7 +2,26 @@
     "name": "renesans/auth-passkeys",
     "description": "Renesans WebAuthn/passkey authentication service integrating renesans/auth with renesans/webauthn",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "passkeys",
+        "webauthn",
+        "authentication",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-passkeys",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-passkeys"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",

@@ -2,7 +2,26 @@
     "name": "renesans/auth-storage-two-factor",
     "description": "Renesans database persistence adapters for two-factor secrets, recovery codes and time-step reservations",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "storage",
+        "two-factor",
+        "database",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-two-factor",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-two-factor"
+    },
     "require": {
         "php": "^8.6",
         "renesans/auth-storage": "^0.1.0",

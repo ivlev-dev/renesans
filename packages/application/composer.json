@@ -2,7 +2,26 @@
     "name": "renesans/application",
     "description": "Renesans application kernel, service providers and HTTP kernel",
     "type": "library",
+    "keywords": [
+        "php",
+        "framework",
+        "application",
+        "kernel",
+        "http",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/application",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/application"
+    },
     "require": {
         "php": "^8.6",
         "psr/container": "^2.0",

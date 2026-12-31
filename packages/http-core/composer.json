@@ -2,7 +2,26 @@
     "name": "renesans/http-core",
     "description": "Renesans HTTP application layer: PSR-15 middleware, router, CORS, compression, static files, Server-Sent Events, versioning and serialization",
     "type": "library",
+    "keywords": [
+        "php",
+        "http",
+        "middleware",
+        "router",
+        "psr-15",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-core",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/http-core"
+    },
     "require": {
         "php": "^8.6",
         "ext-zlib": "*",

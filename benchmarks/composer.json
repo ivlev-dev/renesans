@@ -2,7 +2,26 @@
     "name": "renesans/benchmarks",
     "description": "Benchmarks comparing Renesans event loop and coroutines with Revolt, Workerman and OpenSwoole",
     "type": "project",
+    "keywords": [
+        "php",
+        "benchmark",
+        "async",
+        "coroutine",
+        "event-loop",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/benchmarks",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/benchmarks"
+    },
     "repositories": [
         {
             "type": "path",

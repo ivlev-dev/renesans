@@ -2,7 +2,26 @@
     "name": "renesans/mongodb-odm",
     "description": "Renesans MongoDB ODM built on top of renesans/mongodb",
     "type": "library",
+    "keywords": [
+        "php",
+        "mongodb",
+        "odm",
+        "orm",
+        "database",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/mongodb-odm",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/mongodb-odm"
+    },
     "require": {
         "php": "^8.6",
         "renesans/mongodb": "^0.1.0"

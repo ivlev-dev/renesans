@@ -2,7 +2,26 @@
     "name": "renesans/jwt",
     "description": "Renesans JWT/JWS encode, decode, key sets and claims validation",
     "type": "library",
+    "keywords": [
+        "php",
+        "jwt",
+        "jws",
+        "security",
+        "tokens",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/jwt",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/jwt"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

@@ -2,7 +2,27 @@
     "name": "renesans/framework",
     "description": "Renesans — backend framework on PHP 8.6",
     "type": "project",
+    "keywords": [
+        "php",
+        "framework",
+        "async",
+        "coroutine",
+        "http",
+        "runtime",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans"
+    },
     "repositories": [
         {
             "type": "path",

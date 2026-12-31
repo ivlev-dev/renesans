@@ -2,7 +2,26 @@
     "name": "renesans/quic",
     "description": "Renesans QUIC/HTTP-3 wire codec foundation: varints, packet numbers, packets and frames",
     "type": "library",
+    "keywords": [
+        "php",
+        "quic",
+        "http3",
+        "wire-protocol",
+        "codec",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/quic",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/quic"
+    },
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",

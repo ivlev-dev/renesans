@@ -2,7 +2,25 @@
     "name": "renesans/auth-contracts",
     "description": "Renesans low-level authentication contracts and exceptions shared by auth and auth-rbac packages",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "contracts",
+        "interfaces",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-contracts",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-contracts"
+    },
     "require": {
         "php": "^8.6"
     },

@@ -1,5 +1,8 @@
 site_name: Renesans
 site_description: Документация асинхронного backend-фреймворка Renesans на PHP 8.6
+repo_url: https://github.com/ivlev-dev/renesans
+repo_name: ivlev-dev/renesans
+edit_uri: edit/main/docs/
 docs_dir: .
 site_dir: ../site
 use_directory_urls: false

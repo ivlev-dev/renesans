@@ -2,7 +2,26 @@
     "name": "renesans/http2",
     "description": "Renesans HTTP/2 wire codec: frames and HPACK",
     "type": "library",
+    "keywords": [
+        "php",
+        "http2",
+        "hpack",
+        "wire-protocol",
+        "codec",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/http2",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/http2"
+    },
     "require": {
         "php": "^8.6"
     },

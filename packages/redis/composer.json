@@ -2,7 +2,26 @@
     "name": "renesans/redis",
     "description": "Renesans coroutine-aware RESP3 Redis client with connection pooling",
     "type": "library",
+    "keywords": [
+        "php",
+        "redis",
+        "resp3",
+        "client",
+        "async",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/redis",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/redis"
+    },
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

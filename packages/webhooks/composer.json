@@ -2,7 +2,26 @@
     "name": "renesans/webhooks",
     "description": "Renesans webhooks: signed deliveries, SSRF-safe URL policy, retries, dead-letter and incoming verification",
     "type": "library",
+    "keywords": [
+        "php",
+        "webhooks",
+        "security",
+        "ssrf",
+        "retries",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/webhooks",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/webhooks"
+    },
     "require": {
         "php": "^8.6",
         "psr/http-client": "^1.0",

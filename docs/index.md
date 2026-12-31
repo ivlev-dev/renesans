@@ -215,8 +215,8 @@ $app = new Application(__DIR__, new Config([
 
 ### Лицензия, версии и границы
 
-- Лицензия — MIT (`LICENSE`); проект следует Semantic Versioning, текущая линия пакетов — `0.1.0`,
-  невыпущенные изменения — в разделе `[Unreleased]` (`CHANGELOG.md`).
+- Лицензия — MIT (`LICENSE`); проект следует Semantic Versioning, текущая линия пакетов — `0.1.0`
+  (релиз 2026-12-31); изменения после релиза — в разделе `[Unreleased]` (`CHANGELOG.md`).
 - Фреймворк API-only (без шаблонизатора); production-деплой поддерживается только собственным
   runtime `renesans/runtime` (без адаптеров PHP-FPM/RoadRunner и аналогов).
 - JWT-валидация по умолчанию требует `exp`; OAuth2 PKCE по умолчанию разрешает только `S256`

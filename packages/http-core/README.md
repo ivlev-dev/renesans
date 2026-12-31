@@ -10,11 +10,16 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/http-core
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/http-core":"0.1.0"}}}'
+composer require renesans/http-core:^0.1.0
 ```
 
-Если нужен готовый HTTP/1.1 + HTTP/2-сервер, устанавливайте `renesans/http` или `renesans/http-server` (он требует `renesans/http-core`).
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
+
+Если нужен готовый HTTP/1.1 + HTTP/2-сервер, подключите из того же path-репозитория `renesans/http:^0.1.0` или `renesans/http-server:^0.1.0` (он требует `renesans/http-core`; добавьте версию в `options.versions`).
 
 ## Зависимости
 
@@ -82,7 +87,7 @@ $dispatcher = $dispatcher->withMiddleware(new CorsMiddleware(new CorsOptions(
 
 - Namespace `Renesans\Http\...` сохранён для всех классов; FQCN не менялись.
 - Пакет не дублирует классы `http-server`; оба используют разные файлы в общем PSR-4 префиксе `Renesans\Http\`.
-- Установка `composer require renesans/http` продолжает предоставлять весь прежний API через метапакет.
+- Метапакет `renesans/http` (подключается из path-репозитория, версия `^0.1.0`) продолжает предоставлять весь прежний API.
 
 ## Тесты
 

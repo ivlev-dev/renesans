@@ -10,14 +10,19 @@
 
 ## Установка
 
+Пакет не публикуется в Packagist: подключите его через path-репозиторий к клону монорепозитория (`/path/to/renesans` замените на фактический путь). Во внешнем проекте скопируйте блок `repositories` из корневого [`composer.json`](../../composer.json) (там полная карта `options.versions` для линии `0.1.0`) и замените `url` на `/path/to/renesans/packages/*`, либо настройте репозиторий и установите пакет командами:
+
 ```bash
-composer require renesans/http-server
+composer config repositories.renesans '{"type":"path","url":"/path/to/renesans/packages/*","options":{"symlink":true,"versions":{"renesans/http-server":"0.1.0","renesans/http":"0.1.0"}}}'
+composer require renesans/http-server:^0.1.0
 ```
 
-Для полного набора, как раньше:
+Для транзитивных `renesans/*` добавьте их версии (`0.1.0`) в `options.versions`. Внутри монорепозитория пакет уже подключён.
+
+Для полного набора, как раньше, подключите метапакет из того же path-репозитория:
 
 ```bash
-composer require renesans/http
+composer require renesans/http:^0.1.0
 ```
 
 ## Зависимости

@@ -2,7 +2,26 @@
     "name": "renesans/database",
     "description": "Renesans coroutine-aware database abstraction with connection pooling",
     "type": "library",
+    "keywords": [
+        "php",
+        "database",
+        "sql",
+        "pooling",
+        "async",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/database",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/database"
+    },
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

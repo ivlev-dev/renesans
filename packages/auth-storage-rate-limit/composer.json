@@ -2,7 +2,26 @@
     "name": "renesans/auth-storage-rate-limit",
     "description": "Renesans database rate-limit store for fixed window, sliding window and token bucket algorithms",
     "type": "library",
+    "keywords": [
+        "php",
+        "auth",
+        "storage",
+        "rate-limit",
+        "database",
+        "renesans"
+    ],
+    "homepage": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-rate-limit",
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Alex Ivlev",
+            "email": "ai@itegroup.ru"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/ivlev-dev/renesans/issues",
+        "source": "https://github.com/ivlev-dev/renesans/tree/main/packages/auth-storage-rate-limit"
+    },
     "require": {
         "php": "^8.6",
         "renesans/auth-storage": "^0.1.0",

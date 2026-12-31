@@ -92,6 +92,7 @@ make lint                                  # php -l по всем PHP-файла
 php scripts/check-code-hygiene.php         # гигиена исходников
 make size-check                            # guard размера пакетов (файлы/LOC/типы)
 php scripts/check-package-size.php --self-test  # self-test guard размера пакетов
+make version-check TAG=v0.1.0              # версии релиза: манифесты, зависимости, README, CHANGELOG
 ```
 
 Покрытие проверяется через PCOV:
@@ -119,18 +120,46 @@ composer cs
 
 ## Версионирование и релизы
 
-- Используется SemVer. Текущая линия — `0.1.x`, обратная совместимость до
+- Используется SemVer 2.0. Текущая линия — `0.1.x`, обратная совместимость до
   `1.0.0` не гарантируется, но breaking changes фиксируются в `CHANGELOG.md`.
 - В `composer.json` пакетов поле `version` не указывается (рекомендация
   Composer): в монорепозитории версия для path-репозиториев задаётся в
   `repositories[].options.versions` в корневом `composer.json`,
   `skeleton/composer.json` и `benchmarks/composer.json`, а для внешних
-  потребителей — git-тегами вида `v0.1.0` (пакеты публикуются/подключаются
-  по тегам монорепозитория). Отдельной публикации в Packagist нет: workflow
-  `release.yml` проверяет SemVer-тег, синхронизацию версий и создаёт GitHub
-  Release.
-- При выпуске версии синхронно обновляются: `CHANGELOG.md`, версии в
-  `options.versions` всех трёх манифестов и git-тег.
+  потребителей — git-тегами монорепозитория `vX.Y.Z` (допускаются
+  pre-release/build по SemVer 2.0: `v0.1.0-rc.1`, `v0.1.0+build.5`,
+  `v0.1.0-rc.1+build.5`). Отдельной публикации в Packagist нет: релиз — это
+  git-тег монорепозитория и GitHub Release.
+- Единая проверка/синхронизация версий — `scripts/check-release-version.php`
+  (чистый PHP, без Composer-зависимостей):
+  - `php scripts/check-release-version.php --tag=v0.1.0` (или
+    `make version-check TAG=v0.1.0`) — read-only проверка с кодом выхода `1`
+    при нарушениях. Версия в манифестах равна тегу без ведущего `v` (для
+    `v0.1.0-rc.1` — `0.1.0-rc.1`); проверяются `options.versions` трёх
+    манифестов, все внутренние зависимости `renesans/*` в
+    `require`/`require-dev` (constraint `^<version>` или точный `<version>`,
+    для `v0.1.0-rc.1` — `^0.1.0-rc.1` или `0.1.0-rc.1`), баннеры
+    `git-тег монорепозитория` с `v<version>` в `packages/*/README.md` и
+    раздел `## [<version>]` в `CHANGELOG.md`.
+  - `php scripts/check-release-version.php --set=0.2.0` (или
+    `make version-bump VERSION=0.2.0`) — бамп: обновляет `options.versions`,
+    внутренние constraint'ы (сохраняя `^` или точное закрепление) и баннеры
+    README, после чего запускает проверку. `--tag=... --write` делает то же
+    для версии из тега. Скрипт не создаёт раздел `CHANGELOG.md`: без него
+    файлы всё равно обновляются, но код выхода остаётся `1` — добавьте
+    раздел и повторите read-only проверку.
+- При выпуске версии синхронно обновляются: `CHANGELOG.md` (раздел
+  `## [<version>]`), версии через скрипт (манифесты, зависимости, README
+  пакетов) и git-тег `v<version>`. Тег ставится только на коммит с зелёным CI
+  workflow `ci.yml` (push в `main` или `workflow_dispatch` CI).
+- Workflow `release.yml` (push SemVer-тега или `workflow_dispatch` с `tag`)
+  проверяет структуру пакетов (`LICENSE`, `CHANGELOG.md`, `README.md`,
+  `composer.json`), вызывает `scripts/check-release-version.php --tag=...`,
+  требует успешный запуск CI `ci.yml` на SHA коммита тега (если запуск ещё
+  выполняется, ждёт до 10 минут; появление запуска после push тега — до
+  2 минут; иначе падает с понятной ошибкой), валидирует composer-манифесты
+  (`composer validate --strict`) и создаёт GitHub Release с `--verify-tag`.
+  Packagist/split не используются.
 - `composer.lock` и `benchmarks/composer.lock` обновляются через Composer
   (`composer update --lock` / `composer require`), вручную не правятся.
 

@@ -7,6 +7,7 @@ namespace Renesans\Http\Client\Internal;
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Exception\StreamClosedException;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\StreamWatcher;
 use Renesans\Http\Client\HttpClientOptions;
@@ -40,7 +41,9 @@ final class Connection
 
     private readonly TimeoutManager $timeouts;
 
-    private ?StreamWatcher $readWatcher;
+    private readonly EventLoop $loop;
+
+    private ?StreamWatcher $readWatcher = null;
 
     /** @var (\Closure(): void)|null */
     private ?\Closure $readWake = null;
@@ -56,6 +59,7 @@ final class Connection
 
         $this->stream = $stream;
         $this->timeouts = $timeouts;
+        $this->loop = $loop;
         // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $meta = @stream_get_meta_data($this->stream);
         $crypto = $meta['crypto'] ?? null;
@@ -63,7 +67,7 @@ final class Connection
             $this->alpnProtocol = $crypto['alpn_protocol'];
         }
         stream_set_blocking($this->stream, false);
-        $this->readWatcher = $loop->onReadable($this->stream, $this->handleReadable(...));
+        $this->ensureReadWatcher();
     }
 
     /**
@@ -236,8 +240,6 @@ final class Connection
             $written = @fwrite($stream, $chunk);
 
             if ($written === false) {
-                $this->close();
-
                 throw new TransportException('Failed to write to connection');
             }
 
@@ -248,8 +250,6 @@ final class Connection
             }
 
             if (feof($stream)) {
-                $this->close();
-
                 throw new TransportException('Connection closed by peer');
             }
 
@@ -473,12 +473,26 @@ final class Connection
         }
     }
 
+    private function ensureReadWatcher(): void
+    {
+        if ($this->closed || !is_resource($this->stream)) {
+            return;
+        }
+
+        if ($this->readWatcher !== null && $this->readWatcher->isActive()) {
+            return;
+        }
+
+        $this->readWatcher = $this->loop->onReadable($this->stream, $this->handleReadable(...));
+    }
+
     private function waitReadable(?int $deadline, string $message): void
     {
         if ($deadline !== null && $deadline <= hrtime(true)) {
             throw new TransportException($message, true);
         }
 
+        $this->ensureReadWatcher();
         $coroutine = Coroutine::requireCurrent();
         $active = true;
 
@@ -574,12 +588,16 @@ final class Connection
             awaitWritable($this->stream, $token);
         } catch (OperationCancelledException $error) {
             throw new TransportException('Request write cancelled', false, $error);
+        } catch (StreamClosedException $error) {
+            throw new TransportException('Connection closed by peer', false, $error);
         } catch (TransportException $error) {
             throw $error;
         } finally {
             if ($timeoutId !== null) {
                 $this->timeouts->remove($timeoutId);
             }
+
+            $this->ensureReadWatcher();
         }
     }
 

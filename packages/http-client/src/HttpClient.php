@@ -11,6 +11,7 @@ use Renesans\Coroutine\Channel;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Exception\ChannelClosedException;
+use Renesans\Coroutine\Exception\StreamClosedException;
 use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -468,10 +469,24 @@ final class HttpClient implements ClientInterface
             $connection->setHoldOpen(true);
 
             try {
-                $connection->writeAll($serialized->data, $deadline);
-                $this->writeRequestBodyHttp1($request, $connection, $body, $length, $chunked, $deadline);
-                $head = $this->reader->readHead($connection, $method, $deadline);
-                $baseReusable = $this->canReuseHttp1Base($serialized, $head);
+                if ($chunked || $length > 0) {
+                    [$head, $bodyWritten] = $this->exchangeHttp1Head(
+                        $request,
+                        $connection,
+                        $serialized,
+                        $body,
+                        $length,
+                        $chunked,
+                        $method,
+                        $deadline,
+                    );
+                    $baseReusable = $bodyWritten && $this->canReuseHttp1Base($serialized, $head);
+                } else {
+                    $connection->writeAll($serialized->data, $deadline);
+                    $head = $this->reader->readHead($connection, $method, $deadline);
+                    $baseReusable = $this->canReuseHttp1Base($serialized, $head);
+                }
+
                 $source = new Http1ResponseSource(
                     $connection,
                     $head,
@@ -508,6 +523,14 @@ final class HttpClient implements ClientInterface
                 }
 
                 throw $this->mapTransportException($error, $request);
+            } catch (StreamClosedException $error) {
+                $connection->close();
+                $this->pool->discard($origin, $connection);
+
+                throw $this->mapTransportException(
+                    new TransportException('Connection closed by peer', false, $error),
+                    $request,
+                );
             } catch (ProtocolException $error) {
                 $connection->close();
                 $this->pool->discard($origin, $connection);
@@ -1236,6 +1259,134 @@ final class HttpClient implements ClientInterface
     /**
      * @return array{0: Http1ResponseHead, 1: bool}
      */
+    private function exchangeHttp1Head(
+        RequestInterface $request,
+        Connection $connection,
+        SerializedRequest $serialized,
+        RequestBody $body,
+        ?int $length,
+        bool $chunked,
+        string $method,
+        ?int $deadline,
+    ): array {
+        $writer = Coroutine::createOn(
+            $this->loop,
+            function () use ($connection, $serialized, $request, $body, $length, $chunked, $deadline): void {
+                $connection->writeAll($serialized->data, $deadline);
+                $this->writeRequestBodyHttp1($request, $connection, $body, $length, $chunked, $deadline);
+            },
+        );
+        $reader = Coroutine::createOn(
+            $this->loop,
+            fn (): Http1ResponseHead => $this->reader->readHead($connection, $method, $deadline),
+        );
+
+        return $this->awaitHttp1Head($reader->getFuture(), $writer->getFuture(), $writer, $reader);
+    }
+
+    /**
+     * @param Future<mixed> $headFuture
+     * @param Future<mixed> $writeFuture
+     * @return array{0: Http1ResponseHead, 1: bool}
+     */
+    private function awaitHttp1Head(
+        Future $headFuture,
+        Future $writeFuture,
+        Coroutine $writer,
+        Coroutine $reader,
+    ): array {
+        $race = new Deferred($this->loop);
+        $writeError = null;
+        $writeFuture->then(
+            static function (): void {
+            },
+            static function (\Throwable $error) use (&$writeError, $race): void {
+                $writeError = $error;
+
+                if (!$race->isSettled()) {
+                    $race->reject($error);
+                }
+            },
+        );
+        $headFuture->then(
+            static function (mixed $head) use ($race): void {
+                if (!$race->isSettled()) {
+                    $race->resolve($head);
+                }
+            },
+            static function (\Throwable $error) use ($race): void {
+                if (!$race->isSettled()) {
+                    $race->reject($error);
+                }
+            },
+        );
+
+        try {
+            $head = await($race->getFuture());
+        } catch (\Throwable $error) {
+            if ($writeError !== null && $error === $writeError) {
+                if (!$writeError instanceof TransportException) {
+                    $this->cancelCoroutine($writer);
+                    $this->cancelCoroutine($reader);
+
+                    throw $writeError;
+                }
+
+                try {
+                    $head = await($headFuture);
+                } catch (\Throwable $headError) {
+                    $this->cancelCoroutine($writer);
+                    $this->cancelCoroutine($reader);
+
+                    if ($headError instanceof ProtocolException) {
+                        throw $headError;
+                    }
+
+                    throw $writeError;
+                }
+
+                $this->cancelCoroutine($writer);
+
+                if (!$head instanceof Http1ResponseHead) {
+                    $this->cancelCoroutine($reader);
+
+                    throw new ProtocolException('Unexpected HTTP/1.1 response head state');
+                }
+
+                return [$head, false];
+            }
+
+            $this->cancelCoroutine($writer);
+            $this->cancelCoroutine($reader);
+
+            throw $error;
+        }
+
+        if (!$head instanceof Http1ResponseHead) {
+            $this->cancelCoroutine($writer);
+            $this->cancelCoroutine($reader);
+
+            throw new ProtocolException('Unexpected HTTP/1.1 response head state');
+        }
+
+        if ($writeError !== null) {
+            $this->cancelCoroutine($writer);
+
+            return [$head, false];
+        }
+
+        if (!$writeFuture->isFulfilled()) {
+            $this->cancelCoroutine($writer);
+
+            return [$head, false];
+        }
+
+        return [$head, true];
+    }
+
+    /**
+     * @return array{0: Http1ResponseHead, 1: bool}
+     */
     private function exchangeH2cUpgradeHead(
         RequestInterface $request,
         Connection $connection,
@@ -1255,53 +1406,12 @@ final class HttpClient implements ClientInterface
                 $this->writeRequestBodyHttp1($request, $connection, $body, $length, $chunked, $deadline);
             },
         );
-        $writeFuture = $writer->getFuture();
         $reader = Coroutine::createOn(
             $this->loop,
             fn (): Http1ResponseHead => $this->reader->readHead($connection, $method, $deadline, true),
         );
-        $headFuture = $reader->getFuture();
-        $writeFailure = new Deferred($this->loop);
-        $writeFuture->then(
-            static function (): void {
-            },
-            static function (\Throwable $error) use ($writeFailure): void {
-                if (!$writeFailure->isSettled()) {
-                    $writeFailure->reject($error);
-                }
-            },
-        );
 
-        try {
-            $head = await(Future::race([$headFuture, $writeFailure->getFuture()]));
-        } catch (\Throwable $error) {
-            $this->cancelCoroutine($writer);
-            $this->cancelCoroutine($reader);
-
-            throw $error;
-        }
-
-        if (!$head instanceof Http1ResponseHead) {
-            $this->cancelCoroutine($writer);
-            $this->cancelCoroutine($reader);
-
-            throw new ProtocolException('Unexpected HTTP/1.1 upgrade response state');
-        }
-
-        if ($writeFuture->isRejected()) {
-            $this->cancelCoroutine($reader);
-            await($writeFuture);
-
-            throw new ProtocolException('Request body write failed during HTTP/1.1 upgrade');
-        }
-
-        if (!$writeFuture->isFulfilled()) {
-            $this->cancelCoroutine($writer);
-
-            return [$head, false];
-        }
-
-        return [$head, true];
+        return $this->awaitHttp1Head($reader->getFuture(), $writer->getFuture(), $writer, $reader);
     }
 
     private function cancelCoroutine(Coroutine $coroutine): void

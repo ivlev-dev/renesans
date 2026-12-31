@@ -301,7 +301,9 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
     public function earlyHttp1RejectionDoesNotHangAndDiscardsConnection(): void
     {
         $connections = 0;
-        $server = $this->startRawServer(function (Connection $connection) use (&$connections): void {
+        $state = new \stdClass();
+        $state->responded = false;
+        $server = $this->startRawServer(function (Connection $connection) use (&$connections, $state): void {
             $connections++;
             $head = $this->readHttp1Head($connection);
 
@@ -314,7 +316,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
                     "HTTP/1.1 400 Bad Request\r\nContent-Length: 8\r\nConnection: keep-alive\r\n\r\nrejected",
                     2.0,
                 );
-                delay(0.3);
+                $state->responded = true;
 
                 return;
             }
@@ -326,11 +328,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
         });
 
         $chunk = str_repeat('x', 65536);
-        $body = new StreamingTestBody(static function () use ($chunk): \Generator {
-            for ($i = 0; $i < 256; $i++) {
-                yield $chunk;
-            }
-        });
+        $body = $this->slowBodyAfterEarlyResponse($state, $chunk, 256);
         $client = $this->createClient(new HttpClientOptions(h2cUpgrade: true, connectTimeout: 2.0, requestTimeout: 2.0));
         $base = $this->serverUrl($server);
 
@@ -349,7 +347,9 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
     public function earlyHttp1RejectionWithLargeContentLengthBodyDoesNotHang(): void
     {
         $capturedHeaders = [];
-        $server = $this->startRawServer(function (Connection $connection) use (&$capturedHeaders): void {
+        $state = new \stdClass();
+        $state->responded = false;
+        $server = $this->startRawServer(function (Connection $connection) use (&$capturedHeaders, $state): void {
             $head = $this->readHttp1Head($connection);
 
             if ($head === null) {
@@ -361,16 +361,12 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
                 "HTTP/1.1 400 Bad Request\r\nContent-Length: 8\r\nConnection: close\r\n\r\nrejected",
                 2.0,
             );
-            delay(0.3);
+            $state->responded = true;
         });
 
         $size = 16 * 1024 * 1024;
         $chunk = str_repeat('y', 65536);
-        $body = new StreamingTestBody(static function () use ($chunk): \Generator {
-            for ($i = 0; $i < 256; $i++) {
-                yield $chunk;
-            }
-        }, $size);
+        $body = $this->slowBodyAfterEarlyResponse($state, $chunk, 256, $size);
         $client = $this->createClient(new HttpClientOptions(h2cUpgrade: true, connectTimeout: 2.0, requestTimeout: 2.0));
 
         $response = $client->sendRequest(new Request('POST', $this->serverUrl($server) . '/too-large', [], $body));
@@ -378,6 +374,71 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
         self::assertSame('rejected', (string) $response->getBody());
         self::assertSame((string) $size, $capturedHeaders['content-length'][0] ?? null);
         self::assertArrayNotHasKey('transfer-encoding', $capturedHeaders);
+    }
+
+    #[Test]
+    public function http1EarlyRejectionDuringSlowBodyWriteReturnsResponseAndDiscardsConnection(): void
+    {
+        $connections = 0;
+        $state = new \stdClass();
+        $state->responded = false;
+        $server = $this->startRawServer(function (Connection $connection) use (&$connections, $state): void {
+            $connections++;
+            $head = $this->readHttp1Head($connection);
+
+            if ($head === null) {
+                return;
+            }
+
+            if ($head['target'] === '/early') {
+                $connection->write(
+                    "HTTP/1.1 400 Bad Request\r\nContent-Length: 8\r\nConnection: keep-alive\r\n\r\nrejected",
+                    2.0,
+                );
+                $state->responded = true;
+
+                return;
+            }
+
+            $connection->write(
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nafter",
+                2.0,
+            );
+        });
+
+        $chunk = str_repeat('z', 65536);
+        $body = $this->slowBodyAfterEarlyResponse($state, $chunk, 256);
+        $client = $this->createClient(new HttpClientOptions(http2: false, connectTimeout: 2.0, requestTimeout: 2.0));
+        $base = $this->serverUrl($server);
+
+        $early = $client->sendRequest(new Request('POST', $base . '/early', [], $body));
+        self::assertSame(400, $early->getStatusCode());
+        self::assertSame('1.1', $early->getProtocolVersion());
+        self::assertSame('rejected', (string) $early->getBody());
+
+        $after = $client->sendRequest(new Request('GET', $base . '/after'));
+        self::assertSame(200, $after->getStatusCode());
+        self::assertSame('after', (string) $after->getBody());
+        self::assertSame(2, $connections);
+    }
+
+    private function slowBodyAfterEarlyResponse(
+        \stdClass $state,
+        string $chunk,
+        int $chunks,
+        ?int $size = null,
+    ): StreamingTestBody {
+        return new StreamingTestBody(static function () use ($state, $chunk, $chunks): \Generator {
+            yield 'seed';
+
+            while ($state->responded !== true) {
+                delay(0.001);
+            }
+
+            for ($i = 0; $i < $chunks; $i++) {
+                yield $chunk;
+            }
+        }, $size);
     }
 
     #[Test]

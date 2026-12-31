@@ -7,6 +7,7 @@ namespace Renesans\Http\Client\Internal;
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Exception\StreamClosedException;
 use Renesans\EventLoop\Loop;
 
 use function Renesans\Coroutine\awaitReadable;
@@ -31,6 +32,8 @@ final class Io
                     awaitWritable($stream);
                 }
             } catch (OperationCancelledException $error) {
+                throw new TransportException($message, false, $error);
+            } catch (StreamClosedException $error) {
                 throw new TransportException($message, false, $error);
             }
 
@@ -64,6 +67,8 @@ final class Io
                 throw $reason;
             }
 
+            throw new TransportException($message, false, $error);
+        } catch (StreamClosedException $error) {
             throw new TransportException($message, false, $error);
         } finally {
             $timer->cancel();

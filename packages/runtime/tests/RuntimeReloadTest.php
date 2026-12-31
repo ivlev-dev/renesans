@@ -290,13 +290,26 @@ final class RuntimeReloadTest extends RuntimeTestCase
         $spawn = $this->spawnRuntime('command', $log, $command, [], [
             'RUNTIME_WORKERS' => '1',
             'RUNTIME_GRACEFUL' => '0.3',
-            'RUNTIME_STARTUP_TIMEOUT' => '0.25',
-            'RUNTIME_RELOAD_TIMEOUT' => '0.6',
+            'RUNTIME_STARTUP_TIMEOUT' => '0.5',
+            'RUNTIME_RELOAD_TIMEOUT' => '1.3',
             'RUNTIME_RESTART_BACKOFF' => '0.02',
             'RUNTIME_MAX_RELOAD_ATTEMPTS' => '5',
         ]);
 
         try {
+            $this->waitUntil(
+                function () use ($log): bool {
+                    foreach ($this->readLog($log) as $entry) {
+                        if ($entry['message'] === 'worker ready' && ($entry['context']['generation'] ?? 0) === 1) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                },
+                3.0,
+                'Initial command worker did not become ready',
+            );
             $this->waitForHttp($address);
             $oldPid = $this->readWorkerPid($address);
             \posix_kill($spawn['pid'], \SIGHUP);
@@ -311,6 +324,71 @@ final class RuntimeReloadTest extends RuntimeTestCase
             \posix_kill($spawn['pid'], \SIGTERM);
             $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
         } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
+    #[Test]
+    public function reloadStartedWhileOldWorkerIsStillStartingKeepsOldGenerationServing(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $started = $dir . '/started.pid';
+        $release = $dir . '/release-ready';
+        $address = '127.0.0.1:' . $this->freePort();
+        $command = \json_encode([\PHP_BINARY, $this->fixture('slow_reload_http_worker.php'), $address, $started, $release]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_GRACEFUL' => '0.3',
+            'RUNTIME_STARTUP_TIMEOUT' => '5.0',
+            'RUNTIME_RELOAD_TIMEOUT' => '1.0',
+            'RUNTIME_RESTART_BACKOFF' => '0.02',
+            'RUNTIME_MAX_RELOAD_ATTEMPTS' => '5',
+        ]);
+
+        try {
+            $this->waitUntil(
+                fn (): bool => \is_file($started) && \trim((string) \file_get_contents($started)) !== '',
+                3.0,
+                'Initial worker command did not start',
+            );
+            $oldPid = (int) \trim((string) \file_get_contents($started));
+            $this->assertGreaterThan(0, $oldPid);
+            $this->assertFalse($this->logContains($log, 'worker ready'), 'Old worker became ready before the reload');
+
+            \posix_kill($spawn['pid'], \SIGHUP);
+            $this->waitUntil(
+                fn (): bool => $this->logContains($log, 'reload started'),
+                3.0,
+                'Reload did not start',
+            );
+            \file_put_contents($release, 'ready');
+            $this->waitUntil(
+                fn (): bool => $this->logContains($log, 'reload timed out'),
+                3.0,
+                'Reload started before old worker readiness was not aborted by timeout',
+            );
+
+            $this->assertTrue($this->logContains($log, 'worker ready'), 'Old worker did not become ready during the reload');
+            $this->assertTrue($this->processAlive($oldPid), 'Late READY from the old generation retired the only serving worker');
+            $response = $this->httpGet($address, '/old');
+            $this->assertSame(200, $response['status']);
+            $decoded = \json_decode($response['body'], true);
+            $this->assertIsArray($decoded);
+            $this->assertSame($oldPid, (int) ($decoded['pid'] ?? 0));
+            $this->assertFalse($this->logContains($log, 'stopping retiring worker'));
+
+            \posix_kill($spawn['pid'], \SIGTERM);
+            $this->assertSame(0, $this->waitProcess($spawn['process'], 4.0));
+        } finally {
+            @\file_put_contents($release, 'ready');
+            $startedPid = (int) \trim((string) @\file_get_contents($started));
+
+            if ($startedPid > 0 && $this->processAlive($startedPid)) {
+                @\posix_kill($startedPid, \SIGKILL);
+            }
+
             $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
         }
     }
@@ -452,9 +530,16 @@ final class RuntimeReloadTest extends RuntimeTestCase
         foreach ($this->readLog($logFile) as $entry) {
             $workerPid = $entry['context']['pid'] ?? null;
 
-            if (\is_int($workerPid) && $workerPid > 0 && $this->processAlive($workerPid)) {
-                @\posix_kill($workerPid, \SIGKILL);
+            if (\is_int($workerPid) && $workerPid > 0) {
+                self::killProcessGroup($workerPid);
             }
+        }
+    }
+
+    private static function killProcessGroup(int $pid): void
+    {
+        if (!@\posix_kill(-$pid, \SIGKILL)) {
+            @\posix_kill($pid, \SIGKILL);
         }
     }
 }

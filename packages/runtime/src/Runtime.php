@@ -913,7 +913,11 @@ final class Runtime
                     'pid' => $pid,
                     'generation' => $worker->getGeneration(),
                 ]);
-                $this->stopRetiringInSlot($worker->getId());
+
+                if ($worker->getGeneration() === $this->generation) {
+                    $this->stopRetiringInSlot($worker->getId());
+                }
+
                 $this->checkReloadCompletion();
             }
 

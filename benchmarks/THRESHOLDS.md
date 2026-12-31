@@ -41,6 +41,8 @@
 | `group` | нет | Дополнительный фильтр по полю `group` (`packages-latest.json`) |
 | `max_errors` | нет | Максимум `errors` в записи (по умолчанию `0`); `errors > max_errors` — провал. Для записей, где ошибки возможны (`tool=wrk`, HTTP/WS/HTTP-клиент), отсутствие или некорректность поля `errors` — провал (`ошибки неизвестны`), а не вакуумный `0` |
 | `max_rtt_p99_ms` | нет | Максимум p99 задержки (алиасы `max_p99_ms`, `max_latency_p99_ms`, `rtt_p99_ms`, `p99_ms`). Запись обязана иметь `rtt_p99_ms`/`latency_p99_ms`/`p99_ms`, иначе `FAIL`. Задан для 57 пакетных записей с p99, всех HTTP/HTTP2/features/WS/tcp/pingpong записей. |
+| `quick_max_rtt_p99_ms` | нет | Отдельный p99-лимит только для quick-отчёта (если задан, заменяет `max_rtt_p99_ms` в quick; full остаётся строгим по `max_rtt_p99_ms`). Используется для сетевых/SQLite/Search-кейсов, где p99 на shared CI-раннере шумный, но грубая деградация должна ловиться. |
+| `max_stdev_percent` | нет | Максимальный `stdev_percent` записи (иначе `FAIL`). Применяется к обоим режимам; задан для `http2_multiplex`, чтобы нестабильное/серийное измерение не проходило как PASS. |
 | `max_memory_peak_bytes` | нет | Per-case лимит памяти: при наличии проверяется `peak_delta_bytes` (прирост именно кейса), иначе `memory_peak_bytes`. В thresholds.json задан явно для всех 612 пакетных записей (64 MiB `quic`, 128 MiB детерминированные in-process, 256 MiB шумные/сетевые). |
 | `allow_missing` | нет | Отсутствующая запись даёт `MISSING` и не валит проверку |
 | `allow_skipped` | нет | Запись с `"skipped": true` (или элемент верхнеуровневого `skipped`) даёт `MISSING` и не валит проверку |
@@ -139,6 +141,82 @@ JIT tracing 128M) с повторами/warmup; отчёты `packages-latest.js
 вместо хостовых маппингов из `.env`; при прогоне без `--require-services` они дают PASS,
 с `--require-services` пропуски/отсутствие сервисных записей запрещены и валят гейт.
 
+### Калибровка quick-порогов для shared CI runner (2026-12-31)
+
+CI job «Пороги производительности» на коммите `ce27f6b` (4 vCPU, `load_average≈2.64`,
+`load_per_cpu=0.66`, `noisy=true`) дал `PASS=612 WARN=13 MISSING=0 FAIL=40`: 25 FAIL —
+`--require-services` для MySQL-групп из-за `caching_sha2_password full authentication over
+plaintext requires TLS or allow_public_key_retrieval`, ещё 15 — quick-пороги/методика.
+Разбор показал:
+
+- **MySQL:** benchmark-коннекторы (`benchmarks/bin/packages/{auth_storage,database,orm,queue}.php`)
+  теперь явно передают `allow_public_key_retrieval => true` только для benchmark-подключений
+  к MySQL. Production default остаётся fail-closed (`false`), `packages/database-mysql/src`
+  не менялся. Все 25 MySQL-записей выполняются без skip; локальный запуск на существующем
+  MySQL прошёл, fresh-auth после `docker compose restart mysql` подтверждается отдельно.
+- **http2_multiplex:** причина `stdev=142%` и раундов 124 req/s — не методика запросов, а
+  баг `EventLoop::tickInternal`: после `runDueTimers()` в начале тика resume-корутины
+  попадали в microtask-очередь уже после снимка `$microtasksRemaining`; `readyImmediate`
+  оставался `false`, и `pollWatchers()` ждал следующий таймер — 15-секундный read-timeout
+  соединения. Один-несколько `/multiplex`-хендлеров с `sleep(5ms)` просыпались через 15 с.
+  В `EventLoop` добавлено условие `$this->microtasks->size > 0` в `readyImmediate`;
+  `run-http2.php` теперь проверяет `min_round_max_streams_at_start` по каждому раунду (а не
+  только максимум по раундам), пишет `round_max_streams_at_start`; для порога
+  `http2_multiplex` добавлен `max_stdev_percent=30` (нестабильный замер — FAIL, не PASS).
+  После фикса локальный шумный прогон (`load/cpu≈0.72`): 1770.7 req/s, stdev 7.5%,
+  `min_round_max_streams_at_start=10`; у `http2_multiplex_tls` 1265.4 req/s, stdev 26.3%.
+- **Реальных регрессий кода в `json_file_store_*`, `sqlite.*`, `oidc_client_fetch_user_info`,
+  `quic:cid_rotation_roundtrip` нет:** тихий локальный прогон того же коммита даёт
+  6902.9/684320 ops/s (features), 51430/40005 ops/s (sqlite pool/tx), 272319 ops/s (oidc),
+  14588 ops/s (cid). На CI те же in-process CPU-метрики в `features`/`rate_limit` совпадают
+  с локальными (ratio ≈1.0), а проседают syscall/FS/service-кейсы (ratio 0.29–0.66) —
+  overlayfs/inotify/сеть shared runner. `json_file_store_*` и `sqlite.*` дополнительно
+  имели почти нулевой запас (quick-порог 0.85× full от тихого хоста). `quic:cid_rotation`
+  измерялся 20 итерациями (~2 мс/раунд), поэтому stdev был 31% даже локально; увеличено до
+  1000 итераций (локально 18831 ops/s, stdev 4.0%). `oidc_client_fetch_user_info` и
+  `key_resolver_client_ip` получили quick-budget 0.5 с (было 0.12 с); `odm_update_flush`
+  в quick делает 200 операций (было 60), `manticore_update` — 400 итераций (было 200).
+- **p99:** для `sqlite.pool_select_by_id` (CI p99 5.38 ms при пороге 2.24),
+  `odm_update_flush` (1.88 > 1.52) и `manticore_update` (0.431 > 0.421) введён
+  `quick_max_rtt_p99_ms`; full-лимиты не ослаблены.
+
+Новые quick-пороги (таблица: CI median/stdev vs новый quick-порог; полный `min_ops_per_sec`
+не менялся, кроме `http2_multiplex`):
+
+| benchmark / отчёт | CI median (stdev) | старый quick | новый quick | new/CI | комментарий |
+|---|---:|---:|---:|---:|---|
+| sqlite.pool_select_by_id (packages) | 18566.7 (11.2%) | 24040 | 11000 | 0.59 | FS/IPC; quick p99 2.24→10.0 ms (CI p99 5.38) |
+| sqlite.tx_batch_insert (packages) | 18650.1 (12.5%) | 23670 | 11000 | 0.59 | FS; tx-запись |
+| json_file_store_define (packages) | 4542.1 (4.9%) | 6580 | 2600 | 0.57 | overlayfs write/lock |
+| json_file_store_get_loaded (packages) | 445115.2 (0.3%) | 646270 | 280000 | 0.63 | overlayfs stat |
+| odm_update_flush (packages) | 3317.4 (10.1%) | 3020 | 2300 | 0.69 | quick p99 1.52→4.0 ms (CI p99 1.88) |
+| oidc_client_fetch_user_info (packages) | 156848.2 (31.9%) | 159530 | 100000 | 0.64 | quick budget 0.5 с |
+| queue_worker_redis (packages) | 247.3 (3.7%) | 251 | 160 | 0.65 | Redis/сеть |
+| quic:cid_rotation_roundtrip (packages) | 10246 (82.4%) | 11135 | 7000 | 0.68 | 1000 итераций; локально 18831 (4.0%) |
+| key_resolver_client_ip (packages) | 3578847 (35.7%) | 4640000 | 2300000 | 0.64 | quick budget 0.5 с |
+| dev_server_watcher_create_close (runtime) | 686.1 (21.7%) | 766 | 400 | 0.58 | inotify syscalls |
+| dev_server_watcher_create_close (dev_server, warn_only) | 479.5 (20.9%) | 682 | 320 | 0.67 | остаётся warn_only |
+| dev_server_watcher_next_batch_fast | 7060.4 (2.2%) | 11200 | 4000 | 0.57 | inotify/FS |
+| manticore_update (packages) | 5289.0 (11.6%) | 4080 | 3500 | 0.66 | quick p99 0.421→1.0 ms (CI p99 0.431) |
+| http2_multiplex (http2) | 124.3* (142%) / good round 1821.6 | 500 | 1000 | 0.55×good | *баг EventLoop; full 700→1300, max_stdev 30% |
+| http_basic (servers) | 26516.0 (0.2%) | 28110 | 17000 | 0.64 | wrk/loopback shared runner |
+| http_framework (servers) | 21632.4 (0.1%) | 23010 | 14000 | 0.65 | wrk/loopback shared runner |
+| csrf_except_paths_skip (packages) | 1057035 (1.1%) | 998920 | 700000 | 0.66 | прежний запас 6%; выявлено на шумном локальном повторе |
+
+Для service-групп, впервые включённых в CI через `allow_public_key_retrieval`:
+`orm_mysql_find_by_id` quick 1850→1200 (+`quick_max_rtt_p99_ms=6.0`),
+`orm_mysql_update_flush` + `quick_max_rtt_p99_ms=12.0`; остальные MySQL quick-пороги
+(0.36–0.59 от тихого локального прогона) оставлены, т.к. сервисные in-process/DB кейсы на CI
+показывали ratio 0.6–0.8. Новые пороги quick = 0.55–0.69 от CI-медианы (запас 1.45–1.8×),
+то есть ловят грубую деградацию примерно на −30…−45% и не падают от шума shared runner;
+full/nightly пороги остаются строгими (0.85× и выше от тихих медиан). Все пороги проверены
+на CI-отчёте: после пересчёта остаются только 26 ожидаемых FAIL старого отчёта (25 MySQL
+skip + старый http2_multiplex с багом до пересъёмки). Свежий CI-подобный quick-прогон в
+Docker bench (load_per_cpu 0.37–1.33, `noisy=true` на этапах http2/features) с
+`check-thresholds.php --require-services` дал `PASS=653 WARN=12 MISSING=0 FAIL=0`;
+MySQL-группы выполнены без skip после рестарта MySQL другим агентом (fresh auth с
+`allow_public_key_retrieval`).
+
 Методическая валидация гейта:
 
 - `__report_jit__` — `FAIL`, если в `environment.opcache_jit_on=false` или
@@ -225,7 +303,7 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thr
   `coroutines`/`rounds`/`pingpong_requests` (quick: 2s/50/20000/100000/200/50/2000);
   `servers-latest.json` — `duration`/`connections`/`ws_clients`/`ws_messages` (quick:
   2s/50/20/100); `http-client-latest.json` — `requests`/`concurrency`/`warmup` (quick:
-  5000/20/50); `http2-latest.json` — `requests`/`concurrency`/`warmup` (quick: 500/10/20);
+  5000/20/50); `http2-latest.json` — `requests`/`concurrency`/`warmup` (quick: 2000/10/20);
   `http-features-latest.json` — `requests`/`warmup` (quick: 400/20). Несоответствие — `FAIL`.
 - `--quick` больше не определяет режим отчётов с метаданными: для них он игнорируется с
   предупреждением и не меняет пороги. Для старых отчётов без `config.quick`/`config.mode`

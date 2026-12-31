@@ -591,6 +591,7 @@ try {
                 'connect_timeout' => 2.0,
                 'request_timeout' => 3.0,
                 'sslmode' => 'disable',
+                'allow_public_key_retrieval' => true,
             ],
         ),
         'renesans_bench_my_' . $tableSuffix,

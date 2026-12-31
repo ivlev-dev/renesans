@@ -104,13 +104,13 @@ $emit = static function (array $record): void {
     echo json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 };
 
-$runBench = static function (string $name, string $package, string $notes, callable $operation) use ($budget, $warmup, $emit, $quick): void {
+$runBench = static function (string $name, string $package, string $notes, callable $operation, array $overrides = []) use ($budget, $warmup, $emit, $quick): void {
     try {
         $emit([
             'benchmark' => $name,
             'package' => $package,
             'notes' => $notes,
-        ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, [
+        ] + \Renesans\Benchmarks\BenchmarkRunner::measure($operation, $overrides + [
             'mode' => $quick ? 'quick' : 'full',
             'budget' => $budget,
             'warmup' => $warmup,
@@ -559,7 +559,7 @@ $runBench('oidc_client_refresh_with_id_token', 'oidc', 'OidcClient refreshToken 
 
 $runBench('oidc_client_fetch_user_info', 'oidc', 'OidcClient fetchUserInfo with expected subject check via fake PSR-18', static function () use ($oidcClient): void {
     $oidcClient->fetchUserInfo('access-token-1', 'user-1');
-});
+}, ['budget' => $quick ? 0.5 : 0.4]);
 
 $providerKeySet = new KeySet([$rsaKey]);
 $providerJwtManager = new JwtManager($providerKeySet, new JwtOptions(typ: 'JWT', clock: $clock));

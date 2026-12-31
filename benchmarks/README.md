@@ -378,8 +378,10 @@ php benchmarks/bin/compare-benchmarks.php \
 `http-features-latest.json`, `http-client-latest.json`, `servers-latest.json`; каждый порог
 обязан содержать `min_ops_per_sec` и `quick_min_ops_per_sec` (валидация конфигурации), а также
 может задавать `runtime`, `group`, `max_errors`, `max_memory_peak_bytes` (per-case лимит),
-`max_rtt_p99_ms` (алиасы `max_p99_ms`/`rtt_p99_ms`/`p99_ms`), `allow_missing`, `allow_skipped`,
-`warn_only`. Для memory-проверки при наличии используется per-case `peak_delta_bytes`, иначе
+`max_rtt_p99_ms` (алиасы `max_p99_ms`/`rtt_p99_ms`/`p99_ms`), `quick_max_rtt_p99_ms`
+(отдельный quick-лимит p99 при строгом full), `max_stdev_percent` (FAIL при нестабильном
+измерении), `allow_missing`, `allow_skipped`, `warn_only`. Для memory-проверки при наличии
+используется per-case `peak_delta_bytes`, иначе
 `memory_peak_bytes`. Любой непустой `warnings` (верхнего уровня или записи), `non_2xx` и
 `socket_errors` даёт `FAIL`. Для записей, где ошибки возможны (`wrk`, HTTP/WS/HTTP-клиент),
 отсутствие или некорректность поля `errors` — `FAIL` (`ошибки неизвестны`), а не вакуумный `0`;
@@ -401,8 +403,9 @@ php benchmarks/bin/compare-benchmarks.php \
 требуют все обязательные записи. `--self-test` прогоняет встроенные сценарии: режимы
 quick/full и параметры отчётов, legacy fallback, warnings/`non_2xx`/`socket_errors`,
 отсутствие `errors` у `wrk`, ошибки HTTP-клиента, partial, `allow_skipped`/`allow_missing`,
-failures, синтетическую деградацию −25%/−50%, p99-порог, недостаточные повторы, JIT off,
-шумный хост (WARN), обязательность `quick_min_ops_per_sec`.
+failures, синтетическую деградацию −25%/−50%, p99-порог, `quick_max_rtt_p99_ms`,
+`max_stdev_percent`, недостаточные повторы, JIT off, шумный хост (WARN), обязательность
+`quick_min_ops_per_sec`.
 
 Покрытие порогов: все 612 записей `packages-latest.json` (включая `oauth2_redis`,
 `two_factor_redis`, `webauthn_redis`, `search`, `auth_storage`, `auth_production`,
@@ -417,6 +420,9 @@ failures, синтетическую деградацию −25%/−50%, p99-п�
 1.3–2.0× для детерминированных и 1.8–2.5× для шумных/сетевых метрик; `quick_min_ops_per_sec`
 = 0.85× full (для `latest`/`servers` quick понижен отдельно с учётом уменьшенных итераций и
 floor таймеров). Шумные прогоны (`packages-3.json`, load≈34) в калибровку не брались.
+Для shared CI runner quick-пороги дополнительно откалиброваны от CI-медиан с запасом
+1.45–1.8× (0.55–0.69 от медианы; таблица и обоснование — в `THRESHOLDS.md`, раздел
+«Калибровка quick-порогов для shared CI runner»), при этом full-пороги остаются строгими.
 
 В `.github/workflows/ci.yml` job `thresholds-check` на каждый push/PR (и `workflow_dispatch`)
 поднимает основной стек и benchmark-образ, прогоняет `run-micro.php --self-test`,

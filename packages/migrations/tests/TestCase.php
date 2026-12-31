@@ -134,7 +134,11 @@ abstract class TestCase extends BaseTestCase
             $this->env($driver === 'pgsql' ? 'POSTGRES_DB' : 'MYSQL_DATABASE', 'renesans'),
             $this->env($driver === 'pgsql' ? 'POSTGRES_USER' : 'MYSQL_USER', 'renesans'),
             $this->env($driver === 'pgsql' ? 'POSTGRES_PASSWORD' : 'MYSQL_PASSWORD', 'renesans'),
-            ['connect_timeout' => 2.0, 'request_timeout' => 3.0],
+            [
+                'connect_timeout' => 2.0,
+                'request_timeout' => 3.0,
+                'allow_public_key_retrieval' => $driver === 'mysql',
+            ],
         );
 
         try {

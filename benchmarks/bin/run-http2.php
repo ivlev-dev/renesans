@@ -66,6 +66,10 @@ function aggregateRounds(array $records, string $mode): array
     $ops = array_map(static fn (array $record): float => (float) ($record['ops_per_sec'] ?? 0.0), $records);
     $summary = \Renesans\Benchmarks\Stats::summary($ops);
     $medianRecord = $records[(int) floor((count($records) - 1) * 0.5)];
+    $streamsPerRound = array_map(
+        static fn (array $record): int => (int) ($record['max_streams_at_start'] ?? 0),
+        $records,
+    );
     usort($records, static fn (array $a, array $b): int => ((float) ($a['ops_per_sec'] ?? 0.0)) <=> ((float) ($b['ops_per_sec'] ?? 0.0)));
     $base = $records[(int) floor((count($records) - 1) * 0.5)];
 
@@ -88,6 +92,11 @@ function aggregateRounds(array $records, string $mode): array
         'mode' => $mode,
         'quick' => $mode === 'quick',
     ] + $base;
+
+    if (array_key_exists('max_streams_at_start', $base)) {
+        $fields['round_max_streams_at_start'] = $streamsPerRound;
+        $fields['min_round_max_streams_at_start'] = min($streamsPerRound);
+    }
 
     return $fields;
 }
@@ -424,10 +433,10 @@ try {
 
         if (
             str_starts_with($benchmark, 'http2_multiplex')
-            && isset($result['max_streams_at_start'])
-            && (int) $result['max_streams_at_start'] < max(2, (int) ceil($scenario['concurrency'] * 0.5))
+            && isset($result['min_round_max_streams_at_start'])
+            && (int) $result['min_round_max_streams_at_start'] < max(2, (int) ceil($scenario['concurrency'] * 0.5))
         ) {
-            $warnings[] = $benchmark . ': concurrent HTTP/2 streams were not observed at half of requested concurrency';
+            $warnings[] = $benchmark . ': concurrent HTTP/2 streams were not observed at half of requested concurrency in every round';
         }
 
         printf(

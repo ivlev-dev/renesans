@@ -147,14 +147,75 @@ final class HealthRegistry
 
         self::$timeoutArmed = false;
         pcntl_alarm(0);
-        $current = pcntl_signal_get_handler(SIGALRM);
-        $handler = self::$installedHandler;
 
-        if ($handler !== null && $current === $handler) {
+        if (
+            !defined('SIGALRM')
+            || !function_exists('pcntl_sigprocmask')
+        ) {
+            self::leaveSafeSignalHandler();
+
+            return;
+        }
+
+        $oldMask = [];
+        $blocked = false;
+
+        try {
+            $blocked = pcntl_sigprocmask(SIG_BLOCK, [SIGALRM], $oldMask);
+        } catch (Throwable) {
+            error_clear_last();
+        }
+
+        if (!$blocked) {
+            self::leaveSafeSignalHandler();
+
+            return;
+        }
+
+        try {
+            self::discardPendingAlarmAndRestoreHandler($oldMask);
+        } finally {
+            try {
+                pcntl_sigprocmask(SIG_SETMASK, $oldMask);
+            } catch (Throwable) {
+                error_clear_last();
+            }
+        }
+    }
+
+    /**
+     * @param array<int, int> $oldMask
+     */
+    private static function discardPendingAlarmAndRestoreHandler(array $oldMask): void
+    {
+        $handler = self::$installedHandler;
+        $current = function_exists('pcntl_signal_get_handler')
+            ? pcntl_signal_get_handler(SIGALRM)
+            : null;
+        $ownsHandler = $handler !== null && $current === $handler;
+
+        pcntl_signal(SIGALRM, SIG_IGN);
+        pcntl_sigprocmask(SIG_SETMASK, $oldMask);
+
+        if ($ownsHandler) {
             $previous = self::$previousHandler;
             $restore = is_int($previous) || is_callable($previous) ? $previous : SIG_DFL;
             pcntl_signal(SIGALRM, $restore);
+        } elseif (is_int($current) || is_callable($current)) {
+            pcntl_signal(SIGALRM, $current);
         }
+
+        if (self::$previousAsyncSignals !== null) {
+            pcntl_async_signals(self::$previousAsyncSignals);
+            self::$previousAsyncSignals = null;
+        }
+
+        self::$previousHandler = null;
+    }
+
+    private static function leaveSafeSignalHandler(): void
+    {
+        self::$timeoutArmed = false;
 
         if (self::$previousAsyncSignals !== null) {
             pcntl_async_signals(self::$previousAsyncSignals);

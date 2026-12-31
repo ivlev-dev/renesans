@@ -414,7 +414,7 @@ function runManticoreBenchmark(bool $quick): void
         }
 
         $seedDocuments = $quick ? 100 : 300;
-        $iterations = $quick ? 200 : 1000;
+        $iterations = $quick ? 400 : 1000;
         $insertManyBatchSize = 10;
         $insertManyRounds = $quick ? 20 : 50;
 

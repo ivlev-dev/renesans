@@ -849,6 +849,7 @@ function networkDriverBenchmarks(
                     'connect_timeout' => 2.6,
                     'request_timeout' => 3.6,
                     'sslmode' => 'disable',
+                    ...($driverName === 'mysql' ? ['allow_public_key_retrieval' => true] : []),
                 ],
             ),
             $loop,

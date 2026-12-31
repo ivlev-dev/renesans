@@ -42,7 +42,8 @@ final class ThresholdChecker
 Режим quick/full берётся из config.mode/config.quick отчёта; --quick — только legacy override.
 Методическая валидация: JIT off и недостаточные повторы — FAIL; шумный хост, высокий stdev и
 неполные legacy-метаданные — WARN. p99-порог задаётся max_rtt_p99_ms (алиасы max_p99_ms,
-rtt_p99_ms, p99_ms).
+rtt_p99_ms, p99_ms), отдельный quick-лимит — quick_max_rtt_p99_ms; max_stdev_percent задаёт
+жёсткий предел stdev записи.
 TEXT;
 
     private const SERVICE_GROUPS = [
@@ -409,6 +410,26 @@ TEXT;
             }
         }
 
+        $quickMaxP99 = $raw['quick_max_rtt_p99_ms'] ?? null;
+        if ($quickMaxP99 !== null) {
+            if (!is_int($quickMaxP99) && !is_float($quickMaxP99)) {
+                throw new ThresholdConfigException($prefix . ': quick_max_rtt_p99_ms должен быть числом или null');
+            }
+            if ($quickMaxP99 < 0) {
+                throw new ThresholdConfigException($prefix . ': quick_max_rtt_p99_ms должен быть >= 0');
+            }
+        }
+
+        $maxStdev = $raw['max_stdev_percent'] ?? null;
+        if ($maxStdev !== null) {
+            if (!is_int($maxStdev) && !is_float($maxStdev)) {
+                throw new ThresholdConfigException($prefix . ': max_stdev_percent должен быть числом или null');
+            }
+            if ($maxStdev < 0) {
+                throw new ThresholdConfigException($prefix . ': max_stdev_percent должен быть >= 0');
+            }
+        }
+
         $runtime = $raw['runtime'] ?? null;
         if ($runtime !== null && (!is_string($runtime) || $runtime === '')) {
             throw new ThresholdConfigException($prefix . ': runtime должен быть непустой строкой или null');
@@ -443,6 +464,8 @@ TEXT;
             'min_ops_per_sec' => (float) $minOps,
             'quick_min_ops_per_sec' => (float) $quickMinOps,
             'max_rtt_p99_ms' => $maxP99 === null ? null : (float) $maxP99,
+            'quick_max_rtt_p99_ms' => $quickMaxP99 === null ? null : (float) $quickMaxP99,
+            'max_stdev_percent' => $maxStdev === null ? null : (float) $maxStdev,
             'runtime' => $runtime,
             'group' => $group,
             'max_errors' => $maxErrors,
@@ -1089,8 +1112,12 @@ TEXT;
             'errors' => null,
             'max_memory_peak_bytes' => $threshold['max_memory_peak_bytes'],
             'memory_peak_bytes' => null,
-            'max_rtt_p99_ms' => $threshold['max_rtt_p99_ms'],
+            'max_rtt_p99_ms' => $quick && $threshold['quick_max_rtt_p99_ms'] !== null
+                ? $threshold['quick_max_rtt_p99_ms']
+                : $threshold['max_rtt_p99_ms'],
             'rtt_p99_ms' => null,
+            'max_stdev_percent' => $threshold['max_stdev_percent'],
+            'stdev_percent' => null,
         ];
 
         if ($record === null && $skippedEntry === null) {
@@ -1123,6 +1150,11 @@ TEXT;
             ?? $this->extractNumber($record, 'latency_p99_ms')
             ?? $this->extractNumber($record, 'p99_ms');
         $base['rtt_p99_ms'] = $rttP99;
+        $stdev = null;
+        if (array_key_exists('stdev_percent', $record) && $record['stdev_percent'] !== null) {
+            $stdev = $this->extractNumber($record, 'stdev_percent');
+        }
+        $base['stdev_percent'] = $stdev;
 
         $violations = [];
         if (
@@ -1207,6 +1239,14 @@ TEXT;
                 $violations[] = 'отсутствует rtt_p99_ms/latency_p99_ms для p99-порога';
             } elseif ($rttP99 > $base['max_rtt_p99_ms']) {
                 $violations[] = sprintf('p99 %.4f ms > %.4f ms', $rttP99, $base['max_rtt_p99_ms']);
+            }
+        }
+
+        if ($base['max_stdev_percent'] !== null) {
+            if ($stdev === null) {
+                $violations[] = 'отсутствует stdev_percent для порога стабильности';
+            } elseif ($stdev > $base['max_stdev_percent']) {
+                $violations[] = sprintf('stdev %.2f%% > %.2f%%', $stdev, $base['max_stdev_percent']);
             }
         }
 
@@ -1411,6 +1451,8 @@ TEXT;
             'memory_peak_bytes' => $base['memory_peak_bytes'],
             'max_rtt_p99_ms' => $base['max_rtt_p99_ms'],
             'rtt_p99_ms' => $base['rtt_p99_ms'],
+            'max_stdev_percent' => $base['max_stdev_percent'],
+            'stdev_percent' => $base['stdev_percent'],
             'allowed' => $allowed,
             'message' => $message,
         ];
@@ -1813,6 +1855,45 @@ TEXT;
                 ['FAIL' => 0],
             );
 
+            $quickP99Thresholds = $thresholds;
+            $quickP99Thresholds['reports']['packages-latest.json'][] = [
+                'benchmark' => 'bench_quick_p99',
+                'group' => 'g3',
+                'min_ops_per_sec' => 100,
+                'quick_min_ops_per_sec' => 50,
+                'max_rtt_p99_ms' => 20.0,
+                'quick_max_rtt_p99_ms' => 50.0,
+                'max_stdev_percent' => 35.0,
+            ];
+            $quickP99ThresholdsPath = $directory . '/thresholds-quick-p99.json';
+            file_put_contents($quickP99ThresholdsPath, json_encode($quickP99Thresholds, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $quickP99Base = $quickPass;
+            $quickP99Base['records'][] = ['benchmark' => 'bench_quick_p99', 'group' => 'g3', 'ops_per_sec' => 120, 'rtt_p99_ms' => 30.0, 'rounds' => 3, 'stdev_percent' => 10.0, 'quick' => true, 'mode' => 'quick', 'errors' => 0];
+            $write('packages-latest.json', $quickP99Base);
+            $this->assertSelfTest(
+                'quick p99 override within quick threshold passes',
+                $this->runSelfTestCommand($quickP99ThresholdsPath, $directory, 'packages-latest.json', false),
+                0,
+                ['FAIL' => 0],
+            );
+            $quickP99Base['records'][count($quickP99Base['records']) - 1]['rtt_p99_ms'] = 60.0;
+            $write('packages-latest.json', $quickP99Base);
+            $this->assertSelfTest(
+                'quick p99 override above quick threshold fails',
+                $this->runSelfTestCommand($quickP99ThresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 1],
+            );
+            $quickP99Base['records'][count($quickP99Base['records']) - 1]['rtt_p99_ms'] = 30.0;
+            $quickP99Base['records'][count($quickP99Base['records']) - 1]['stdev_percent'] = 45.0;
+            $write('packages-latest.json', $quickP99Base);
+            $this->assertSelfTest(
+                'max_stdev_percent above limit fails',
+                $this->runSelfTestCommand($quickP99ThresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 1, 'WARN' => 1],
+            );
+
             $tooFewRounds = $quickPass;
             $tooFewRounds['records'][0]['rounds'] = 2;
             $tooFewRounds['records'][0]['stdev_percent'] = 5.0;
@@ -1936,7 +2017,7 @@ TEXT;
                 ['FAIL' => 1],
             );
 
-            echo "check-thresholds self-test OK (report modes, mode params, warnings, non_2xx, socket_errors, wrk errors, http client metrics, partial, allow_missing/skipped, failures, degradation, p99, rounds, stdev, JIT, noisy, require-services, quick coverage)\n";
+            echo "check-thresholds self-test OK (report modes, mode params, warnings, non_2xx, socket_errors, wrk errors, http client metrics, partial, allow_missing/skipped, failures, degradation, p99, quick p99 override, max stdev, rounds, stdev, JIT, noisy, require-services, quick coverage)\n";
 
             return 0;
         } catch (Throwable $exception) {

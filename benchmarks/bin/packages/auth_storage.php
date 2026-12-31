@@ -165,6 +165,7 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
                     'sslmode' => 'disable',
+                    'allow_public_key_retrieval' => true,
                 ],
             ),
             'warmup' => $quick ? 3 : 5,

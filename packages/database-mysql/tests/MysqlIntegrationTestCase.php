@@ -54,6 +54,7 @@ abstract class MysqlIntegrationTestCase extends TestCase
             'connect_timeout' => 3.0,
             'request_timeout' => 3.0,
             'sslmode' => 'disable',
+            'allow_public_key_retrieval' => true,
         ];
 
         return new ConnectionOptions(

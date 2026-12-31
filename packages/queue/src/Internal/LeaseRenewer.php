@@ -234,8 +234,7 @@ final class LeaseRenewer
         $this->schedulerId = 0;
 
         if (self::$scheduled === []) {
-            self::stopTimerProcess();
-            self::releaseSignalHandler();
+            self::stopTimerAndReleaseSignalHandler();
 
             return;
         }
@@ -281,23 +280,93 @@ final class LeaseRenewer
         \pcntl_signal(\SIGUSR2, $handler);
     }
 
-    private static function releaseSignalHandler(): void
+    private static function stopTimerAndReleaseSignalHandler(): void
+    {
+        if (
+            !\defined('SIGUSR2')
+            || !\function_exists('pcntl_signal')
+            || !\function_exists('pcntl_sigprocmask')
+        ) {
+            self::stopTimerProcess();
+            self::leaveSafeSignalHandler();
+
+            return;
+        }
+
+        $oldMask = [];
+        $blocked = false;
+
+        try {
+            $blocked = \pcntl_sigprocmask(\SIG_BLOCK, [\SIGUSR2], $oldMask);
+        } catch (\Throwable) {
+            \error_clear_last();
+        }
+
+        if (!$blocked) {
+            self::stopTimerProcess();
+            self::leaveSafeSignalHandler();
+
+            return;
+        }
+
+        try {
+            self::stopTimerProcess();
+            self::discardPendingSignalAndRestoreHandler($oldMask);
+        } finally {
+            try {
+                \pcntl_sigprocmask(\SIG_SETMASK, $oldMask);
+            } catch (\Throwable) {
+                \error_clear_last();
+            }
+        }
+    }
+
+    /**
+     * @param array<int, int> $oldMask
+     */
+    private static function discardPendingSignalAndRestoreHandler(array $oldMask): void
+    {
+        $handler = self::$signalHandler;
+        $current = \function_exists('pcntl_signal_get_handler')
+            ? \pcntl_signal_get_handler(\SIGUSR2)
+            : null;
+        $ownsHandler = $handler !== null && $current === $handler;
+
+        \pcntl_signal(\SIGUSR2, \SIG_IGN);
+        self::$pendingSignal = false;
+        \pcntl_sigprocmask(\SIG_SETMASK, $oldMask);
+
+        if ($ownsHandler) {
+            $previous = self::$previousSignalHandler;
+            $restore = \is_int($previous) || \is_callable($previous) ? $previous : \SIG_DFL;
+            \pcntl_signal(\SIGUSR2, $restore);
+        } elseif (\is_int($current) || \is_callable($current)) {
+            \pcntl_signal(\SIGUSR2, $current);
+        }
+
+        self::$signalHandler = null;
+        self::$previousSignalHandler = null;
+
+        if (self::$previousAsyncSignals !== null) {
+            \pcntl_async_signals(self::$previousAsyncSignals);
+            self::$previousAsyncSignals = null;
+        }
+    }
+
+    private static function leaveSafeSignalHandler(): void
     {
         if (self::$signalHandler === null) {
             return;
         }
 
-        $handler = self::$signalHandler;
-        self::$signalHandler = null;
         self::$pendingSignal = false;
 
-        if (\function_exists('pcntl_signal_get_handler') && \defined('SIGUSR2')) {
+        if (\function_exists('pcntl_signal') && \function_exists('pcntl_signal_get_handler') && \defined('SIGUSR2')) {
             $current = \pcntl_signal_get_handler(\SIGUSR2);
 
-            if ($current === $handler) {
-                $previous = self::$previousSignalHandler;
-                $restore = \is_int($previous) || \is_callable($previous) ? $previous : \SIG_DFL;
-                \pcntl_signal(\SIGUSR2, $restore);
+            if ($current === self::$signalHandler) {
+                \pcntl_signal(\SIGUSR2, static function (): void {
+                });
             }
         }
 
@@ -307,6 +376,7 @@ final class LeaseRenewer
         }
 
         self::$previousSignalHandler = null;
+        self::$signalHandler = null;
     }
 
     private static bool $pendingSignal = false;
@@ -460,7 +530,7 @@ final class LeaseRenewer
         }
 
         try {
-            self::quietBool(static fn (): mixed => \fwrite($socket, \sprintf("%.6f\n", $deadline)));
+            self::quietBool(static fn (): mixed => \fwrite($socket, \sprintf("%.9f\n", $deadline)));
         } catch (\Throwable) {
             \error_clear_last();
         }

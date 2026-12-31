@@ -213,7 +213,12 @@ final class DatabaseDriversIntegrationTest extends TestCase
             $database,
             $user,
             $password,
-            ['connect_timeout' => 2.0, 'request_timeout' => 3.0, 'sslmode' => 'disable'],
+            [
+                'connect_timeout' => 2.0,
+                'request_timeout' => 3.0,
+                'sslmode' => 'disable',
+                'allow_public_key_retrieval' => $driver === 'mysql',
+            ],
         );
 
         $instance = new $class();

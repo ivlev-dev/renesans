@@ -1045,7 +1045,7 @@ $cases = [
             foreach ($retire as $datagram) {
                 $cidClient->receiveDatagram($datagram);
             }
-        }, 20, $rounds);
+        }, 1000, $rounds);
 
         $pathClient = \Renesans\Benchmarks\QuicBench::client(insecure: true);
         $pathServer = QuicConnection::server($pem, $ecKey, $serverParameters);

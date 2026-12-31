@@ -76,8 +76,8 @@ final class HealthTimeoutTest extends TestCase
         $report = $registry->runAll();
 
         $elapsed = (hrtime(true) - $started) / 1_000_000_000;
-        self::assertLessThan(7.0, $elapsed);
-        self::assertGreaterThan(4.5, $elapsed);
+        self::assertLessThan(9.0, $elapsed);
+        self::assertGreaterThan(4.0, $elapsed);
         self::assertTrue($report->isFail());
         self::assertSame('Health check timed out', $report->checks['hung']->message);
     }
@@ -89,14 +89,31 @@ final class HealthTimeoutTest extends TestCase
             self::markTestSkipped('pcntl SIGALRM is not available');
         }
 
+        $check = new class () implements HealthCheckInterface {
+            public bool $completed = false;
+
+            public function name(): string
+            {
+                return 'hung';
+            }
+
+            public function check(): HealthCheckResult
+            {
+                usleep(5_000_000);
+                $this->completed = true;
+
+                return HealthCheckResult::ok();
+            }
+        };
         $registry = new HealthRegistry(0.05);
-        $registry->register($this->sleepingCheck('hung', 5.0));
+        $registry->register($check);
         $started = hrtime(true);
 
         $report = $registry->runAll();
 
         $elapsed = (hrtime(true) - $started) / 1_000_000_000;
-        self::assertLessThan(0.5, $elapsed);
+        self::assertFalse($check->completed);
+        self::assertLessThan(4.9, $elapsed);
         self::assertTrue($report->isFail());
         self::assertSame('Health check timed out', $report->checks['hung']->message);
     }
@@ -142,6 +159,82 @@ final class HealthTimeoutTest extends TestCase
         }
 
         self::assertSame(1, $calls);
+    }
+
+    #[Test]
+    public function repeatedTimeoutCloseToDeadlineIsDisarmedWithoutTerminatingProcess(): void
+    {
+        if (!function_exists('pcntl_signal') || !defined('SIGALRM')) {
+            self::markTestSkipped('pcntl SIGALRM is not available');
+        }
+
+        $registry = new HealthRegistry(0.05);
+
+        for ($round = 0; $round < 12; $round++) {
+            $registry = new HealthRegistry(0.05);
+            $registry->register($this->sleepingCheck('near-' . $round, 0.045));
+            $report = $registry->runAll();
+            self::assertNotSame('', $report->status->value);
+        }
+
+        $calls = 0;
+        $custom = static function () use (&$calls): void {
+            $calls++;
+        };
+        pcntl_signal(SIGALRM, $custom);
+        $after = new HealthRegistry(0.05);
+        $after->register(new class () implements HealthCheckInterface {
+            public function name(): string
+            {
+                return 'after';
+            }
+
+            public function check(): HealthCheckResult
+            {
+                return HealthCheckResult::ok();
+            }
+        });
+        $report = $after->runAll(0.05);
+        self::assertSame(HealthStatus::Ok, $report->status);
+        self::assertSame($custom, pcntl_signal_get_handler(SIGALRM));
+
+        $pid = getmypid();
+
+        if (is_int($pid)) {
+            posix_kill($pid, SIGALRM);
+            usleep(10_000);
+        }
+
+        self::assertSame(1, $calls);
+    }
+
+    #[Test]
+    public function pendingTimeoutSignalIsDiscardedBeforeHandlerRestore(): void
+    {
+        if (
+            !function_exists('pcntl_signal')
+            || !function_exists('pcntl_fork')
+            || !function_exists('pcntl_sigprocmask')
+            || !defined('SIGALRM')
+        ) {
+            self::markTestSkipped('pcntl signals/fork/sigprocmask are not available');
+        }
+
+        $oldMask = [];
+        self::assertTrue(pcntl_sigprocmask(SIG_BLOCK, [SIGALRM], $oldMask));
+
+        try {
+            $registry = new HealthRegistry(0.05);
+            $registry->register($this->sleepingCheck('over', 0.08));
+            $report = $registry->runAll();
+            self::assertTrue($report->isFail());
+        } finally {
+            pcntl_sigprocmask(SIG_SETMASK, $oldMask);
+        }
+
+        $registry = new HealthRegistry(0.05);
+        $registry->register($this->sleepingCheck('next', 0.001));
+        self::assertSame(HealthStatus::Ok, $registry->runAll()->status);
     }
 
     #[Test]

@@ -557,7 +557,7 @@ namespace {
         $manager->clear();
         $user = $manager->find(BenchUser::class, $ids[1]);
         if ($user instanceof BenchUser) {
-            $ops = $quick ? 60 : 300;
+            $ops = $quick ? 200 : 300;
             $latencies = [];
             $start = hrtime(true);
             for ($i = 0; $i < $ops; $i++) {

@@ -116,7 +116,12 @@ final class LeaseRenewerSchedulerTest extends TestCase
         self::assertSame(0, $customCalls);
         self::assertTrue(LeaseRenewer::hasPendingSignal());
 
-        usleep((int) ceil($first->getRenewalInterval() * 1_000_000) + 30_000);
+        $waitUntil = microtime(true) + $first->getRenewalInterval() + 0.05;
+
+        while (microtime(true) < $waitUntil) {
+            usleep(10_000);
+        }
+
         LeaseRenewer::dispatchPending();
         LeaseRenewer::dispatchPending();
 
@@ -193,6 +198,120 @@ final class LeaseRenewerSchedulerTest extends TestCase
             self::assertLessThan((float) $timeout, $renewer->getRenewalInterval());
             $renewer->stop();
         }
+    }
+
+    #[Test]
+    public function repeatedStartStopAtDeadlineBoundaryNeverTerminatesProcess(): void
+    {
+        if (!function_exists('pcntl_signal') || !function_exists('pcntl_fork') || !defined('SIGUSR2')) {
+            self::markTestSkipped('pcntl signals/fork are not available');
+        }
+
+        $clock = new class () implements ClockInterface {
+            public function now(): int
+            {
+                return 1000;
+            }
+        };
+        $driver = new class () implements QueueLeaseRenewalInterface {
+            public int $calls = 0;
+
+            public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+            {
+                $this->calls++;
+
+                return $now + $visibilityTimeout;
+            }
+        };
+
+        for ($round = 0; $round < 12; $round++) {
+            $renewer = new LeaseRenewer($driver, $this->message('boundary-' . $round), $clock, 1);
+            $renewer->start();
+            $interval = $renewer->getRenewalInterval();
+            $delay = $round % 2 === 0
+                ? max(0.0, $interval - 0.05)
+                : $interval;
+            usleep((int) round($delay * 1_000_000));
+            $renewer->stop();
+        }
+
+        $customCalls = 0;
+        $custom = static function () use (&$customCalls): void {
+            $customCalls++;
+        };
+        pcntl_signal(SIGUSR2, $custom);
+        $renewer = new LeaseRenewer($driver, $this->message('after-boundary'), $clock, 1);
+        $renewer->start();
+        $renewer->stop();
+        self::assertSame($custom, pcntl_signal_get_handler(SIGUSR2));
+
+        $pid = getmypid();
+
+        if (is_int($pid)) {
+            posix_kill($pid, SIGUSR2);
+            usleep(10_000);
+        }
+
+        self::assertSame(1, $customCalls);
+    }
+
+    #[Test]
+    public function pendingTimerSignalIsDiscardedBeforeHandlerRestore(): void
+    {
+        if (
+            !function_exists('pcntl_signal')
+            || !function_exists('pcntl_fork')
+            || !function_exists('pcntl_sigprocmask')
+            || !defined('SIGUSR2')
+        ) {
+            self::markTestSkipped('pcntl signals/fork/sigprocmask are not available');
+        }
+
+        $oldMask = [];
+        self::assertTrue(pcntl_sigprocmask(SIG_BLOCK, [SIGUSR2], $oldMask));
+
+        try {
+            $clock = new class () implements ClockInterface {
+                public function now(): int
+                {
+                    return 1000;
+                }
+            };
+            $driver = new class () implements QueueLeaseRenewalInterface {
+                public int $calls = 0;
+
+                public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+                {
+                    $this->calls++;
+
+                    return $now + $visibilityTimeout;
+                }
+            };
+            $renewer = new LeaseRenewer($driver, $this->message('pending'), $clock, 1);
+            $renewer->start();
+            $interval = $renewer->getRenewalInterval();
+            usleep((int) round($interval * 1_000_000) + 50_000);
+            $renewer->stop();
+        } finally {
+            pcntl_sigprocmask(SIG_SETMASK, $oldMask);
+        }
+
+        self::assertFalse(LeaseRenewer::hasPendingSignal());
+
+        $driver2 = new class () implements QueueLeaseRenewalInterface {
+            public int $calls = 0;
+
+            public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+            {
+                $this->calls++;
+
+                return $now + $visibilityTimeout;
+            }
+        };
+        $next = new LeaseRenewer($driver2, $this->message('next'), $clock, 1);
+        $next->start();
+        self::assertLessThan(1.0, $next->getRenewalInterval());
+        $next->stop();
     }
 
     #[Test]

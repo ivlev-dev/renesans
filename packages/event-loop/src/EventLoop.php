@@ -530,6 +530,7 @@ final class EventLoop
         $now = $hasTimers ? $this->now() : 0;
         $nextTimer = $hasTimers ? $this->timers->nextExpiration() : null;
         $readyImmediate = $microtasksRemaining
+            || $this->microtasks->size > 0
             || $this->deferred->size > 0
             || ($nextTimer !== null && $nextTimer <= $now);
         $hasWatchers = $this->streamStates !== [] || $this->signalStatesById !== [];

@@ -6,6 +6,8 @@ namespace Renesans\Quic\WebTransport\Http2;
 
 use InvalidArgumentException;
 
+use function Renesans\Coroutine\streamIsEof;
+
 /**
  * Non-blocking ByteTransport over a PHP stream resource (TCP loopback,
  * stream_socket_pair, TLS stream, or an accepted server socket).
@@ -58,7 +60,7 @@ final class StreamByteTransport implements ByteTransport
         }
 
         if ($chunk === '') {
-            if (\feof($this->stream)) {
+            if (streamIsEof($this->stream)) {
                 $this->eof = true;
             }
 

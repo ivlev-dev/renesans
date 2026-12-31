@@ -11,6 +11,8 @@ use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\StreamWatcher;
 use Renesans\EventLoop\Timer;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class PacketStream
 {
     private const READ_CHUNK_SIZE = 65536;
@@ -351,7 +353,7 @@ final class PacketStream
                 return true;
             }
 
-            if (feof($stream)) {
+            if (streamIsEof($stream)) {
                 $this->close();
                 return false;
             }

@@ -7,6 +7,8 @@ namespace Renesans\Database\Postgres\Internal;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Database\Exception\ConnectionException;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class TlsHandshake
 {
     private function __construct()
@@ -94,7 +96,7 @@ final class TlsHandshake
                 return $chunk;
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 throw new ConnectionException('PostgreSQL server closed connection during SSL negotiation');
             }
 

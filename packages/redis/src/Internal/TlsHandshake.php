@@ -8,6 +8,8 @@ use Renesans\Redis\Exception\ConnectionException;
 use Renesans\Redis\Exception\TimeoutException;
 use Renesans\Redis\Exception\TlsException;
 
+use function Renesans\Coroutine\streamIsEof;
+
 /**
  * @internal
  */
@@ -52,7 +54,7 @@ final class TlsHandshake
                 throw new TlsException($message);
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 throw new TlsException('Redis connection closed during TLS handshake');
             }
 

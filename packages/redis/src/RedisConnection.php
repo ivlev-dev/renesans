@@ -24,6 +24,7 @@ use Renesans\Redis\Internal\TlsConfig;
 use Renesans\Redis\Internal\TlsHandshake;
 
 use function Renesans\Coroutine\delay;
+use function Renesans\Coroutine\streamIsEof;
 
 final class RedisConnection
 {
@@ -729,7 +730,7 @@ final class RedisConnection
                 return;
             }
 
-            if (feof($stream)) {
+            if (streamIsEof($stream)) {
                 $this->closeTransport();
 
                 throw new ConnectionException('Redis connection closed by peer');

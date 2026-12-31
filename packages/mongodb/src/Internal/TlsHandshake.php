@@ -7,6 +7,8 @@ namespace Renesans\MongoDb\Internal;
 use Renesans\MongoDb\Exception\ConnectionException;
 use Renesans\MongoDb\Exception\TlsException;
 
+use function Renesans\Coroutine\streamIsEof;
+
 /**
  * @internal
  */
@@ -55,7 +57,7 @@ final class TlsHandshake
                 throw new TlsException($message);
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 throw new TlsException('MongoDB connection closed during TLS handshake');
             }
 

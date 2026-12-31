@@ -18,6 +18,8 @@ use Renesans\Database\Postgres\Internal\TypeCodec;
 use Renesans\Database\Result;
 use Renesans\EventLoop\EventLoop;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class PostgresConnection implements ConnectionInterface
 {
     public const DEFAULT_STATEMENT_CACHE_SIZE = 128;
@@ -843,7 +845,7 @@ final class PostgresConnection implements ConnectionInterface
                 continue;
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 $this->close();
                 throw new ConnectionException('PostgreSQL connection closed by server');
             }

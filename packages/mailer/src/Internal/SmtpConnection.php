@@ -10,6 +10,8 @@ use Renesans\Mailer\Transport\SmtpEncryption;
 use Renesans\Mailer\Transport\SmtpOptions;
 use Throwable;
 
+use function Renesans\Coroutine\streamIsEof;
+
 final class SmtpConnection
 {
     private const READ_CHUNK_SIZE = 8192;
@@ -293,7 +295,7 @@ final class SmtpConnection
             return;
         }
 
-        if (feof($this->stream)) {
+        if (streamIsEof($this->stream)) {
             throw new TransportException('SMTP connection closed by peer', $stage);
         }
 

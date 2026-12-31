@@ -530,6 +530,28 @@ final class SmtpTransportTest extends TestCase
     }
 
     #[Test]
+    public function throwsWhenTlsConnectionIsClosedByServer(): void
+    {
+        $server = $this->startServer(['mode' => 'tls', 'close_on' => 'EHLO']);
+        $transport = new SmtpTransport(new SmtpOptions(
+            host: '127.0.0.1',
+            port: $server->port,
+            encryption: SmtpEncryption::Tls,
+            timeout: 2.0,
+            heloDomain: 'client.test',
+            verifyPeer: false,
+        ));
+
+        try {
+            $transport->send(self::simpleMessage());
+            self::fail('Expected TransportException');
+        } catch (TransportException $error) {
+            self::assertSame('EHLO', $error->getStage());
+            self::assertStringContainsString('closed by peer', $error->getMessage());
+        }
+    }
+
+    #[Test]
     public function ignoresErrorsDuringQuit(): void
     {
         $server = $this->startServer(['close_on' => 'QUIT']);

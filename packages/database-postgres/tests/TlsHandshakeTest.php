@@ -17,6 +17,7 @@ use Renesans\EventLoop\Loop;
 use Time\Duration;
 
 use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\awaitReadable;
 
 final class TlsHandshakeTest extends TestCase
 {
@@ -96,6 +97,49 @@ final class TlsHandshakeTest extends TestCase
         $this->expectExceptionMessage('Unexpected PostgreSQL SSL negotiation response');
 
         $this->runCoroutine(fn () => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
+    }
+
+    #[Test]
+    public function rejectsServerCloseDuringSslNegotiation(): void
+    {
+        [$client, $server] = $this->pair();
+        $config = TlsConfig::fromOptions(
+            new ConnectionOptions('pgsql', options: ['sslmode' => 'prefer']),
+            'localhost',
+        );
+        $serverFuture = async(static function () use ($server): void {
+            awaitReadable($server);
+            @\fread($server, 1024);
+            @\fclose($server);
+        });
+        self::assertInstanceOf(Future::class, $serverFuture);
+        $clientFuture = async(
+            fn () => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000),
+        );
+        self::assertInstanceOf(Future::class, $clientFuture);
+        $deadline = \hrtime(true) + 3_000_000_000;
+
+        while (!$clientFuture->isSettled() || !$serverFuture->isSettled()) {
+            $now = \hrtime(true);
+
+            if ($now >= $deadline) {
+                self::fail('Coroutines did not finish in time');
+            }
+
+            $this->loop->runOnce(Duration::fromNanoseconds(\max(1, \min(20_000_000, $deadline - $now))));
+        }
+
+        $serverFuture->await();
+        $error = null;
+
+        try {
+            $clientFuture->await();
+        } catch (ConnectionException $caught) {
+            $error = $caught;
+        }
+
+        self::assertInstanceOf(ConnectionException::class, $error);
+        self::assertStringContainsString('closed connection during SSL negotiation', $error->getMessage());
     }
 
     /**

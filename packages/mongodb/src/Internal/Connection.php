@@ -6,6 +6,8 @@ namespace Renesans\MongoDb\Internal;
 
 use Renesans\MongoDb\Exception\ConnectionException;
 
+use function Renesans\Coroutine\streamIsEof;
+
 /**
  * @internal
  */
@@ -280,7 +282,7 @@ final class Connection
                 return true;
             }
 
-            if (\feof($stream)) {
+            if (streamIsEof($stream)) {
                 $this->eof = true;
 
                 return false;

@@ -152,7 +152,9 @@ php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=12
 (tempnam + rename под `flock`, `*-latest.json` + манифест `*.manifest.json`) через `Report`.
 `noisy=true` (по умолчанию порог `load_average/cpu_count >= 0.3`, переопределяется
 `BENCH_MAX_LOAD_PER_CPU`) не блокирует запуск, но печатает предупреждение и даёт `WARN`
-`__report_noisy__` в гейте; `--require-quiet` превращает шумный хост в ошибку запуска.
+`__report_noisy__` в гейте; на таком отчёте нарушения throughput/p99/`max_stdev_percent`
+понижаются до `WARN` (если не передан `--fail-on-noisy`), а ошибки/методика/данные остаются
+`FAIL`. `--require-quiet` превращает шумный хост в ошибку запуска.
 Если фактический `opcache_jit_on=false` или `opcache_jit=disable`, гейт даёт `FAIL`
 (`__report_jit__`). CPU-пиннинг серверов/клиентов (`taskset`, если доступен и разрешён;
 отключается `BENCH_DISABLE_PINNING=1`) разводит сервер и нагрузчик по разным CPU.
@@ -391,7 +393,21 @@ php benchmarks/bin/compare-benchmarks.php \
 `rounds > 1` без числового `stdev_percent`, `opcache_jit_on=false`/`disable` — `FAIL`; шумный
 хост (`__report_noisy__`), высокий `stdev_percent > 25%`, явно размеченные одиночные замеры
 (`repeatable=false`/`single_run=true`, rounds=1, stdev=null), неполные legacy-метаданные/
-отсутствие `rounds` — `WARN`, не ломающие legacy-отчёты. Статусы: `PASS`, `WARN`,
+отсутствие `rounds` — `WARN`, не ломающие legacy-отчёты.
+
+Политика шумных отчётов: если отчёт помечен `noisy=true` или `load_per_cpu` не ниже порога
+(по умолчанию 0.3), нарушения порогов `ops_per_sec`/`requests_per_sec`, p99 и
+`max_stdev_percent` дают `WARN` («понижено до WARN: шумный хост»), а не `FAIL`; отчёт также
+получает `__report_noisy__` WARN. Флаг `--fail-on-noisy` отключает это понижение и сохраняет
+жёсткий `FAIL` (для dedicated runner'ов). На нормальном хосте нарушения throughput/p99 —
+`FAIL`, в том числе при `stdev_percent > 25%`: высокий stdev остаётся только
+`WARN`-предупреждением (`__report_stdev__`), а явный `max_stdev_percent` — `FAIL`. Никогда не
+понижаются и всегда дают `FAIL`: `errors`/`non_2xx`/`socket_errors`, отсутствие или
+некорректность `errors`, `warnings`/`failures`/`leftover_servers`, `memory_peak_bytes` сверх
+лимита, отсутствие обязательных записей/сервисов (`--require-services`), отсутствие метрик,
+неверный `mode`/`quick`, недостаточные `rounds`, `synthetic_rounds`, JIT off, несоответствие
+параметров режима. Legacy-отчёт без метаданных не получает шумного понижения и проверяется
+по full-порогам. Статусы: `PASS`, `WARN`,
 `MISSING` (разрешённые отсутствующие/пропущенные записи), `FAIL`; код возврата `0` при
 отсутствии `FAIL`, иначе `1`. `--require-services` (или `CI_REQUIRE_BENCH_SERVICES=1`) в CI
 запрещает `skipped`/`missing` для сервисных групп (Redis/БД/поиск), превращая недоступный
@@ -405,7 +421,9 @@ quick/full и параметры отчётов, legacy fallback, warnings/`non_
 отсутствие `errors` у `wrk`, ошибки HTTP-клиента, partial, `allow_skipped`/`allow_missing`,
 failures, синтетическую деградацию −25%/−50%, p99-порог, `quick_max_rtt_p99_ms`,
 `max_stdev_percent`, недостаточные повторы, JIT off, шумный хост (WARN), обязательность
-`quick_min_ops_per_sec`.
+`quick_min_ops_per_sec`, а также шумный отчёт с нарушением порога (WARN), `--fail-on-noisy`
+(FAIL), жёсткие ошибки/методику/память/сервисы на шумном отчёте (FAIL) и ops-нарушение на
+нормальном хосте при `stdev > 25%` (FAIL).
 
 Покрытие порогов: все 612 записей `packages-latest.json` (включая `oauth2_redis`,
 `two_factor_redis`, `webauthn_redis`, `search`, `auth_storage`, `auth_production`,
@@ -423,6 +441,11 @@ floor таймеров). Шумные прогоны (`packages-3.json`, load≈
 Для shared CI runner quick-пороги дополнительно откалиброваны от CI-медиан с запасом
 1.45–1.8× (0.55–0.69 от медианы; таблица и обоснование — в `THRESHOLDS.md`, раздел
 «Калибровка quick-порогов для shared CI runner»), при этом full-пороги остаются строгими.
+Абсолютные пороги зависят от CPU/хоста shared runner'ов (в трёх подряд CI-прогонах были
+Xeon Platinum, Xeon 6975P-C и EPYC 7763; разница HTTP-метрик достигала 1.4–2.9×), поэтому на
+шумном отчёте нарушения порогов понижаются до `WARN`, а строгий `FAIL` по абсолютным порогам
+применяется на нормальном/выделенном хосте (или с `--fail-on-noisy`); подробный разбор
+`52934923075` — в `THRESHOLDS.md`.
 
 В `.github/workflows/ci.yml` job `thresholds-check` на каждый push/PR (и `workflow_dispatch`)
 поднимает основной стек и benchmark-образ, прогоняет `run-micro.php --self-test`,
@@ -466,7 +489,7 @@ floor таймеров). Шумные прогоны (`packages-3.json`, load≈
 - Быстрые (`--quick`) прогоны уменьшают число операций/длительность (`run-all`, `run-servers`, HTTP-раннеры), но всегда делают ≥3 повтора; full — ≥5. Quick-режим ловит грубые регрессии/функциональные поломки, точные сравнения — на full-прогоне.
 - Сервисные группы (PostgreSQL/MySQL/MongoDB/Redis/Qdrant/Manticore) при недоступном сервисе помечают записи `skipped` с причиной; локально такие записи в порогах отмечены `allow_skipped`/`allow_missing` и дают `MISSING`, а не `FAIL`. В CI с `--require-services` (и `CI_REQUIRE_BENCH_SERVICES=1`) пропуск/отсутствие сервисных записей — `FAIL`. Все группы, включая `oauth2_redis`, `webauthn_redis`, `two_factor_redis`, покрыты порогами.
 - `run-micro.php`/`packages/quic.php` `peak_mb` после сброса включает базовую память процесса (данные предыдущих кейсов в режиме `all`); для абсолютных замеров памяти запускайте кейс отдельно. Пакетные записи содержат `peak_delta_bytes` и `memory_peak_bytes`; в `thresholds.json` заданы per-case лимиты (64 MiB `quic`, 128/256 MiB для остальных групп).
-- Пороги и отчёты не заменяют профилирование: на шумном хосте возможны ложные FAIL; перед выводом о регрессии сверяйте `environment.load_average_start/end`, `load_per_cpu`, `noisy`, `opcache_jit_on`, `rounds/stdev_percent`, повторяйте замер и используйте CPU-время микро/матричных замеров. Шумный отчёт помечается `noisy=true` и WARN в гейте; `--require-quiet` запрещает запуск.
+- Пороги и отчёты не заменяют профилирование: на шумном хосте абсолютные значения зависят от CPU и фоновой нагрузки; перед выводом о регрессии сверяйте `environment.load_average_start/end`, `load_per_cpu`, `noisy`, `cpu_model`, `opcache_jit_on`, `rounds/stdev_percent`, повторяйте замер на тихом хосте и используйте CPU-время микро/матричных замеров. Шумный отчёт помечается `noisy=true`; в гейте нарушения throughput/p99/`max_stdev_percent` на нём дают `WARN` (без `--fail-on-noisy`), но ошибки/методика/данные/сервисы/memory остаются `FAIL`; на нормальном хосте ops/p99-нарушения остаются `FAIL` даже при `stdev > 25%`. `--require-quiet` запрещает запуск.
 - OpenSwoole — нативное C-расширение, Workerman — PHP-фреймворк поверх Revolt-цикла, Revolt — PHP event loop; это разные по природе реализации, и цифры отражают именно их.
 - `timer` публикует и raw `ops_per_sec` (включает ~100 мс idle floor), и раздельные `schedule_seconds`/`drain_seconds`, `schedule_ops_per_sec`, `drain_ops_per_sec`, `floor_adjusted_ops_per_sec`; при `--timer-ops=20000` floor доминирует, поэтому quick-порог учитывает это отдельно.
 - Замеры `timer` для OpenSwoole ограничены миллисекундной гранулярностью API: `0.001 с` и `1 мс` номинально равны, но дрейф внутри миллисекунды у PHP-циклов больше.

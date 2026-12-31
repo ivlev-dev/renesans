@@ -23,6 +23,9 @@ final class ThresholdChecker
         'latest.json',
     ];
 
+    private const NOISY_LOAD_PER_CPU_THRESHOLD = 0.3;
+    private const HIGH_STDEV_PERCENT = 25.0;
+
     private const USAGE = <<<'TEXT'
 Использование: php bin/check-thresholds.php [опции]
 
@@ -35,15 +38,19 @@ final class ThresholdChecker
   --thresholds=FILE      Файл порогов (по умолчанию benchmarks/thresholds.json)
   --json                 Вывести результат в JSON
   --require-services     В CI: запрещать skipped/missing для сервисных групп (Redis/БД/поиск)
+  --fail-on-noisy        Не понижать нарушения порогов на шумном хосте до WARN (жёсткий режим)
   --self-test            Прогнать встроенные проверки (режимы, ошибки/warnings, partial, allow_*, p99, rounds, JIT, noisy, деградация)
   --help, -h             Показать эту справку
 
 Каждый порог обязан иметь quick_min_ops_per_sec и min_ops_per_sec.
 Режим quick/full берётся из config.mode/config.quick отчёта; --quick — только legacy override.
 Методическая валидация: JIT off и недостаточные повторы — FAIL; шумный хост, высокий stdev и
-неполные legacy-метаданные — WARN. p99-порог задаётся max_rtt_p99_ms (алиасы max_p99_ms,
-rtt_p99_ms, p99_ms), отдельный quick-лимит — quick_max_rtt_p99_ms; max_stdev_percent задаёт
-жёсткий предел stdev записи.
+неполные legacy-метаданные — WARN. На шумном отчёте (noisy=true или load_per_cpu >= порога)
+нарушения ops/p99/max_stdev_percent понижаются до WARN (если не задан --fail-on-noisy), а ошибки,
+methodology/данные/сервисы остаются FAIL. На нормальном хосте нарушения ops/p99 остаются FAIL
+даже при stdev > 25% (высокий stdev — только WARN-предупреждение; явный max_stdev_percent — FAIL).
+p99-порог задаётся max_rtt_p99_ms (алиасы max_p99_ms, rtt_p99_ms, p99_ms), отдельный quick-лимит —
+quick_max_rtt_p99_ms; max_stdev_percent задаёт жёсткий предел stdev записи.
 TEXT;
 
     private const SERVICE_GROUPS = [
@@ -140,7 +147,13 @@ TEXT;
                         }
                     }
 
-                    $checks[] = $this->evaluate($key, $entry, $report, $modeResolution['quick']);
+                    $checks[] = $this->evaluate(
+                        $key,
+                        $entry,
+                        $report,
+                        $modeResolution['quick'],
+                        $options['failOnNoisy'],
+                    );
                 }
             }
         } catch (ThresholdConfigException $exception) {
@@ -174,6 +187,7 @@ TEXT;
             'status' => $exitCode === 0 ? 'PASS' : 'FAIL',
             'quick' => $options['quick'],
             'require_services' => $options['requireServices'],
+            'fail_on_noisy' => $options['failOnNoisy'],
             'report_modes' => $reportModes,
             'warnings' => $runWarnings,
             'summary' => $summary,
@@ -196,6 +210,7 @@ TEXT;
             'json' => false,
             'help' => false,
             'selfTest' => false,
+            'failOnNoisy' => false,
             'requireServices' => getenv('CI_REQUIRE_BENCH_SERVICES') === '1',
             'files' => [],
             'reportDir' => dirname(__DIR__) . '/results',
@@ -229,6 +244,11 @@ TEXT;
 
             if ($argument === '--require-services') {
                 $options['requireServices'] = true;
+                continue;
+            }
+
+            if ($argument === '--fail-on-noisy') {
+                $options['failOnNoisy'] = true;
                 continue;
             }
 
@@ -667,6 +687,46 @@ TEXT;
         ];
     }
 
+    private function isReportNoisy(array $report): bool
+    {
+        $environment = $report['environment'] ?? [];
+        if (!is_array($environment) || $environment === []) {
+            return false;
+        }
+        if (($environment['noisy'] ?? false) === true) {
+            return true;
+        }
+        if (!isset($environment['load_per_cpu']) || !is_numeric($environment['load_per_cpu'])) {
+            return false;
+        }
+        $threshold = self::NOISY_LOAD_PER_CPU_THRESHOLD;
+        if (
+            isset($environment['noisy_threshold_load_per_cpu'])
+            && is_numeric($environment['noisy_threshold_load_per_cpu'])
+            && (float) $environment['noisy_threshold_load_per_cpu'] > 0.0
+        ) {
+            $threshold = (float) $environment['noisy_threshold_load_per_cpu'];
+        }
+
+        return (float) $environment['load_per_cpu'] >= $threshold;
+    }
+
+    private function noisyReason(array $report): string
+    {
+        $environment = $report['environment'] ?? [];
+        if (!is_array($environment)) {
+            return 'noisy=true';
+        }
+        if (is_string($environment['noisy_reason'] ?? null) && trim($environment['noisy_reason']) !== '') {
+            return $environment['noisy_reason'];
+        }
+        if (isset($environment['load_per_cpu']) && is_numeric($environment['load_per_cpu'])) {
+            return sprintf('load_per_cpu=%s', (string) $environment['load_per_cpu']);
+        }
+
+        return 'noisy=true';
+    }
+
     private function methodologyIssues(string $key, array $report, bool $quick): array
     {
         $issues = [];
@@ -691,15 +751,12 @@ TEXT;
                 );
             }
 
-            if (($environment['noisy'] ?? false) === true || (isset($environment['load_per_cpu']) && is_numeric($environment['load_per_cpu']) && (float) $environment['load_per_cpu'] >= 0.3)) {
-                $reason = is_string($environment['noisy_reason'] ?? null)
-                    ? $environment['noisy_reason']
-                    : sprintf('load_per_cpu=%s', (string) ($environment['load_per_cpu'] ?? 'n/a'));
+            if ($this->isReportNoisy($report)) {
                 $issues[] = $this->makeReportCheck(
                     'WARN',
                     $key,
                     '__report_noisy__',
-                    'Отчёт снят на шумном хосте: ' . $reason,
+                    'Отчёт снят на шумном хосте: ' . $this->noisyReason($report),
                     true,
                 );
             }
@@ -757,7 +814,7 @@ TEXT;
                     $missingStdev++;
                 }
             }
-            if (isset($record['stdev_percent']) && is_numeric($record['stdev_percent']) && (float) $record['stdev_percent'] > 25.0) {
+            if (isset($record['stdev_percent']) && is_numeric($record['stdev_percent']) && (float) $record['stdev_percent'] > self::HIGH_STDEV_PERCENT) {
                 $highStdev++;
             }
         }
@@ -1091,7 +1148,7 @@ TEXT;
         return $reportDir . '/' . $key;
     }
 
-    private function evaluate(string $file, array $threshold, array $report, bool $quick): array
+    private function evaluate(string $file, array $threshold, array $report, bool $quick, bool $failOnNoisy): array
     {
         $record = $this->findRecord($report['records'], $threshold);
         $skippedEntry = $record === null ? $this->findSkipped($report['skipped'], $threshold) : null;
@@ -1156,7 +1213,12 @@ TEXT;
         }
         $base['stdev_percent'] = $stdev;
 
+        $reportNoisy = $this->isReportNoisy($report);
+        $noisyDowngrade = $reportNoisy && !$failOnNoisy;
+
         $violations = [];
+        $metricViolations = [];
+        $stabilityViolations = [];
         if (
             isset($record['mode']) && is_string($record['mode'])
             && in_array($record['mode'], ['quick', 'full'], true)
@@ -1197,7 +1259,7 @@ TEXT;
         if ($ops === null) {
             $violations[] = 'отсутствует метрика ops_per_sec/requests_per_sec';
         } elseif ($ops < $base['min_ops_per_sec']) {
-            $violations[] = sprintf(
+            $metricViolations[] = sprintf(
                 'ops/sec %.2f ниже порога %.2f',
                 $ops,
                 $base['min_ops_per_sec'],
@@ -1238,7 +1300,7 @@ TEXT;
             if ($rttP99 === null) {
                 $violations[] = 'отсутствует rtt_p99_ms/latency_p99_ms для p99-порога';
             } elseif ($rttP99 > $base['max_rtt_p99_ms']) {
-                $violations[] = sprintf('p99 %.4f ms > %.4f ms', $rttP99, $base['max_rtt_p99_ms']);
+                $metricViolations[] = sprintf('p99 %.4f ms > %.4f ms', $rttP99, $base['max_rtt_p99_ms']);
             }
         }
 
@@ -1246,20 +1308,44 @@ TEXT;
             if ($stdev === null) {
                 $violations[] = 'отсутствует stdev_percent для порога стабильности';
             } elseif ($stdev > $base['max_stdev_percent']) {
-                $violations[] = sprintf('stdev %.2f%% > %.2f%%', $stdev, $base['max_stdev_percent']);
+                $stabilityViolations[] = sprintf('stdev %.2f%% > %.2f%%', $stdev, $base['max_stdev_percent']);
             }
         }
 
-        if ($violations === []) {
+        if ($violations === [] && $metricViolations === [] && $stabilityViolations === []) {
             return $this->makeCheck('PASS', $base, true, $this->formatPassDetail($base));
         }
 
-        $message = implode('; ', $violations);
         if ($threshold['warn_only']) {
+            $message = implode('; ', array_merge($violations, $metricViolations, $stabilityViolations));
+
             return $this->makeCheck('WARN', $base, true, $message . ' (warn_only)');
         }
 
-        return $this->makeCheck('FAIL', $base, false, $message);
+        $warnViolations = [];
+        $failViolations = $violations;
+
+        if ($noisyDowngrade) {
+            $warnViolations = array_merge($warnViolations, $metricViolations, $stabilityViolations);
+        } else {
+            $failViolations = array_merge($failViolations, $metricViolations, $stabilityViolations);
+        }
+
+        if ($failViolations !== []) {
+            $message = implode('; ', $failViolations);
+            if ($warnViolations !== []) {
+                $message .= '; понижено до WARN: ' . implode('; ', $warnViolations);
+            }
+
+            return $this->makeCheck('FAIL', $base, false, $message);
+        }
+
+        return $this->makeCheck(
+            'WARN',
+            $base,
+            true,
+            implode('; ', $warnViolations) . ' (понижено до WARN: шумный хост — ' . $this->noisyReason($report) . ')',
+        );
     }
 
     private function findRecord(array $records, array $threshold): ?array
@@ -1963,6 +2049,201 @@ TEXT;
             $write('packages-latest.json', $noisy);
             $this->assertSelfTest('noisy host produces WARN not FAIL', $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false), 0, ['FAIL' => 0, 'WARN' => 2]);
 
+            $cleanEnvironment = [
+                'php_version' => PHP_VERSION,
+                'sapi' => PHP_SAPI,
+                'zts' => false,
+                'opcache_jit' => 'tracing',
+                'opcache_jit_on' => true,
+                'noisy' => false,
+                'load_per_cpu' => 0.1,
+            ];
+            $noisyEnvironment = $cleanEnvironment;
+            $noisyEnvironment['noisy'] = true;
+            $noisyEnvironment['load_per_cpu'] = 0.75;
+            $noisyEnvironment['noisy_reason'] = 'load/cpu high';
+
+            $cleanReport = [
+                'config' => ['quick' => true, 'partial' => false],
+                'records' => [
+                    ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 75, 'errors' => 0, 'rounds' => 3, 'stdev_percent' => 5.0, 'mode' => 'quick', 'quick' => true],
+                    ['benchmark' => 'bench_b', 'group' => 'g2', 'skipped' => true, 'reason' => 'service unavailable'],
+                ],
+                'failures' => [],
+                'run_id' => 'test',
+                'finished_at' => '2026-01-01T00:00:00+00:00',
+            ];
+
+            $noisyBelow = $cleanReport;
+            $noisyBelow['environment'] = $noisyEnvironment;
+            $noisyBelow['records'][0]['ops_per_sec'] = 25;
+            $write('packages-latest.json', $noisyBelow);
+            $noisyBelowResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest(
+                'noisy report below quick threshold is WARN not FAIL',
+                $noisyBelowResult,
+                0,
+                ['PASS' => 0, 'WARN' => 2, 'MISSING' => 2, 'FAIL' => 0],
+            );
+            $this->assertSelfTestCheck(
+                'noisy report below quick threshold is WARN not FAIL',
+                $noisyBelowResult,
+                'bench_a',
+                'WARN',
+                'понижено до WARN: шумный хост',
+            );
+            $this->assertSelfTest(
+                'fail-on-noisy keeps threshold violation as FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false, false, true),
+                1,
+                ['PASS' => 0, 'WARN' => 1, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            $noisyHard = $noisyBelow;
+            $noisyHard['records'][0]['errors'] = 5;
+            $noisyHard['records'][0]['non_2xx'] = 2;
+            $noisyHard['records'][0]['socket_errors'] = 'read 1';
+            $write('packages-latest.json', $noisyHard);
+            $noisyHardResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest(
+                'noisy report keeps errors/non_2xx/socket_errors as FAIL',
+                $noisyHardResult,
+                1,
+                ['FAIL' => 1],
+            );
+            $this->assertSelfTestCheck(
+                'noisy report keeps errors/non_2xx/socket_errors as FAIL',
+                $noisyHardResult,
+                'bench_a',
+                'FAIL',
+                'errors 5 > 0',
+            );
+
+            $noisyMissingOps = $cleanReport;
+            $noisyMissingOps['environment'] = $noisyEnvironment;
+            unset($noisyMissingOps['records'][0]['ops_per_sec']);
+            $write('packages-latest.json', $noisyMissingOps);
+            $noisyMissingOpsResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest('noisy report keeps missing ops metric as FAIL', $noisyMissingOpsResult, 1, ['FAIL' => 1]);
+            $this->assertSelfTestCheck(
+                'noisy report keeps missing ops metric as FAIL',
+                $noisyMissingOpsResult,
+                'bench_a',
+                'FAIL',
+                'отсутствует метрика',
+            );
+
+            $noisyJit = $noisyBelow;
+            $noisyJit['records'][0]['ops_per_sec'] = 75;
+            $noisyJit['environment']['opcache_jit_on'] = false;
+            $write('packages-latest.json', $noisyJit);
+            $noisyJitResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest('noisy report keeps JIT-off methodology FAIL', $noisyJitResult, 1, ['FAIL' => 1]);
+            $this->assertSelfTestCheck('noisy report keeps JIT-off methodology FAIL', $noisyJitResult, '__report_jit__', 'FAIL');
+
+            $noisyRounds = $noisyBelow;
+            $noisyRounds['records'][0]['ops_per_sec'] = 75;
+            $noisyRounds['records'][0]['rounds'] = 2;
+            $write('packages-latest.json', $noisyRounds);
+            $this->assertSelfTest(
+                'noisy report keeps insufficient rounds as FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false),
+                1,
+                ['FAIL' => 2],
+            );
+
+            $noisyP99 = $cleanReport;
+            $noisyP99['environment'] = $noisyEnvironment;
+            $noisyP99['records'][] = ['benchmark' => 'bench_quick_p99', 'group' => 'g3', 'ops_per_sec' => 120, 'rtt_p99_ms' => 60.0, 'rounds' => 3, 'stdev_percent' => 45.0, 'mode' => 'quick', 'quick' => true, 'errors' => 0];
+            $write('packages-latest.json', $noisyP99);
+            $noisyP99Result = $this->runSelfTestCommand($quickP99ThresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest(
+                'noisy report p99 and max_stdev violations downgrade to WARN',
+                $noisyP99Result,
+                0,
+                ['PASS' => 1, 'WARN' => 3, 'MISSING' => 2, 'FAIL' => 0],
+            );
+            $this->assertSelfTestCheck(
+                'noisy report p99 and max_stdev violations downgrade to WARN',
+                $noisyP99Result,
+                'bench_quick_p99',
+                'WARN',
+                'p99 60.0000 ms > 50.0000 ms',
+            );
+
+            $memoryThresholds = $thresholds;
+            $memoryThresholds['reports']['packages-latest.json'][0]['max_memory_peak_bytes'] = 100;
+            $memoryThresholdsPath = $directory . '/thresholds-memory.json';
+            file_put_contents($memoryThresholdsPath, json_encode($memoryThresholds, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            $noisyMemory = $noisyBelow;
+            $noisyMemory['records'][0]['ops_per_sec'] = 75;
+            $noisyMemory['records'][0]['peak_delta_bytes'] = 200;
+            $write('packages-latest.json', $noisyMemory);
+            $noisyMemoryResult = $this->runSelfTestCommand($memoryThresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest('noisy report keeps memory limit as FAIL', $noisyMemoryResult, 1, ['FAIL' => 1]);
+            $this->assertSelfTestCheck(
+                'noisy report keeps memory limit as FAIL',
+                $noisyMemoryResult,
+                'bench_a',
+                'FAIL',
+                'memory_peak_bytes 200 > 100',
+            );
+
+            $noisyByLoad = $noisyBelow;
+            $noisyByLoad['environment'] = $cleanEnvironment;
+            $noisyByLoad['environment']['load_per_cpu'] = 0.75;
+            $write('packages-latest.json', $noisyByLoad);
+            $noisyByLoadResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest(
+                'load_per_cpu alone marks report noisy (noisy=false)',
+                $noisyByLoadResult,
+                0,
+                ['PASS' => 0, 'WARN' => 2, 'MISSING' => 2, 'FAIL' => 0],
+            );
+            $this->assertSelfTestCheck(
+                'load_per_cpu alone marks report noisy (noisy=false)',
+                $noisyByLoadResult,
+                'bench_a',
+                'WARN',
+                'понижено до WARN: шумный хост',
+            );
+
+            $write('packages-latest.json', $noisyP99);
+            $strictP99Result = $this->runSelfTestCommand($quickP99ThresholdsPath, $directory, 'packages-latest.json', false, false, true);
+            $this->assertSelfTest(
+                'fail-on-noisy keeps p99 and max_stdev violations as FAIL',
+                $strictP99Result,
+                1,
+                ['PASS' => 1, 'WARN' => 2, 'MISSING' => 2, 'FAIL' => 1],
+            );
+            $this->assertSelfTestCheck(
+                'fail-on-noisy keeps p99 and max_stdev violations as FAIL',
+                $strictP99Result,
+                'bench_quick_p99',
+                'FAIL',
+                'p99 60.0000 ms > 50.0000 ms',
+            );
+
+            $normalStdevBelow = $cleanReport;
+            $normalStdevBelow['environment'] = $cleanEnvironment;
+            $normalStdevBelow['records'][0]['ops_per_sec'] = 40;
+            $normalStdevBelow['records'][0]['stdev_percent'] = 45.0;
+            $write('packages-latest.json', $normalStdevBelow);
+            $normalStdevBelowResult = $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', false);
+            $this->assertSelfTest(
+                'normal host keeps ops violation as FAIL despite high stdev',
+                $normalStdevBelowResult,
+                1,
+                ['PASS' => 0, 'WARN' => 1, 'MISSING' => 2, 'FAIL' => 1],
+            );
+            $this->assertSelfTestCheck(
+                'normal host keeps ops violation as FAIL despite high stdev',
+                $normalStdevBelowResult,
+                'bench_a',
+                'FAIL',
+                'ops/sec 40.00 ниже порога 50.00',
+            );
+
             $missingQuick = $thresholds;
             unset($missingQuick['reports']['latest.json'][0]['quick_min_ops_per_sec']);
             $missingQuickPath = $directory . '/thresholds-missing-quick.json';
@@ -2017,7 +2298,21 @@ TEXT;
                 ['FAIL' => 1],
             );
 
-            echo "check-thresholds self-test OK (report modes, mode params, warnings, non_2xx, socket_errors, wrk errors, http client metrics, partial, allow_missing/skipped, failures, degradation, p99, quick p99 override, max stdev, rounds, stdev, JIT, noisy, require-services, quick coverage)\n";
+            $noisyServiceReport = $cleanReport;
+            $noisyServiceReport['environment'] = $noisyEnvironment;
+            $noisyServiceReport['records'][] = ['benchmark' => 'bench_service', 'group' => 'redis_cache', 'skipped' => true, 'reason' => 'service unavailable'];
+            $write('packages-latest.json', $noisyServiceReport);
+            $noisyServiceResult = $this->runSelfTestCommand($serviceThresholdsPath, $directory, 'packages-latest.json', false, true);
+            $this->assertSelfTest('noisy report keeps required service skip as FAIL', $noisyServiceResult, 1, ['FAIL' => 1]);
+            $this->assertSelfTestCheck(
+                'noisy report keeps required service skip as FAIL',
+                $noisyServiceResult,
+                'bench_service',
+                'FAIL',
+                'skipped',
+            );
+
+            echo "check-thresholds self-test OK (report modes, mode params, warnings, non_2xx, socket_errors, wrk errors, http client metrics, partial, allow_missing/skipped, failures, degradation, p99, quick p99 override, max stdev, rounds, stdev, JIT, noisy downgrade/fail-on-noisy/hard checks, require-services, quick coverage)\n";
 
             return 0;
         } catch (Throwable $exception) {
@@ -2035,7 +2330,7 @@ TEXT;
     /**
      * @return array{exit:int,json:array<string, mixed>|null,stderr:string}
      */
-    private function runSelfTestCommand(string $thresholdsPath, string $directory, string $file, bool $quick, bool $requireServices = false): array
+    private function runSelfTestCommand(string $thresholdsPath, string $directory, string $file, bool $quick, bool $requireServices = false, bool $failOnNoisy = false): array
     {
         $command = [
             PHP_BINARY,
@@ -2050,6 +2345,9 @@ TEXT;
         }
         if ($requireServices) {
             $command[] = '--require-services';
+        }
+        if ($failOnNoisy) {
+            $command[] = '--fail-on-noisy';
         }
 
         $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
@@ -2089,6 +2387,47 @@ TEXT;
         }
 
         throw new RuntimeException($name . ': expected warning containing ' . $needle);
+    }
+
+    private function assertSelfTestCheck(
+        string $name,
+        array $result,
+        string $benchmark,
+        string $expectedStatus,
+        ?string $needle = null,
+    ): void {
+        $checks = $result['json']['checks'] ?? null;
+        if (!is_array($checks)) {
+            throw new RuntimeException($name . ': JSON has no checks');
+        }
+        foreach ($checks as $check) {
+            if (!is_array($check) || ($check['benchmark'] ?? null) !== $benchmark) {
+                continue;
+            }
+            $status = $check['status'] ?? null;
+            if ($status !== $expectedStatus) {
+                throw new RuntimeException(sprintf(
+                    '%s: expected check %s status %s, got %s',
+                    $name,
+                    $benchmark,
+                    $expectedStatus,
+                    var_export($status, true),
+                ));
+            }
+            if ($needle !== null && !str_contains((string) ($check['message'] ?? ''), $needle)) {
+                throw new RuntimeException(sprintf(
+                    '%s: check %s message does not contain %s (got: %s)',
+                    $name,
+                    $benchmark,
+                    $needle,
+                    (string) ($check['message'] ?? ''),
+                ));
+            }
+
+            return;
+        }
+
+        throw new RuntimeException($name . ': check for ' . $benchmark . ' not found');
     }
 
     private function assertSelfTestValue(string $name, int|float $expected, mixed $actual): void
